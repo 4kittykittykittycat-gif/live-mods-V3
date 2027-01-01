@@ -16761,6 +16761,21 @@ let n=0;
 for(const f of rt._bgThreads)if(!f.done&&f.state==="WAITING"&&f.waitObj===l._lockWait)n++;
 return n;};
 const lockTimeout=(n,u)=>Number(_iv(u,"toNanos","(J)J",[n]))/1e6;
+// The game's thread, and one below a native frame, cannot be put aside: the thread that has the lock goes on until it
+// gives it back. One that waits for something itself lets everything else go on.
+const passLock=(l,f,ms)=>{
+const limit=ms==null?MONITOR_PATIENCE_MS:Math.min(ms,MONITOR_PATIENCE_MS),end=bgNowMs()+limit;
+if(!f)l._wanted=true;
+for(let idle=0;l._holds>0&&idle<3&&bgNowMs()<end;){
+const o=l._owner;
+let did=0;
+if(f)did=rt._stepOtherThreads(5);
+else if(o&&o.state==="RUNNABLE"&&!o.done&&!o._nested)did=stepBgFiber(rt,o,2000,end);
+// Waiting lets time pass for sleepers at once, more of it than was asked for here.
+else if(ms!=null&&o&&o.wakeAtMs>rt._bgVirtualNowMs+ms)break;
+else{rt._blockUntil(()=>l._holds===0||l._owner&&l._owner.state==="RUNNABLE",end-bgNowMs());did=l._owner===o&&o&&o.state!=="RUNNABLE"?0:1;}
+idle=did>0?0:idle+1;}
+l._wanted=false;};
 const acquireLock=(l,interruptible,ms)=>{
 const f=lockFiber();
 if(interruptible){
@@ -16768,15 +16783,17 @@ if(f&&f._lockDeadline!=null){
 ms=f._lockDeadline-rt._bgVirtualNowMs;
 f._lockDeadline=null;}
 interrupted();}
+// The game's thread is waiting for it: nobody gets in between.
+if(l._wanted&&l._holds===0&&f&&rt._bgNativeDepth===0&&ms==null){
+l._contended=true;
+suspendLock(f,l._lockWait||(l._lockWait={}));}
 if(l._holds>0&&l._owner!==lockOwner()){
 if(ms<=0)return 0;
 if(f&&rt._bgNativeDepth===0){
 if(ms!=null)f._lockDeadline=rt._bgVirtualNowMs+ms;
 l._contended=true;
 suspendLock(f,l._lockWait||(l._lockWait={}),ms);}
-if(!f&&!rt._bgSteppingFromMain){
-rt._bgSteppingFromMain=true;
-try{rt.stepBackgroundThreads(Math.min(ms||5,5));}finally{rt._bgSteppingFromMain=false;}}
+passLock(l,f,ms);
 if(l._holds>0){
 if(ms!=null)return 0;
 throw _mEx(_JL+"IllegalStateException","Cannot suspend this call while waiting for a lock");}}
