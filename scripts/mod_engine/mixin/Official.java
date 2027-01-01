@@ -125,7 +125,20 @@ final class Official {
 				}
 			}
 		}
-		return had.addAll(named(node, text.toString())) || had.addAll(named(node, null)) ? build() : null;
+		return had.addAll(named(node, text.toString())) || had.addAll(named(node, null)) || bare(node) && had.addAll(bodied()) ? build() : null;
+	}
+
+	/** Whether a mixin has nothing of its own: its plugin then changes the class, and what it looks for is not known. */
+	private static boolean bare(ClassNode mixin) {
+		return mixin.interfaces.isEmpty() && mixin.fields.isEmpty() && mixin.methods.stream().allMatch(method -> method.name.startsWith("<"));
+	}
+
+	/** The methods with a body of the port's, apart from constructors and lambdas. */
+	private Set<String> bodied() {
+		Set<String> result = new LinkedHashSet<>(changed);
+		result.removeIf(key -> key.startsWith("<") || key.startsWith("lambda$"));
+		result.retainAll(methods.keySet());
+		return result;
 	}
 
 	/** The class without the bodies only this mixin asked for. */
