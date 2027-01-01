@@ -59,9 +59,13 @@ async function server() {
 	return p;
 }
 
-// Cheap pictures: this is about sound, and the two games may have to share a small machine without a graphics card.
-const OPTIONS = ["version:5023", "maxFps:20", "renderDistance:2", "simulationDistance:5", "renderClouds:\"false\"", "tutorialStep:none", ""].join("\n");
+// Nothing but voices is to be heard. Cheap pictures: this is about sound, and the two games may have to share a small machine without a graphics card.
+const OPTIONS = ["version:5023", "maxFps:20", "renderDistance:2", "simulationDistance:5", "renderClouds:\"false\"", "tutorialStep:none",
+	...["music", "record", "weather", "block", "hostile", "neutral", "player", "ambient", "ui"].map((c) => `soundCategory_${c}:0.0`), ""].join("\n");
 const TAP = `(() => { // hears what the page plays
+	// The microphones are steady tones here: noise and echo suppression exist to remove just that.
+	const ask = navigator.mediaDevices && navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+	if (ask) navigator.mediaDevices.getUserMedia = (c) => ask({ ...c, audio: { ...c.audio, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
 	const connect = AudioNode.prototype.connect, taps = globalThis.__taps = [];
 	AudioNode.prototype.connect = function (to, ...rest) {
 		if (to === this.context.destination) {
@@ -73,17 +77,20 @@ const TAP = `(() => { // hears what the page plays
 	};
 })()`;
 const LISTEN = (S) => `(async (seconds) => {
-	const heard = {}, end = performance.now() + seconds * 1000; let samples = 0;
+	const heard = {}, began = performance.now(), end = began + seconds * 1000, frames = []; let samples = 0, silent = 0, on = true, before = began;
+	const frame = () => { const t = performance.now(); frames.push(t - before); before = t; if (on) requestAnimationFrame(frame); }; requestAnimationFrame(frame);
 	while (performance.now() < end) {
 		for (const tap of globalThis.__taps) {
 			const bins = new Float32Array(tap.frequencyBinCount); tap.getFloatFrequencyData(bins);
 			const at = (hz) => Math.round(hz * tap.fftSize / tap.context.sampleRate);
 			let best = at(200); for (let i = best; i < at(2000); i++) if (bins[i] > bins[best]) best = i;
 			if (bins[best] > -80) { const hz = Math.round(best * tap.context.sampleRate / tap.fftSize / 20) * 20; heard[hz] = (heard[hz] || 0) + 1; }
+			const wave = new Float32Array(1024); tap.getFloatTimeDomainData(wave); if (wave.every((v) => Math.abs(v) < 0.002)) silent++;
 		}
 		samples++; await new Promise((ok) => setTimeout(ok, 50));
 	}
-	return { samples, heard, contexts: globalThis.__taps.map((t) => t.context.state) };
+	on = false; frames.sort((a, b) => a - b);
+	return { samples, heard, silent: silent / samples, fps: frames.length * 1000 / (before - began), longestFrame: Math.round(frames[frames.length - 1]), contexts: globalThis.__taps.map((t) => t.context.state) };
 })(${S})`;
 
 async function player(name, hz, relays) {
@@ -186,7 +193,11 @@ try {
 	await until("both voice connections", 120000, () => (srv.text.match(/Successfully validated connection of player/g) || srv.text.match(/Successfully connected/g) || []).length >= players.length).catch((e) => { say(String(e)); });
 	result.server = srv.text.split("\n").filter((l) => /voicechat|Alice|Bob/i.test(l)).slice(-40);
 	say("listening for " + LISTEN_S + " s");
+	const was = { ...udp.stats }, from = Date.now();
 	const heard = await Promise.all(players.map((p) => p.ev(LISTEN(LISTEN_S))));
+	const s = (Date.now() - from) / 1000;
+	// Each voice is 50 packets a second.
+	result.packetsPerSecond = { fromEachPage: (udp.stats.toServer - was.toServer) / s / players.length, toEachPage: (udp.stats.toBrowser - was.toBrowser) / s / players.length };
 	players.forEach((p, i) => {
 		const other = players[1 - i] || { hz: 660 }, h = heard[i], all = Object.values(h.heard).reduce((a, b) => a + b, 0), right = h.heard[other.hz] || 0;
 		result.players[p.name] = { ...h, expected: other.hz, share: all ? right / all : 0, of: right / h.samples, voice: p.lines.filter((l) => /voicechat|voice chat/i.test(l)).slice(0, 30) };
