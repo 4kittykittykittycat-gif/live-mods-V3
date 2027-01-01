@@ -16590,7 +16590,7 @@ _reg(_JUC+"CountDownLatch",{methods:{
 "await()V":waiting(function(){awaitLatch(this);}),
 "await(JLjava/util/concurrent/TimeUnit;)Z":waiting(function(n,u){return awaitLatch(this,lockTimeout(n,u));}),
 "getCount()J"(){return BigInt(this._count|0);},
-"toString()Ljava/lang/String;"(){return _jts(this,true).split("[")[0]+"[Count = "+(this._count|0)+"]";}}});
+"toString()Ljava/lang/String;"(){return"java.util.concurrent.CountDownLatch@"+(_iv(this,"hashCode","()I",_EA)>>>0).toString(16)+"[Count = "+(this._count|0)+"]";}}});
 _reg(_JUC+"locks/Lock",{isInterface:true,methods:lockMethods});
 _reg(_JUC+"locks/ReentrantLock",{interfaces:[_JUC+"locks/Lock",_SER],methods:lockMethods});
 _reg(_JUC+"locks/ReadWriteLock",{isInterface:true,methods:{}});
@@ -18373,6 +18373,7 @@ fields:def.fields||{},
 staticFields:def.staticFields||{},
 methods,
 staticMethods:statics,
+fallbackOnly:def.fallbackOnly,
 ctor:def.ctor});};
 const regAugment=function(name,def,forceOverwrite,respectBareOverride){
 const existing=rt.nativeClasses.get(name);
@@ -31356,46 +31357,103 @@ methods:{
 "getClass":lambdaAwareGetClass}});}
 const log4jIfaceCls=rt.nativeClasses.get(_OL+"Logger");
 const log4jInfoLvl=(rt.nativeClasses.get(_OL+"Level")&&rt.nativeClasses.get(_OL+"Level").staticFields&&rt.nativeClasses.get(_OL+"Level").staticFields.INFO)||null;
-const _noopLog=function(){};
 const log4jExtraMethods=withBare({
-"getName()Ljava/lang/String;"(){return this._logName||"mod";},
-"getLevel()Lorg/apache/logging/log4j/Level;"(){return this._level||log4jInfoLvl;},
+"getName()Ljava/lang/String;"(){return this._logFull||this._logName||"";},
+"getLevel()Lorg/apache/logging/log4j/Level;"(){const l=_logCfgOf(this);return l._level||log4jInfoLvl;},
 "isEnabled(Lorg/apache/logging/log4j/Level;)Z":_RET1,
-"log(Lorg/apache/logging/log4j/Level;Ljava/lang/String;)V":_noopLog,
-"log(Lorg/apache/logging/log4j/Level;Ljava/lang/Object;)V":_noopLog,
-"log(Lorg/apache/logging/log4j/Level;Ljava/lang/String;[Ljava/lang/Object;)V":_noopLog,
-"log(Lorg/apache/logging/log4j/Level;Ljava/lang/String;Ljava/lang/Throwable;)V":_noopLog,
-"fatal(Ljava/lang/String;)V":_noopLog,
-"fatal(Ljava/lang/String;Ljava/lang/Throwable;)V":_noopLog});
+"isEnabled(Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/Marker;)Z":_RET1});
 if(log4jIfaceCls){
 _reg(_OL+"Logger",{methods:log4jExtraMethods});}
+/*log4j-core-v1*/
+// The part of log4j's core that mods reach into: logger configurations by name with a level, filters and appenders
+// of their own, as log4j 2.26 walks them. The console stands for the root logger's appenders. Until a mod changes
+// something a line goes straight to it.
+const _flt=_OL+"core/Filter",_fres=_flt+"$Result",_aflt=_OL+"core/filter/AbstractFilter",_mflt=_OL+"core/filter/MarkerFilter",_app=_OL+"core/Appender",_lev="Lorg/apache/logging/log4j/Level;",_mrk="Lorg/apache/logging/log4j/Marker;";
+const _slc=_OL+"spi/LoggerContext",_clc=_OL+"core/LoggerContext",_cfg=_OL+"core/config/Configuration",_lcfg=_OL+"core/config/LoggerConfig",_clog=_OL+"core/Logger",_lev0=_OL+"core/LogEvent",_msgI=_OL+"message/Message";
+const _mkLCfg=function(nm,parent){return{__cls:_lcfg,_name:nm,_level:null,_filters:[],_appenders:[],_additive:true,_parent:parent||null};};
+const _rootLCfg=_mkLCfg("",null),_logCfgs=new Map([["",_rootLCfg]]);
+_rootLCfg._level=log4jInfoLvl;
+const _sharedLogCfg={__cls:_cfg,_name:"Default",_filters:[]};
+const _sharedLogCtx={__cls:_clc,_name:"Default",_config:_sharedLogCfg};
+let _logChanged=false;
+/** The configuration that counts for a logger: its own, or the one of the nearest name above. */
+const _logCfgFor=function(name){
+for(let n=name;n;n=n.slice(0,Math.max(0,n.lastIndexOf("."))))if(_logCfgs.has(n))return _logCfgs.get(n);
+return _rootLCfg;};
+const _logNameOf=function(l){const n=l&&(l._logFull||l._logName)||"";return n;};
+const _logCfgOf=function(l){return _logCfgFor(_logNameOf(l));};
+const _ownLogCfg=function(name){
+let c=_logCfgs.get(name);
+if(!c){
+c=_mkLCfg(name,_logCfgFor(name));
+_logCfgs.set(name,c);
+for(const o of _logCfgs.values())if(o!==c&&o._parent===c._parent&&o._name.startsWith(name+"."))o._parent=c;}
+return c;};
+const _setLogLevel=function(name,l){if(l){_logChanged=true;_ownLogCfg(name)._level=l;}};
+const _filterList={
+"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(f){_logChanged=true;this._filters.push(f);}},
+"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){const i=this._filters.indexOf(f);if(i>=0)this._filters.splice(i,1);}};
+const _appMap=function(list){const m=_ni(_LHM,_EA);for(const a of list)_ii(m,_MAP,"put",_DOOO,[_appName(a),a]);return m;};
+const _appName=function(a){return _ii(a,_app,"getName","()"+_LS,_EA);};
+const _denies=function(r){return r!=null&&r._enumName==="DENY";};
+const _eventDenied=function(list,ev){for(const f of list.slice()){const r=_ii(f,_flt,"filter","(L"+_lev0+";)L"+_fres+";",[ev]);if(_denies(r))return true;if(r&&r._enumName==="ACCEPT")return false;}return false;};
+const _l4jLevel=function(nm){return _is(_OL+"Level","toLevel","("+_LS+_lev+")"+_lev,[nm,log4jInfoLvl]);};
+/** Whether the console gets a line, after the filters, the levels and the appenders mods have put in. */
+rt._logGate=function(level,logger,msg,rest,marker){
+if(!_logChanged)return true;
+try{
+const name=_logNameOf(logger),lvl=_l4jLevel(level),cfg=_logCfgFor(name);
+const mk=marker&&!_iio(marker,_OL+"Marker")?_is(_OL+"MarkerManager","getMarker","("+_LS+")"+_mrk,[_ii(marker,"org/slf4j/Marker","getName","()"+_LS,_EA)]):marker;
+const message=rt._logMessage?rt._logMessage(msg,rest):null;
+for(const f of _sharedLogCfg._filters.slice()){
+const r=_ii(f,_flt,"filter","(L"+_clog+";"+_lev+_mrk+"L"+_msgI+";Ljava/lang/Throwable;)L"+_fres+";",[logger,lvl,mk,message,null]);
+if(_denies(r))return false;
+if(r&&r._enumName==="ACCEPT")break;}
+let own=cfg;
+while(own._parent&&!own._level)own=own._parent;
+// Without a level a mod set, the page's console shows everything.
+if(own!==_rootLCfg&&own._level&&lvl._intLevel>own._level._intLevel)return false;
+const th=message&&_ii(message,_msgI,"getThrowable","()Ljava/lang/Throwable;",_EA)||null;
+const ev={__cls:_OL+"core/impl/Log4jLogEvent",_loggerName:name,_marker:mk||null,_level:lvl,_message:message,_thrown:th,_timeMillis:Date.now(),
+_thread:_iv(_is(_JL+"Thread","currentThread","()Ljava/lang/Thread;",_EA),"getName","()"+_LS,_EA)};
+for(let c=cfg;c;c=c._parent){
+if(_eventDenied(c._filters,ev))return false;
+for(const a of c._appenders.slice()){
+if(a.level&&lvl._intLevel>a.level._intLevel||a.filter&&_eventDenied([a.filter],ev))continue;
+_ii(a.app,_app,"append","(L"+_lev0+";)V",[ev]);}
+if(!c._additive)return false;}
+}catch(e){
+if(e&&(e.__bgYield||e.__jvmStepLimit))throw e;
+// log4j reports what a filter or an appender throws and goes on.
+if(typeof console!=="undefined")console.warn("[log4j] "+(e&&e.__cls?rt._formatThrowable(e):e&&e.stack||e));}
+return true;};
 const coreLoggerMethods=_OA(
 {},
 (log4jIfaceCls&&log4jIfaceCls.methods)?log4jIfaceCls.methods:{},
 log4jExtraMethods,
 withBare({
-"setLevel(Lorg/apache/logging/log4j/Level;)V"(lvl){if(lvl)this._level=lvl;},
-"addAppender(Lorg/apache/logging/log4j/core/Appender;)V":_noopLog,
-"removeAppender(Lorg/apache/logging/log4j/core/Appender;)V":_noopLog,
-"getAppenders()Ljava/util/Map;"(){return _ni(_LHM,_EA);},
-"isAdditive()Z":_RET1,
-"setAdditive(Z)V":_noopLog}));
-_reg(_OL+"core/Logger",{
-interfaces:[_OL+"Logger"],
+"setLevel(Lorg/apache/logging/log4j/Level;)V"(l){_setLogLevel(_logNameOf(this),l);},
+"addAppender(Lorg/apache/logging/log4j/core/Appender;)V"(a){_logChanged=true;_ownLogCfg(_logNameOf(this))._appenders.push({app:a,level:null,filter:null});},
+"removeAppender(Lorg/apache/logging/log4j/core/Appender;)V"(a){const c=_logCfgOf(this);c._appenders=c._appenders.filter(x=>x.app!==a);},
+"getAppenders()Ljava/util/Map;"(){return _appMap(_logCfgOf(this)._appenders.map(x=>x.app));},
+"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(f){_logChanged=true;_ownLogCfg(_logNameOf(this))._filters.push(f);}},
+"getContext()Lorg/apache/logging/log4j/core/LoggerContext;"(){return _sharedLogCtx;},
+"get()Lorg/apache/logging/log4j/core/config/LoggerConfig;"(){return _logCfgOf(this);},
+"isAdditive()Z"(){return _logCfgOf(this)._additive?1:0;},
+"setAdditive(Z)V"(v){_logChanged=true;_ownLogCfg(_logNameOf(this))._additive=!!v;}}));
+_reg(_clog,{
+interfaces:[_OL+"spi/ExtendedLogger",_OL+"Logger"],
 methods:coreLoggerMethods});
-const makeCoreLogger=function(arg){
-let n="mod";
+const makeCoreLogger=function(arg,factory){
+if(arg&&typeof arg==="object"&&arg.__cls&&_iio(arg,_OL+"message/MessageFactory")){factory=arg;arg=null;}
+const l={__cls:_clog,_logName:"mod"};
+if(factory&&typeof factory==="object")l._msgFactory=factory;
 if(arg!=null){
-if(typeof arg==="string")n=arg;
-else if(arg._internalName||arg._name)n=String(arg._internalName||arg._name).split("/").pop();
-else n=String(arg);}
-return{__cls:_OL+"core/Logger",_logName:n,_level:log4jInfoLvl};};
-// Log4j2 Filter$Result, MarkerFilter, LoggerContext, Configuration (fallbackOnly: true)
-{const _flt=_OL+"core/Filter",_fres=_flt+"$Result",_aflt=_OL+"core/filter/AbstractFilter",_mflt=_OL+"core/filter/MarkerFilter";
-const _slc=_OL+"spi/LoggerContext",_clc=_OL+"core/LoggerContext",_cfg=_OL+"core/config/Configuration",_lcfg=_OL+"core/config/LoggerConfig";
-const _frSf={},_frNm=["ACCEPT","NEUTRAL","DENY"];
-const _frArr=_frNm.map(function(nm,i){return(_frSf[nm]={__cls:_fres,_enumName:nm,_ordinal:i});});
-if(!rt.nativeClasses.has(_fres)){
+if(typeof arg==="string")l._logName=arg;
+else if(arg._internalName||arg._name){const n=String(arg._internalName||arg._name);l._logName=n.split("/").pop();l._logFull=n.replace(/[/$]/g,".");}
+else l._logName=_jts(arg,_LO);}
+return l;};
+const _frSf={},_frArr=["ACCEPT","NEUTRAL","DENY"].map(function(nm,i){return(_frSf[nm]={__cls:_fres,_enumName:nm,_ordinal:i});});
 const _frTo1=function(n){return n==null?null:(_frSf[_js(n).toUpperCase()]||null);};
 const _frTo2=function(n,d){const r=_frTo1(n);return r||d;};
 const _frSt={
@@ -31404,59 +31462,106 @@ const _frSt={
 "toResult(Ljava/lang/String;)Lorg/apache/logging/log4j/core/Filter$Result;":_frTo1,
 "toResult(Ljava/lang/String;Lorg/apache/logging/log4j/core/Filter$Result;)Lorg/apache/logging/log4j/core/Filter$Result;":_frTo2,
 toResult(n,d){return arguments.length>=2?_frTo2(n,d):_frTo1(n);}};
-_reg(_fres,{fallbackOnly:true,superName:_JL+"Enum",interfaces:[_CMP,_SER],staticFields:_frSf,staticMethods:_frSt,methods:_frSt});}
-if(!rt.nativeClasses.has(_flt)){
-_reg(_flt,{fallbackOnly:true,isInterface:true,methods:withBare({
+_reg(_fres,{fallbackOnly:true,superName:_JL+"Enum",interfaces:[_CMP,_SER],staticFields:_frSf,staticMethods:_frSt,methods:_frSt});
+_reg(_flt,{fallbackOnly:true,isInterface:true});
+const _flGet=withBare({
 "getOnMatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMatch||_frSf.NEUTRAL;},
-"getOnMismatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMismatch||_frSf.DENY;}})});}
-if(!rt.nativeClasses.has(_aflt)){
-_reg(_aflt,{fallbackOnly:true,interfaces:[_flt],methods:withBare({
+"getOnMismatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMismatch||_frSf.DENY;},
+"start()V":_NOOP,"stop()V":_NOOP,"initialize()V":_NOOP,"isStarted()Z":_RET1,"isStopped()Z":_RET0});
+_reg(_aflt,{fallbackOnly:true,interfaces:[_flt],methods:_OA({
 "<init>()V"(){this._onMatch=_frSf.NEUTRAL;this._onMismatch=_frSf.DENY;},
 "<init>(Lorg/apache/logging/log4j/core/Filter$Result;Lorg/apache/logging/log4j/core/Filter$Result;)V"(m,mm){this._onMatch=m||_frSf.NEUTRAL;this._onMismatch=mm||_frSf.DENY;},
-"getOnMatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMatch||_frSf.NEUTRAL;},
-"getOnMismatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMismatch||_frSf.DENY;}})});}
-if(!rt.nativeClasses.has(_mflt)){
-const _mkMf=function(marker,onM,onMm){return{__cls:_mflt,_marker:marker==null?"":_js(marker),_onMatch:onM||_frSf.NEUTRAL,_onMismatch:onMm||_frSf.DENY};};
-const _mfSt=withBare({"createFilter(Ljava/lang/String;Lorg/apache/logging/log4j/core/Filter$Result;Lorg/apache/logging/log4j/core/Filter$Result;)Lorg/apache/logging/log4j/core/filter/MarkerFilter;":_mkMf});
-_reg(_mflt,{fallbackOnly:true,superName:_aflt,interfaces:[_flt],staticMethods:_mfSt,methods:_mfSt});}
-const _mkLCfg=function(nm){return{__cls:_lcfg,_name:nm||"",_level:log4jInfoLvl,_filters:[]};};
-if(!rt.nativeClasses.has(_lcfg)){
-_reg(_lcfg,{fallbackOnly:true,methods:withBare({
-"getName()Ljava/lang/String;"(){return this._name||"";},
-"getLevel()Lorg/apache/logging/log4j/Level;"(){return this._level||log4jInfoLvl;},
-"setLevel(Lorg/apache/logging/log4j/Level;)V"(l){if(l)this._level=l;},
-"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(f){if(!this._filters)this._filters=[];this._filters.push(f);}},
-"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(this._filters){const i=this._filters.indexOf(f);if(i>=0)this._filters.splice(i,1);}},
-"addAppender(Lorg/apache/logging/log4j/core/Appender;Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/core/Filter;)V":_noopLog,
-"removeAppender(Ljava/lang/String;)V":_noopLog})});}
-const _rootLCfg=_mkLCfg("");
-const _sharedLogCfg={__cls:_cfg,_name:"default",_filters:[],_root:_rootLCfg};
-if(!rt.nativeClasses.has(_cfg)){
-_reg(_cfg,{fallbackOnly:true,isInterface:true,methods:withBare({
-"getName()Ljava/lang/String;"(){return this._name||"default";},
-"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(f){if(!this._filters)this._filters=[];this._filters.push(f);}},
-"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(this._filters){const i=this._filters.indexOf(f);if(i>=0)this._filters.splice(i,1);}},
-"getRootLogger()Lorg/apache/logging/log4j/core/config/LoggerConfig;"(){return this._root||_rootLCfg;},
-"getLoggerConfig(Ljava/lang/String;)Lorg/apache/logging/log4j/core/config/LoggerConfig;"(nm){return nm?_mkLCfg(_js(nm)):_rootLCfg;},
-"getLoggers()Ljava/util/Map;"(){return _ni(_LHM,_EA);},
-"getAppenders()Ljava/util/Map;"(){return _ni(_LHM,_EA);}})});}
-if(!rt.nativeClasses.has(_slc)){
+filter(){return _frSf.NEUTRAL;}},_flGet)});
+const _mfSt=withBare({"createFilter(Ljava/lang/String;Lorg/apache/logging/log4j/core/Filter$Result;Lorg/apache/logging/log4j/core/Filter$Result;)Lorg/apache/logging/log4j/core/filter/MarkerFilter;"(nm,onM,onMm){
+return{__cls:_mflt,_marker:nm==null?"":_js(nm),_onMatch:onM||_frSf.NEUTRAL,_onMismatch:onMm||_frSf.DENY};}});
+_reg(_mflt,{fallbackOnly:true,superName:_aflt,staticMethods:_mfSt,methods:{
+filter(a,_l,m){
+const mk=arguments.length===1?_ii(a,_lev0,"getMarker","()"+_mrk,_EA):m;
+return mk&&_ii(mk,_OL+"Marker","isInstanceOf","("+_LS+")Z",[this._marker])?this._onMatch:this._onMismatch;}}});
+_reg(_app,{fallbackOnly:true,isInterface:true});
+_reg(_OL+"core/config/AppenderRef",{fallbackOnly:true,methods:withBare({"getRef()Ljava/lang/String;"(){return this._ref;}})});
+_reg(_lcfg,{fallbackOnly:true,methods:withBare(_OA({
+"getName()Ljava/lang/String;"(){return this._name;},
+"getLevel()Lorg/apache/logging/log4j/Level;"(){for(let c=this;c;c=c._parent)if(c._level)return c._level;return log4jInfoLvl;},
+"setLevel(Lorg/apache/logging/log4j/Level;)V"(l){_logChanged=true;this._level=l;},
+"getParent()Lorg/apache/logging/log4j/core/config/LoggerConfig;"(){return this._parent;},
+"isAdditive()Z"(){return this._additive?1:0;},
+"setAdditive(Z)V"(v){_logChanged=true;this._additive=!!v;},
+"getAppenders()Ljava/util/Map;"(){return _appMap(this._appenders.map(x=>x.app));},
+"getAppenderRefs()Ljava/util/List;"(){const l=_ni(_JU+"ArrayList",_EA);for(const x of this._appenders)_ii(l,_COL,"add",_DOZ,[{__cls:_OL+"core/config/AppenderRef",_ref:_appName(x.app)}]);return l;},
+"addAppender(Lorg/apache/logging/log4j/core/Appender;Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/core/Filter;)V"(app,level,filter){_logChanged=true;this._appenders.push({app,level,filter});},
+"removeAppender(Ljava/lang/String;)V"(n){this._appenders=this._appenders.filter(x=>_appName(x.app)!==n);}},_filterList))});
+const _cfgM=withBare(_OA({
+"getName()Ljava/lang/String;"(){return this._name;},
+"getRootLogger()Lorg/apache/logging/log4j/core/config/LoggerConfig;"(){return _rootLCfg;},
+"getLoggerConfig(Ljava/lang/String;)Lorg/apache/logging/log4j/core/config/LoggerConfig;"(nm){return _logCfgFor(nm==null?"":_js(nm));},
+"getLoggers()Ljava/util/Map;"(){const m=_ni(_LHM,_EA);for(const[n,c]of _logCfgs)_ii(m,_MAP,"put",_DOOO,[n,c]);return m;},
+"addLogger(Ljava/lang/String;Lorg/apache/logging/log4j/core/config/LoggerConfig;)V"(n,c){_logChanged=true;const own=_ownLogCfg(_js(n));c._parent=own._parent;_logCfgs.set(own._name,c);},
+"getAppenders()Ljava/util/Map;"(){const all=[];for(const c of _logCfgs.values())for(const a of c._appenders)if(!all.includes(a.app))all.push(a.app);return _appMap(all);},
+"getStrSubstitutor()Lorg/apache/logging/log4j/core/lookup/StrSubstitutor;"(){return this._sub||(this._sub=_ni(_OL+"core/lookup/StrSubstitutor",_EA));}},_filterList));
+_reg(_cfg,{fallbackOnly:true,isInterface:true,methods:_cfgM});
 _reg(_slc,{fallbackOnly:true,isInterface:true,methods:withBare({
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/spi/ExtendedLogger;"(n){return makeCoreLogger(n);},
-"hasLogger(Ljava/lang/String;)Z":_RET1})});}
-const _sharedLogCtx={__cls:_clc,_name:"Default",_config:_sharedLogCfg};
-if(!rt.nativeClasses.has(_clc)){
-_reg(_clc,{fallbackOnly:true,interfaces:[_slc],methods:withBare({
-"getName()Ljava/lang/String;"(){return this._name||"Default";},
+"hasLogger(Ljava/lang/String;)Z":_RET1})});
+const _clcM=withBare({
+"getName()Ljava/lang/String;"(){return this._name;},
+"start()V":_NOOP,"stop()V":_NOOP,"close()V":_NOOP,"reconfigure()V":_NOOP,
 "isStarted()Z":_RET1,
-"getConfiguration()Lorg/apache/logging/log4j/core/config/Configuration;"(){return this._config||_sharedLogCfg;},
-"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){const c=this._config||_sharedLogCfg;if(c)_ii(c,_cfg,"addFilter","(Lorg/apache/logging/log4j/core/Filter;)V",[f]);},
-"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){const c=this._config||_sharedLogCfg;if(c)_ii(c,_cfg,"removeFilter","(Lorg/apache/logging/log4j/core/Filter;)V",[f]);},
-"updateLoggers()V":_noopLog,
-"updateLoggers(Lorg/apache/logging/log4j/core/config/Configuration;)V"(c){if(c)this._config=c;},
+"getConfiguration()Lorg/apache/logging/log4j/core/config/Configuration;"(){return _sharedLogCfg;},
+"getRootLogger()Lorg/apache/logging/log4j/core/Logger;"(){return makeCoreLogger("");},
+"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){_filterList["addFilter(Lorg/apache/logging/log4j/core/Filter;)V"].call(_sharedLogCfg,f);},
+"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){_filterList["removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"].call(_sharedLogCfg,f);},
+"updateLoggers()V":_NOOP,
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/core/Logger;"(n){return makeCoreLogger(n);},
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/spi/ExtendedLogger;"(n){return makeCoreLogger(n);},
-"hasLogger(Ljava/lang/String;)Z":_RET1})});}
+"hasLogger(Ljava/lang/String;)Z":_RET1});
+_reg(_clc,{fallbackOnly:true,interfaces:[_slc],methods:_clcM});
+const _cfgrLevel=function(l,lv){
+_setLogLevel(typeof l==="string"?l:_logNameOf(l),lv);return typeof l==="string"?undefined:l;};
+_reg(_OL+"core/config/Configurator",{fallbackOnly:true,staticMethods:{
+initialize(){return _sharedLogCtx;},reconfigure:_NOOP,shutdown:_NOOP,
+setLevel(a,b){
+if(a&&a.__cls&&_iio(a,_MAP)){const it=_ii(_ii(a,_MAP,"entrySet","()Ljava/util/Set;",_EA),_ITB,"iterator",_DIT,_EA);
+while(_ii(it,_ITR,"hasNext","()Z",_EA)){const e=_ii(it,_ITR,"next",_DO,_EA);_cfgrLevel(_js(_ii(e,_JU+"Map$Entry","getKey",_DO,_EA)),_ii(e,_JU+"Map$Entry","getValue",_DO,_EA));}
+return;}
+if(a&&a._internalName)a=String(a._internalName).replace(/[/$]/g,".");
+return _cfgrLevel(a,typeof b==="string"?_l4jLevel(b):b);},
+setAllLevels(n,l){n=_js(n);_setLogLevel(n,l);for(const[k,c]of _logCfgs)if(k.startsWith(n))c._level=l;},
+setRootLevel(l){if(l)_rootLCfg._level=l;}}});
+/** ${name} and ${name:-default} from a lookup, as log4j's StrSubstitutor fills them in; "$${" stays a plain "${". */
+const _l4jSubst=function(sub,text){
+let out="",i=0;
+for(;;){
+const at=text.indexOf("${",i);
+if(at<0)return out+text.slice(i);
+if(at>0&&text[at-1]==="$"){out+=text.slice(i,at-1)+"${";i=at+2;continue;}
+let depth=1,end=at+2;
+for(;end<text.length&&depth;end++)if(text[end]==="}")depth--;else if(text.startsWith("${",end)){depth++;end++;}
+if(depth)return out+text.slice(i);
+const body=_l4jSubst(sub,text.slice(at+2,end-1)),cut=body.indexOf(":-"),name=cut<0?body:body.slice(0,cut);
+let v=sub._resolver?_ii(sub._resolver,_OL+"core/lookup/StrLookup","lookup","("+_LS+")"+_LS,[name]):null;
+if(v==null&&cut>=0)v=body.slice(cut+2);
+out+=text.slice(i,at)+(v==null?text.slice(at,end):_js(v));
+i=end;}};
+const _slu=_OL+"core/lookup/StrLookup",_ssb=_OL+"core/lookup/StrSubstitutor",_mlu=_OL+"core/lookup/MapLookup";
+_reg(_slu,{fallbackOnly:true,isInterface:true});
+_reg(_mlu,{fallbackOnly:true,interfaces:[_slu],methods:{
+"<init>()V"(){this._m=null;},
+"<init>(Ljava/util/Map;)V"(m){this._m=m;},
+"lookup(Ljava/lang/String;)Ljava/lang/String;"(k){return k==null||!this._m?null:_ii(this._m,_MAP,"get",_DOO,[k]);},
+"lookup(Lorg/apache/logging/log4j/core/LogEvent;Ljava/lang/String;)Ljava/lang/String;"(_e,k){return k==null||!this._m?null:_ii(this._m,_MAP,"get",_DOO,[k]);}}});
+const _ssbRep=function(s){return s==null?null:_l4jSubst(this,_js(s));};
+_reg(_ssb,{fallbackOnly:true,methods:{
+"<init>()V"(){this._resolver=null;},
+"<init>(Ljava/util/Map;)V"(m){this._resolver=_ni(_mlu,"(Ljava/util/Map;)V",[m]);},
+"<init>(Lorg/apache/logging/log4j/core/lookup/StrLookup;)V"(r){this._resolver=r;},
+getVariableResolver(){return this._resolver;},
+setVariableResolver(r){this._resolver=r;},
+"replace(Ljava/lang/String;)Ljava/lang/String;":_ssbRep,
+"replace(Lorg/apache/logging/log4j/core/LogEvent;Ljava/lang/String;)Ljava/lang/String;"(_e,s){return _ssbRep.call(this,s);}}});
+_reg(_OL+"core/util/Integers",{fallbackOnly:true,staticMethods:withBare({
+"parseInt(Ljava/lang/String;I)I"(s,d){return s==null||!_js(s).trim()?d:_is(_JL+"Integer","parseInt","("+_LS+")I",[_js(s).trim()]);},
+"parseInt(Ljava/lang/String;)I"(s){return s==null||!_js(s).trim()?0:_is(_JL+"Integer","parseInt","("+_LS+")I",[_js(s).trim()]);}})});
 if(!rt.nativeClasses.has(_OL+"spi/ExtendedLogger")){
 _reg(_OL+"spi/ExtendedLogger",{fallbackOnly:true,isInterface:true,interfaces:[_OL+"Logger"]});}
 if(!rt.nativeClasses.has(_OL+"spi/LoggerContextFactory")){
@@ -31464,7 +31569,7 @@ _reg(_OL+"spi/LoggerContextFactory",{fallbackOnly:true,isInterface:true,methods:
 "isClassLoaderDependent()Z":_RET0,
 "getContext(Ljava/lang/String;Ljava/lang/ClassLoader;Ljava/lang/Object;Z)Lorg/apache/logging/log4j/spi/LoggerContext;"(){return _sharedLogCtx;},
 "getContext(Ljava/lang/String;Ljava/lang/ClassLoader;Ljava/lang/Object;ZLjava/net/URI;Ljava/lang/String;)Lorg/apache/logging/log4j/spi/LoggerContext;"(){return _sharedLogCtx;},
-"removeContext(Lorg/apache/logging/log4j/spi/LoggerContext;)V":_noopLog})});}
+"removeContext(Lorg/apache/logging/log4j/spi/LoggerContext;)V":_NOOP})});}
 const _sharedLogFactory={__cls:_OL+"spi/LoggerContextFactory",__interfaces:[_OL+"spi/LoggerContextFactory"]};
 if(!rt.nativeClasses.has(_OL+"spi/LoggerAdapter")){
 _reg(_OL+"spi/LoggerAdapter",{fallbackOnly:true,isInterface:true,interfaces:[_JI+"Closeable"]});}
@@ -31494,7 +31599,7 @@ const lmStatics={
 "getLogger()Lorg/apache/logging/log4j/Logger;"(){return makeCoreLogger("mod");},
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/Logger;"(n){return makeCoreLogger(n);},
 "getLogger(Ljava/lang/Class;)Lorg/apache/logging/log4j/Logger;"(c){return makeCoreLogger(c);},
-"getRootLogger()Lorg/apache/logging/log4j/Logger;"(){return makeCoreLogger("root");},
+"getRootLogger()Lorg/apache/logging/log4j/Logger;"(){return makeCoreLogger("");},
 "getFormatterLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/Logger;"(n){return makeCoreLogger(n);},
 "getFormatterLogger(Ljava/lang/Class;)Lorg/apache/logging/log4j/Logger;"(c){return makeCoreLogger(c);},
 "getFactory()Lorg/apache/logging/log4j/spi/LoggerContextFactory;"(){return _sharedLogFactory;},
@@ -31502,10 +31607,11 @@ const lmStatics={
 "getContext":_getCtx,
 "getContext()Lorg/apache/logging/log4j/spi/LoggerContext;":_getCtx,
 "getContext(Z)Lorg/apache/logging/log4j/spi/LoggerContext;":_getCtx,
-"getContext(Ljava/lang/ClassLoader;Z)Lorg/apache/logging/log4j/spi/LoggerContext;":_getCtx};
+"getContext(Ljava/lang/ClassLoader;Z)Lorg/apache/logging/log4j/spi/LoggerContext;":_getCtx,
+"shutdown()V":_NOOP,"shutdown(Z)V":_NOOP};
 _reg(_OL+"LogManager",{
 staticMethods:lmStatics,
-methods:lmStatics});}}
+methods:lmStatics});}
 if(!rt.nativeClasses.has(_OL+"util/Strings")){
 const log4jStringsStatics={
 "isEmpty(Ljava/lang/CharSequence;)Z"(cs){return(cs==null||String(cs).length===0)?1:0;},
@@ -31517,16 +31623,36 @@ staticFields:{EMPTY:""},
 staticMethods:log4jStringsStatics,
 methods:log4jStringsStatics});}
 if(!rt.nativeClasses.has(_OL+"MarkerManager")){
+const mkI=_OL+"Marker",markers=new Map();
 const makeMarker=function(name){
-return{__cls:_OL+"Marker",_name:name!=null?String(name):""};};
-_reg(_OL+"Marker",{
+if(name==null)throw _mEx(_IAE,"Marker name cannot be null.");
+const n=_js(name);
+if(!markers.has(n))markers.set(n,{__cls:mkI,_name:n,_up:[]});
+return markers.get(n);};
+const isMarker=function(m,n){return m._name===n||m._up.some(p=>isMarker(p,n));};
+_reg(mkI,{
 isInterface:true,
+interfaces:[_SER],
 methods:{
 "getName()Ljava/lang/String;"(){return this._name||"";},
-"toString()Ljava/lang/String;"(){return this._name||"";}}});
+"addParents([Lorg/apache/logging/log4j/Marker;)Lorg/apache/logging/log4j/Marker;"(ps){
+if(ps==null)throw _mEx(_IAE,"A parent marker must be specified");
+for(const p of Array.from(ps))if(!this._up.includes(p)&&!isMarker(p,this._name))this._up.push(p);
+return this;},
+"setParents([Lorg/apache/logging/log4j/Marker;)Lorg/apache/logging/log4j/Marker;"(ps){this._up=ps==null?[]:Array.from(ps);return this;},
+"getParents()[Lorg/apache/logging/log4j/Marker;"(){if(!this._up.length)return null;const a=_oa(mkI,this._up.length);this._up.forEach((p,i)=>a[i]=p);return a;},
+"hasParents()Z"(){return this._up.length?1:0;},
+"remove(Lorg/apache/logging/log4j/Marker;)Z"(p){const i=this._up.indexOf(p);if(i<0)return 0;this._up.splice(i,1);return 1;},
+"isInstanceOf(Lorg/apache/logging/log4j/Marker;)Z"(m){if(m==null)throw _mEx(_IAE,"A marker parameter is required");return isMarker(this,m._name)?1:0;},
+"isInstanceOf(Ljava/lang/String;)Z"(n){if(n==null)throw _mEx(_IAE,"A marker name is required");return isMarker(this,_js(n))?1:0;},
+"equals(Ljava/lang/Object;)Z"(o){return o!=null&&o.__cls===mkI&&o._name===this._name?1:0;},
+"hashCode()I"(){return javaStringHashCode(this._name);},
+"toString()Ljava/lang/String;"(){return this._up.length?this._name+"[ "+this._up.map(p=>_jts(p,_LO)).join(", ")+" ]":this._name;}}});
 const mmStatics={
 "getMarker(Ljava/lang/String;)Lorg/apache/logging/log4j/Marker;":makeMarker,
-"getMarker":makeMarker};
+"getMarker":makeMarker,
+"exists(Ljava/lang/String;)Z"(n){return n!=null&&markers.has(_js(n))?1:0;},
+"clear()V"(){markers.clear();}};
 _reg(_OL+"MarkerManager",{
 staticMethods:mmStatics,
 methods:mmStatics});}
@@ -41023,18 +41149,18 @@ _reg(_JU+"StringJoiner",{
 methods:withBare({
 "<init>(Ljava/lang/CharSequence;)V"(delim){
 if(delim==null)throw _mEx(_NPE,"The delimiter must not be null");
-this._delim=_js(delim);this._prefix="";this._suffix="";this._parts=[];this._emptyVal=null;},
+this._delim=_jts(delim,_LO);this._prefix="";this._suffix="";this._parts=[];this._emptyVal=null;},
 "<init>(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;)V"(delim,pfx,sfx){
 if(pfx==null)throw _mEx(_NPE,"The prefix must not be null");
 if(delim==null)throw _mEx(_NPE,"The delimiter must not be null");
 if(sfx==null)throw _mEx(_NPE,"The suffix must not be null");
-this._delim=_js(delim);this._prefix=_js(pfx);this._suffix=_js(sfx);this._parts=[];this._emptyVal=null;},
+this._delim=_jts(delim,_LO);this._prefix=_jts(pfx,_LO);this._suffix=_jts(sfx,_LO);this._parts=[];this._emptyVal=null;},
 "setEmptyValue(Ljava/lang/CharSequence;)Ljava/util/StringJoiner;"(ev){
 if(ev==null)throw _mEx(_NPE,"The empty value must not be null");
-this._emptyVal=_js(ev);return this;},
+this._emptyVal=_jts(ev,_LO);return this;},
 "add(Ljava/lang/CharSequence;)Ljava/util/StringJoiner;"(el){
 if(!this._parts)this._parts=[];
-this._parts.push(el==null?"null":_js(el));return this;},
+this._parts.push(el==null?"null":_jts(el,_LO));return this;},
 "merge(Ljava/util/StringJoiner;)Ljava/util/StringJoiner;"(other){
 if(other==null)throw _mEx(_NPE,null);
 if(other._parts&&other._parts.length>0){

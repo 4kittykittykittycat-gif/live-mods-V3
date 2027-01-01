@@ -3547,7 +3547,7 @@ strMethods["<init>([BIILjava/lang/String;)V"]=(_coreStrCs&&_coreStrCs["<init>([B
 // The deprecated ones: each byte is the low half of a char.
 strMethods["<init>([BIII)V"]=function(a,high,off,count){
 var arr=unwrapArray(a),s="";
-if(off<0||count<0||off>arr.length-count){throw rt.makeException(_JL+"StringIndexOutOfBoundsException","offset "+off+", count "+count+", length "+arr.length);}
+if(off<0||count<0||off>arr.length-count){throw rt.makeException(_JL+"StringIndexOutOfBoundsException","Range ["+off+", "+off+" + "+count+") out of bounds for length "+arr.length);}
 for(var i=0;i<count;i++){s+=String.fromCharCode((high&255)<<8|arr[off+i]&255);}
 setStrVal(this,s);};
 strMethods["<init>([BI)V"]=function(a,high){strMethods["<init>([BIII)V"].call(this,a,high,0,unwrapArray(a).length);};
@@ -3603,7 +3603,7 @@ strMethods["lastIndexOf"]=function(needle,from){
 var s=toJsStr(this);
 var target=typeof needle==="number"?String.fromCharCode(needle&0xffff):toJsStr(needle);
 return arguments.length>=2&&from!==undefined?s.lastIndexOf(target,toInt(from)):s.lastIndexOf(target);};
-strMethods.contains=_B(function(seq){return toJsStr(this).indexOf(toJsStr(seq))>=0;});
+strMethods.contains=_B(function(seq){return toJsStr(this).indexOf(javaToString(rt,seq))>=0;});
 strMethods.startsWith=_B(function(pref,off){
 var s=toJsStr(this),p=toJsStr(pref);
 return arguments.length>=2&&off!==undefined?s.startsWith(p,toInt(off)):s.startsWith(p);});
@@ -3615,7 +3615,7 @@ strMethods.equalsIgnoreCase=_B(function(other){
 if(other===null||other===undefined){return false;}
 return toJsStr(this).toLowerCase()===toJsStr(other).toLowerCase();});
 strMethods.contentEquals=_B(function(seq){
-return seq!==null&&seq!==undefined&&toJsStr(this)===toJsStr(seq);});
+return seq!==null&&seq!==undefined&&toJsStr(this)===javaToString(rt,seq);});
 strMethods.compareTo=function(other){
 var a=toJsStr(this),b=toJsStr(other);
 var min=Math.min(a.length,b.length);
@@ -3771,9 +3771,9 @@ strStatics.join=function(delim,elems){
 if(delim===null||delim===undefined||elems===null||elems===undefined){
 if(rt&&typeof rt.makeException==="function"){throw rt.makeException(_JL+"NullPointerException","String.join null argument");}
 throw new TypeError("String.join null argument");}
-var d=toJsStr(delim);
+var d=javaToString(rt,delim);
 var parts=[];
-function pushElem(v){parts.push(v===null||v===undefined?"null":toJsStr(v));}
+function pushElem(v){parts.push(javaToString(rt,v));}
 if(Array.isArray(elems)||Array.isArray(elems.data)){
 var arr=unwrapArray(elems);
 for(var i=0;i<arr.length;i++){pushElem(arr[i]);}}else if(Array.isArray(elems._arr)){
@@ -3828,17 +3828,19 @@ var m={};
 m["<init>()V"]=function(){this._buf="";};
 m["<init>(I)V"]=function(){this._buf="";};
 m["<init>(Ljava/lang/String;)V"]=function(s){this._buf=s===null||s===undefined?"":toJsStr(s);};
-m["<init>(Ljava/lang/CharSequence;)V"]=function(s){this._buf=s===null||s===undefined?"":toJsStr(s);};
+m["<init>(Ljava/lang/CharSequence;)V"]=function(s){this._buf=s===null||s===undefined?"":javaToString(rt,s);};
 m["<init>"]=function(a){
 if(arguments.length===0||typeof a==="number"){this._buf="";}
 else{this._buf=a===null||a===undefined?"":toJsStr(a);}};
 function bufOf(self){return typeof self._buf==="string"?self._buf:(self._buf="");}
 m["append(Ljava/lang/String;)"+retDesc]=function(s){this._buf=bufOf(this)+(s===null||s===undefined?"null":toJsStr(s));return this;};
 m["append(Ljava/lang/Object;)"+retDesc]=function(o){this._buf=bufOf(this)+(o===null||o===undefined?"null":javaToString(rt,o));return this;};
-m["append(Ljava/lang/CharSequence;)"+retDesc]=function(s){this._buf=bufOf(this)+(s===null||s===undefined?"null":toJsStr(s));return this;};
+// A CharSequence may be any class, one of a mod too: its text is what its toString() says.
+m["append(Ljava/lang/CharSequence;)"+retDesc]=function(s){this._buf=bufOf(this)+javaToString(rt,s);return this;};
 m["append(Ljava/lang/CharSequence;II)"+retDesc]=function(s,st,en){
-var str=s===null||s===undefined?"null":toJsStr(s);
-this._buf=bufOf(this)+str.substring(toInt(st),toInt(en));
+var str=javaToString(rt,s),from=toInt(st),to=toInt(en);
+if(from<0||from>to||to>str.length){throw rt.makeException(_JL+"IndexOutOfBoundsException","Range ["+from+", "+to+") out of bounds for length "+str.length);}
+this._buf=bufOf(this)+str.substring(from,to);
 return this;};
 m["append(Ljava/lang/StringBuffer;)"+retDesc]=m["append(Ljava/lang/CharSequence;)"+retDesc];
 m["append([C)"+retDesc]=function(chars){
@@ -3892,7 +3894,7 @@ m["insert(IF)"+retDesc]=function(o,n){return doInsert(this,o,jfmtF(n));};
 m["insert(ID)"+retDesc]=function(o,n){return doInsert(this,o,jfmtD(n));};
 m["insert(ILjava/lang/String;)"+retDesc]=function(o,s){return doInsert(this,o,s===null||s===undefined?"null":toJsStr(s));};
 m["insert(ILjava/lang/Object;)"+retDesc]=function(o,x){return doInsert(this,o,x===null||x===undefined?"null":javaToString(rt,x));};
-m["insert(ILjava/lang/CharSequence;)"+retDesc]=m["insert(ILjava/lang/String;)"+retDesc];
+m["insert(ILjava/lang/CharSequence;)"+retDesc]=function(o,s){return doInsert(this,o,javaToString(rt,s));};
 m["insert"]=function(o,x){return doInsert(this,o,x===null||x===undefined?"null":javaToString(rt,x));};
 addOverloads(m,function(start,end,str){
 var b=bufOf(this);
@@ -4679,9 +4681,10 @@ var m=this.detailMessage!==undefined?this.detailMessage:this._message;
 return m!=null?(cls+": "+m):cls;};
 throwableMethods.printStackTrace=function(stream){
 var msg=rt._formatThrowable?rt._formatThrowable(this):throwableMethods.toString.call(this);
-if(stream&&typeof stream.println==="function"){
-var ls=msg.split("\n");
-for(var li=0;li<ls.length;li++){stream.println(ls[li]);}}
+if(stream){
+// By its descriptor: a bare println is the one without an argument, and a class of a mod has none.
+var ls=msg.replace(/\n$/,"").split("\n");
+for(var li=0;li<ls.length;li++){rt.invokeVirtual(stream,"println","(Ljava/lang/Object;)V",[ls[li]]);}}
 else{console.error("[jvm] "+msg);}};
 _R(_JL+"Throwable",{interfaces:[_JI+"Serializable"],methods:throwableMethods});
 /*thr-generic-bare-v2*/for(var tgk in throwableMethods){if(tgk.indexOf("<init>")===0&&typeof throwableMethods[tgk]==="function")throwableMethods[tgk]._thrGeneric=true;}
@@ -17187,7 +17190,11 @@ case 4:r=Math.floor(t*255+0.5);g=Math.floor(p*255+0.5);b=Math.floor(v*255+0.5);b
 case 5:r=Math.floor(v*255+0.5);g=Math.floor(p*255+0.5);b=Math.floor(q*255+0.5);break;}}
 return(0xff000000|((r&255)<<16)|((g&255)<<8)|(b&255))|0;}}});
 function makeLoggerMethods(prefixTag){
-function emit(level,self,msg,rest){
+function emit(level,self,msg,rest,marker){
+if(msg&&typeof msg==="object"&&!isJavaString(msg)){
+if(rt.isInstanceOf(msg,_JUF+"Supplier")||rt.isInstanceOf(msg,"org/apache/logging/log4j/util/Supplier")){msg=invokeJavaCallback(rt,msg,["get"],"()Ljava/lang/Object;",[]);}
+if(msg!==null&&!rt.isInstanceOf(msg,"org/apache/logging/log4j/message/Message")){msg=javaToString(rt,msg);}}
+if(rt._logGate&&!rt._logGate(level,self,msg,rest,marker||null)){return;}
 var name=self._logName||"mod";
 var l4Line=(typeof ctx._l4jLine==="function"&&(self._msgFactory||(msg&&typeof msg==="object"&&msg.__cls)))?ctx._l4jLine(self,msg,rest):null;
 var formatted=scrubSecretText(l4Line!=null?l4Line:formatSlf4j(rt,msg,rest));
@@ -17197,15 +17204,15 @@ else if(level==="warn"){console.warn(line);}
 else if(level==="debug"||level==="trace"){console.debug?console.debug(line):console.log(line);}
 else{console.info?console.info(line):console.log(line);}}
 var lm={
-getName(){return this._logName||"mod";}};
+getName(){return this._logFull||this._logName||"mod";}};
 var levels=["info","warn","error","debug","trace","fatal"];
 for(var i=0;i<levels.length;i++){
 (function(lv){
 var fn=function(msg){
-var rest=Array.prototype.slice.call(arguments,1);
+var rest=Array.prototype.slice.call(arguments,1),marker=null;
 if(msg&&typeof msg==="object"&&msg.__cls&&msg.__cls.indexOf("Marker")>=0){
-msg=rest.length>0?rest.shift():"";}
-emit(lv,this,msg,rest);};
+marker=msg;msg=rest.length>0?rest.shift():"";}
+emit(lv,this,msg,rest,marker);};
 addOverloads(lm,fn,[
 lv,
 lv+"(Ljava/lang/String;)V",
@@ -17221,8 +17228,16 @@ lv+"(Lorg/slf4j/Marker;Ljava/lang/String;[Ljava/lang/Object;)V",
 lv+"(Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Throwable;)V"]);
 var enName="is"+lv.charAt(0).toUpperCase()+lv.slice(1)+"Enabled";
 addOverloads(lm,function(){return lv!=="trace";},[enName,enName+"()Z"]);})(levels[i]);}
+lm._emit=emit;
 return lm;}
-_R("org/slf4j/Logger",{isInterface:true,methods:makeLoggerMethods("mod")});
+var slfLoggerMethods=makeLoggerMethods("mod"),logEmit=slfLoggerMethods._emit;
+delete slfLoggerMethods._emit;
+_R("org/slf4j/Logger",{isInterface:true,methods:slfLoggerMethods});
+// A logger of a class has the class's whole name; the line on the console has its last part.
+function classLogger(cls,c){
+var cn=c&&(c._internalName||c._name);
+if(!cn){return _O(cls,{_logName:toJsStr(c)});}
+return _O(cls,{_logName:cn.split("/").pop(),_logFull:cn.replace(/\//g,".").replace(/\$/g,".")});}
 var slf4jLvlS=ctx.regEnum("org/slf4j/event/Level",["ERROR","WARN","INFO","DEBUG","TRACE"],{
 methods:{toInt(){return(40-(this._ordinal|0)*10)|0;}},
 staticMethods:{intToLevel(n){var v=toInt(n);if(v===40){return slf4jLvlS.ERROR;}if(v===30){return slf4jLvlS.WARN;}if(v===20){return slf4jLvlS.INFO;}if(v===10){return slf4jLvlS.DEBUG;}if(v===0){return slf4jLvlS.TRACE;}throw rt.makeException(_JL+"IllegalArgumentException","Level integer ["+v+"] not recognized.");}}});
@@ -17386,7 +17401,7 @@ var cn=arg&&(arg._internalName||arg._name);
 var n=cn?cn.split("/").pop():toJsStr(arg||"mod");
 return _O("org/slf4j/Logger",{_logName:n});},
 "getLogger(Ljava/lang/String;)Lorg/slf4j/Logger;"(s){return _O("org/slf4j/Logger",{_logName:toJsStr(s)});},
-"getLogger(Ljava/lang/Class;)Lorg/slf4j/Logger;"(c){var cn=c&&(c._internalName||c._name);var n=cn?cn.split("/").pop():toJsStr(c);return _O("org/slf4j/Logger",{_logName:n});}}});
+"getLogger(Ljava/lang/Class;)Lorg/slf4j/Logger;"(c){return classLogger("org/slf4j/Logger",c);}}});
 _R("org/apache/commons/lang3/builder/ToStringBuilder",{
 fallbackOnly:true,
 methods:{
@@ -17402,32 +17417,27 @@ toString(){
 var nm=(this._obj&&this._obj.__cls)?String(this._obj.__cls).replace(/\//g,"."):"Object";
 return nm+"["+(this._parts?this._parts.join(","):"")+"]";},
 build(){return this.toString();}}});
-_R("org/apache/logging/log4j/Logger",{isInterface:true,methods:Object.assign(makeLoggerMethods("mod"),{catching:NOOP_FN,
-getMessageFactory(){return this._msgFactory||ctx._l4jParamFactory||null;}})});
-if(rt&&typeof rt.registerNativeClass==="function"){
-var logIfEn=NOOP_FN;
-rt.registerNativeClass("org/apache/logging/log4j/core/Logger",{fallbackOnly:true,methods:{
-catching:NOOP_FN,
-logIfEnabled:logIfEn,
-"logIfEnabled(Ljava/lang/String;Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/Marker;Ljava/lang/CharSequence;Ljava/lang/Throwable;)V":logIfEn,
-"logIfEnabled(Ljava/lang/String;Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/Marker;Ljava/lang/String;Ljava/lang/Throwable;)V":logIfEn,
-"logIfEnabled(Ljava/lang/String;Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/Marker;Ljava/lang/Object;Ljava/lang/Throwable;)V":logIfEn,
-"logIfEnabled(Ljava/lang/String;Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/Marker;Lorg/apache/logging/log4j/message/Message;Ljava/lang/Throwable;)V":logIfEn}});
-rt.registerNativeClass("org/apache/logging/log4j/core/lookup/StrLookup",{fallbackOnly:true,isInterface:true,methods:{lookup:RET_NULL}});
-var l4jLookupObj=_O("org/apache/logging/log4j/core/lookup/StrLookup",{});
-rt.registerNativeClass("org/apache/logging/log4j/core/lookup/StrSubstitutor",{fallbackOnly:true,methods:{
-"<init>":NOOP_FN,
-getVariableResolver(){return this._resolver||l4jLookupObj;},
-setVariableResolver(r){this._resolver=r||l4jLookupObj;},
-replace(a,b){var s=arguments.length>=2?b:a;return s==null?null:toJsStr(s);}}});
-var l4jSubObj=_O("org/apache/logging/log4j/core/lookup/StrSubstitutor",{_resolver:l4jLookupObj});
-rt.registerNativeClass("org/apache/logging/log4j/core/config/Configuration",{fallbackOnly:true,isInterface:true,methods:{
-getStrSubstitutor(){return this._sub||l4jSubObj;},
-getName(){return "Default";},
-getLoggerConfig:RET_NULL,
-getRootLogger:RET_NULL}});
-rt.registerNativeClass("org/apache/logging/log4j/core/config/Configurator",{fallbackOnly:true,staticMethods:{
-setLevel:NOOP_FN,setAllLevels:NOOP_FN,setRootLevel:NOOP_FN,reconfigure:NOOP_FN}});}
+var l4jLevelName=function(l){var n=l&&l._name?String(l._name).toLowerCase():"info";return/^(fatal|error|warn|info|debug|trace)$/.test(n)?n:n==="off"?null:"info";};
+// log(Level, [Marker,] message, arguments...): at level OFF nothing is logged.
+var l4jLog=function(level,msg){
+var rest=Array.prototype.slice.call(arguments,2),marker=null,lv=l4jLevelName(level);
+if(rest.length&&(msg===null||typeof msg==="object"&&msg.__cls&&rt.isInstanceOf(msg,"org/apache/logging/log4j/Marker"))){marker=msg;msg=rest.shift();}
+while(rest.length&&rest[rest.length-1]===null){rest.pop();}
+if(lv&&(lv!=="trace"||rt._logTrace&&rt._logTrace(this))){logEmit(lv,this,msg,rest,marker);}};
+var l4jLogger=Object.assign(makeLoggerMethods("mod"),{
+getMessageFactory(){return this._msgFactory||ctx._l4jParamFactory||null;},
+log:l4jLog,
+logIfEnabled(_fqcn,level){l4jLog.apply(this,Array.prototype.slice.call(arguments,1));},
+logMessage(_fqcn,level,marker,msg,thrown){l4jLog.call(this,level,marker,msg,thrown);},
+printf(level,a,b,c){
+var has=arguments.length>3,args=unwrapArray(has?c:b)||[];
+l4jLog.call(this,level,has?a:null,rt.invokeStatic(_JL+"String","format","(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;",[has?b:a,makeObjectArray(rt,"Ljava/lang/Object;",Array.from(args))]));},
+"catching(Ljava/lang/Throwable;)V"(t){logEmit("error",this,"Catching",[t]);},
+"catching(Lorg/apache/logging/log4j/Level;Ljava/lang/Throwable;)V"(l,t){l4jLog.call(this,l,null,"Catching",t);},
+"throwing(Ljava/lang/Throwable;)Ljava/lang/Throwable;"(t){logEmit("error",this,"Throwing",[t]);return t;},
+"throwing(Lorg/apache/logging/log4j/Level;Ljava/lang/Throwable;)Ljava/lang/Throwable;"(l,t){l4jLog.call(this,l,null,"Throwing",t);return t;}});
+delete l4jLogger._emit;
+_R("org/apache/logging/log4j/Logger",{isInterface:true,methods:l4jLogger});
 _R("org/apache/logging/log4j/LogManager",{
 staticMethods:{
 getLogger(arg,factoryArg){
@@ -17438,7 +17448,7 @@ var n=!arg?"mod":(cn?cn.split("/").pop():toJsStr(arg));
 return _O("org/apache/logging/log4j/Logger",fac?{_logName:n,_msgFactory:fac}:{_logName:n});},
 "getLogger()Lorg/apache/logging/log4j/Logger;"(){return _O("org/apache/logging/log4j/Logger",{_logName:"mod"});},
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/Logger;"(s){return _O("org/apache/logging/log4j/Logger",{_logName:toJsStr(s)});},
-"getLogger(Ljava/lang/Class;)Lorg/apache/logging/log4j/Logger;"(c){var cn=c&&(c._internalName||c._name);var n=cn?cn.split("/").pop():toJsStr(c);return _O("org/apache/logging/log4j/Logger",{_logName:n});}}});
+"getLogger(Ljava/lang/Class;)Lorg/apache/logging/log4j/Logger;"(c){return classLogger("org/apache/logging/log4j/Logger",c);}}});
 /*log4j-messages-v1*/
 // log4j-api 2.26 message classes and factories, matching the real jar line for line (see the
 // log4j half of jdk_parity_selfcheck). Loggers made with LogManager.getLogger(name, factory)
@@ -17687,6 +17697,11 @@ factory(L4M+"ReusableMessageFactory",function(m,a){var o=_O(L4M+"ParameterizedMe
 ctx._l4jParamFactory=paramFactory;
 // A logger's line, built the way log4j builds it: through the logger's factory when it has one,
 // or from a Message passed directly.
+rt._logMessage=function(msg,rest){
+if(msg&&typeof msg==="object"&&msg.__cls&&rt.isInstanceOf(msg,MSG_I)){return msg;}
+var r=rest||[];
+if(r.length===1&&r[0]&&typeof r[0]==="object"&&typeof r[0].__cls==="string"&&r[0].__cls.charAt(0)==="["){r=Array.prototype.slice.call(r[0]);}
+return rt.invokeVirtual(paramFactory,"newMessage",r.length?D_NEWV:"(Ljava/lang/String;)Lorg/apache/logging/log4j/message/Message;",r.length?[msg,objArr(r)]:[msg]);};
 ctx._l4jLine=function(self,msg,rest){
 var mObj=null;
 if(msg&&typeof msg==="object"&&msg.__cls&&typeof rt.isInstanceOf==="function"&&rt.isInstanceOf(msg,MSG_I)){mObj=msg;}
@@ -17738,12 +17753,6 @@ lazy(sup){return makeLog4jLazy(sup,false,null);},
 relaxed(sup){return makeLog4jLazy(sup,false,null);},
 pure(sup){return makeLog4jLazy(sup,false,null);},
 value(v){return makeLog4jLazy(null,true,v);}}});
-_R("org/apache/logging/log4j/core/config/LoggerConfig",{methods:{getLevel(){return _O("org/apache/logging/log4j/Level",{_name:"INFO"});},setLevel:NOOP_FN,addAppender:NOOP_FN,removeAppender:NOOP_FN}});
-_R("org/apache/logging/log4j/core/config/Configuration",{isInterface:true,methods:{getLoggerConfig(){return _O("org/apache/logging/log4j/core/config/LoggerConfig",{});},getRootLogger(){return _O("org/apache/logging/log4j/core/config/LoggerConfig",{});}}});
-_R("org/apache/logging/log4j/core/LoggerContext",{methods:{start:NOOP_FN,stop:NOOP_FN,close:NOOP_FN,reconfigure:NOOP_FN,updateLoggers:NOOP_FN,getConfiguration(){return _O("org/apache/logging/log4j/core/config/Configuration",{});},getLogger(n){return _O("org/apache/logging/log4j/Logger",{_name:toJsStr(n||"")});}}});
-_R("org/apache/logging/log4j/core/config/Configurator",{staticMethods:{
-initialize(){return _O("org/apache/logging/log4j/core/LoggerContext",{});},
-reconfigure:NOOP_FN,setLevel:NOOP_FN,setRootLevel:NOOP_FN,setAllLevels:NOOP_FN,shutdown:NOOP_FN}});
 // log4j-core pieces mods build a log file sink from (JourneyMap's JMLogger): the page keeps logs on the
 // console, so the file appender starts and stops but writes nothing.
 var L4C="org/apache/logging/log4j/core/";
@@ -17794,10 +17803,11 @@ getLevel(){return this._level||null;},
 getMessage(){return this._message||null;},
 getThrown(){return this._thrown||null;},
 getTimeMillis(){return makeLong(ctx,this._timeMillis||0);},
-getThreadName(){return "Render thread";},
+getThreadName(){return this._thread||"Render thread";},
 toImmutable(){return this;},
 getSource(){return null;},
 isEndOfBatch:RET_FALSE,isIncludeLocation:RET_FALSE};
+_R(L4C+"LogEvent",{isInterface:true,interfaces:[_JI+"Serializable"]});
 _R(L4C+"impl/Log4jLogEvent",{
 interfaces:[L4C+"LogEvent"],
 methods:logEventMethods,
