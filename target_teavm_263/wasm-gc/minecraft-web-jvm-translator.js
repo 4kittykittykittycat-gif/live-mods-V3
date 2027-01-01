@@ -21958,6 +21958,24 @@ return null;}}},false,true);
 for(const n of["Mac","Android","Linux","AIX","WindowsCE","Windows","Solaris","DragonFlyBSD","FreeBSD","OpenBSD","NetBSD","GNU","ARM","Intel","PPC","SPARC","MIPS","LoongArch"])m["is"+n+"()Z"]=no;
 for(const n of["iskFreeBSD","isX11","hasRuntimeExec"])m[n+"()Z"]=no;
 regNew("com/sun/jna/Platform",{staticMethods:m,staticFields:{RESOURCE_PREFIX:"browser",ARCH:"wasm",HAS_BUFFERS:1,HAS_AWT:0,HAS_JAWT:0,RO_FIELDS:1,HAS_DLL_CALLBACKS:0,C_LIBRARY_NAME:"c",MATH_LIBRARY_NAME:"m"}});}
+// Where the engine's pack lacks JNA's own classes: its native part is missing, so its first use says so and every later one
+// finds a class that failed to start, as on a desktop JNA has no library for.
+{const jna="com/sun/jna/",NAT=jna+"Native";
+let failed=false;
+const fail=function(){
+if(failed)throw _mEx(_JL+"NoClassDefFoundError","Could not initialize class com.sun.jna.Native");
+failed=true;
+throw _mEx(_JL+"UnsatisfiedLinkError","Native library (com/sun/jna/browser/libjnidispatch.so) not found in resource path ()");};
+const st={},sf={};
+for(const n of["load","loadLibrary","register","unregister","getLastError","setLastError","getNativeSize","getLibraryOptions","getTypeMapper","getStringEncoding","toString","toByteArray","toCharArray","malloc","free","getDirectByteBuffer","getWindowID","getComponentID","synchronizedLibrary","setProtected","isProtected","detach"])st[n]=fail;
+for(const n of["POINTER_SIZE","LONG_SIZE","WCHAR_SIZE","SIZE_T_SIZE","BOOL_SIZE","LONG_DOUBLE_SIZE"])Object.defineProperty(sf,n,{enumerable:true,configurable:true,get:fail});
+_reg(NAT,{fallbackOnly:true,staticMethods:st,staticFields:sf});
+_reg(jna+"Pointer",{fallbackOnly:true,staticFields:{NULL:null},staticMethods:{"nativeValue(Lcom/sun/jna/Pointer;)J"(p){return p?p._p:0n;}},
+methods:{"<init>(J)V"(){fail();}}});
+for(const n of["Structure","Union","NativeLong","IntegerType","ptr/ByReference","Function","NativeLibrary","PointerType"])_reg(jna+n,{fallbackOnly:true,methods:{"<init>":fail},staticMethods:n==="NativeLibrary"||n==="Function"?{getInstance:fail,getProcess:fail,getFunction:fail}:{}});
+_reg(jna+"Memory",{fallbackOnly:true,superName:jna+"Pointer",methods:{"<init>":fail}});
+for(const n of["Int","Long","Pointer","Byte","Short","Float","Double","NativeLong"])_reg(jna+"ptr/"+n+"ByReference",{fallbackOnly:true,superName:jna+"ptr/ByReference",methods:{"<init>":fail}});
+for(const n of["Library","Callback","NativeMapped","Structure$ByValue","Structure$ByReference"])_reg(jna+n,{fallbackOnly:true,isInterface:true});}
 /*sockets-v1*/
 // java.net / java.nio.channels sockets. A page cannot open TCP, UDP or Unix-domain sockets, so these
 // behave like a JVM whose peers refuse every connection and whose binds are denied: connect/bind throw
@@ -80191,8 +80209,8 @@ function dropStandIns(){
 const names=[];
 for(const name of int.nativeClasses.keys()){
 const c=int.nativeClasses.get(name);
-// Netty outside the engine is the library's own, but for the classes the bridge has to replace.
-if(c.engine!==true&&(ownFile(name)||c.fallbackOnly&&opts.keepStandIns!==true&&name.startsWith("io/netty/")&&hasFile(name)))names.push(name);}
+// Netty and JNA outside the engine are the libraries' own, but for the classes the bridge has to replace.
+if(c.engine!==true&&(ownFile(name)||c.fallbackOnly&&opts.keepStandIns!==true&&(name.startsWith("io/netty/")||name.startsWith("com/sun/jna/"))&&hasFile(name)))names.push(name);}
 for(const name of names)int.nativeClasses.delete(name);
 if(names.length&&typeof rt._invalidateCaches==="function")rt._invalidateCaches();
 return names.length;}
