@@ -7565,10 +7565,46 @@ const op=insns[i].op;
 if(op===0xB9&&i<from+3&&cp[insns[i].idx].name==="hasNext"&&cp[insns[i].idx].owner.startsWith("java/util/"))return true;
 if(counts&&op>=0x9F&&op<=0xA4)return true;}
 return false;}
+/** The monitors a thread holds. The running thread's are in the runtime; the others keep theirs here meanwhile. */
+function swapMonitors(rt,to){
+const from={obj:rt._monObj0,count:rt._monCnt0,more:rt._monitorLocks};
+rt._monObj0=to.obj;
+rt._monCnt0=to.count;
+rt._monitorLocks=to.more;
+return from;}
+/** Whether another thread is inside this monitor. One that stays too long in it is taken for code that waits in a way no
+    thread can here, and the monitor is given anyway. */
+const MONITOR_PATIENCE_MS=2000;
+function monitorTaken(rt,fiber,obj){
+if(obj===null||typeof obj!=="object"&&typeof obj!=="function")return false;
+const holds=function(t){return t.obj===obj&&t.count>0||(t.more.get(obj)|0)>0;};
+let taken=rt._monOuter.some(holds);
+for(let i=0;!taken&&i<rt._bgThreads.length;i++){
+const f=rt._bgThreads[i];
+taken=f!==fiber&&f&&!f.done&&f._monitors!==undefined&&holds(f._monitors);}
+if(!taken){fiber._blockedSince=0;return false;}
+const now=bgNowMs();
+if(!fiber._blockedSince)fiber._blockedSince=now;
+return now-fiber._blockedSince<MONITOR_PATIENCE_MS;}
 function stepBgFiber(rt,fiber,maxOps,deadlineMs){
 if(fiber.done||fiber.frames.length===0){
 bgFinishFiber(rt,fiber);
 return 0;}
+const outer=swapMonitors(rt,fiber._monitors||{obj:null,count:0,more:new WeakMap()});
+fiber._monitors=undefined;
+rt._monOuter.push(outer);
+try{
+const left=fiber._waitLeft;
+if(left){
+// Back from Object.wait, which gave its monitor up.
+if(monitorTaken(rt,fiber,left.obj))return 0;
+fiber._waitLeft=null;
+for(let i=0;i<left.count;i++)rt._monEnter(left.obj);}
+return runBgFiber(rt,fiber,maxOps,deadlineMs);
+}finally{
+rt._monOuter.pop();
+fiber._monitors=swapMonitors(rt,outer);}}
+function runBgFiber(rt,fiber,maxOps,deadlineMs){
 const prevFiber=rt._bgActiveFiber;
 const prevDepth=rt._bgNativeDepth;
 rt._bgActiveFiber=fiber;
@@ -7941,6 +7977,9 @@ if(frame.idx===preIdx)frame.idx++;
 bgPushRet(S,pd.ret,directResult);
 break;}
 const targetFn=found.fn;
+if(targetFn.__locks!==undefined&&monitorTaken(rt,fiber,isStatic?rt.getClassObject(targetFn.__locks):recv)){
+bgRepushInvoke(S,!isStatic,recv,pd.params,args);
+return ops-1;}
 if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!neverWaits(rt,targetFn.__clsObj,targetFn.__methodDef)&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
 frame.idx++;
 const callA=isStatic?args:(args.length===0?[recv]:[recv].concat(args));
@@ -8020,6 +8059,7 @@ S.push(obj!=null&&rt.isInstanceOf(obj,cRef.name)?1:0);
 frame.idx++;
 break;}
 case 0xC2:{
+if(monitorTaken(rt,fiber,S[S.length-1]))return ops-1;
 const obj=S.pop();
 rt._monEnter(obj);
 frame.idx++;
@@ -54144,6 +54184,7 @@ _fieldLayoutEpoch:1,
 _boolTrue:null,
 _boolFalse:null,
 _monitorLocks:new WeakMap(),
+_monOuter:[],
 _monObj0:null,
 _monCnt0:0,
 _monCount(obj){
@@ -54348,6 +54389,10 @@ _bgYieldWait(monitorObj,timeoutMs){
 const f=this._bgActiveFiber;
 if(!f)return;
 const n=typeof timeoutMs==="bigint"?Number(timeoutMs):Number(timeoutMs||0);
+const held=monitorObj?this._monCount(monitorObj):0;
+if(held>0){
+f._waitLeft={obj:monitorObj,count:held};
+for(let i=0;i<held;i++)this._monExit(monitorObj);}
 f.state="WAITING";
 f._interruptibleWait=!f._retryInvoke?"wait interrupted":false;
 f.waitObj=monitorObj||null;
@@ -56181,6 +56226,7 @@ rtArg._monEnter(lockObj);
 try{return fn(rtArg,args);}
 finally{rtArg._monExit(lockObj);}};
 wrapped.__isCompiled=true;
+wrapped.__locks=cName;
 if(fn.__jvmRetCode!==undefined)wrapped.__jvmRetCode=fn.__jvmRetCode;
 const dFn=fn.__direct;
 if(dFn){
