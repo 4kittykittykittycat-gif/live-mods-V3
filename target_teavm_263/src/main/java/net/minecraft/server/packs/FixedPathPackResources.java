@@ -2,6 +2,8 @@
 
 package net.minecraft.server.packs;
 
+import com.mojang.logging.LogUtils;
+import com.mojang.serialization.DataResult;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +13,7 @@ import net.minecraft.client.web.WebLang;
 import net.minecraft.client.web.WebPackResources;
 import net.minecraft.server.packs.metadata.MetadataSectionType;
 import net.minecraft.server.packs.resources.ResourceMetadata;
+import net.minecraft.util.FileUtil;
 import org.jspecify.annotations.Nullable;
 
 // The game's own pack. Mods know it by this name and by its two path fields; here the files come from
@@ -28,7 +31,13 @@ public class FixedPathPackResources extends WebPackResources {
 	public void listResources(
 		final PackType type, final String namespace, final String directory, final PackResources.ResourceOutput output
 	) {
-		super.listResources(type, namespace, directory, output);
+		// Mojang's takes the path apart first, and mods look for that call to allow more than it does.
+		DataResult<List<String>> path = FileUtil.decomposePath(directory);
+		if (path.isSuccess()) {
+			super.listResources(type, namespace, String.join("/", path.getOrThrow()), output);
+		} else {
+			LogUtils.getLogger().error("Invalid path {}: {}", directory, path.error().orElseThrow().message());
+		}
 	}
 
 	@Override
