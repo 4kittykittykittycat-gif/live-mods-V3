@@ -719,6 +719,9 @@
 		"com/mojang/authlib/minecraft/UserApiService",
 		"com/mojang/authlib/services/MinecraftServicesDiscoveryService",
 		"com/mojang/authlib/HttpDiscoveryService",
+		"com/mojang/authlib/DiscoveryService",
+		"net/minecraft/client/web/WebLoginHooks",
+		"net/minecraft/client/web/SessionService",
 		"net/minecraft/client/multiplayer/AccountProfileKeyPairManager",
 		"net/minecraft/class_7434",
 		"net/minecraft/client/multiplayer/ProfileKeyPairManager",
@@ -742,6 +745,22 @@
 	for (var pci = 0; pci < PROTECTED_CLASSES.length; pci++) {
 		PROTECTED_CLASS_MAP[PROTECTED_CLASSES[pci]] = true;
 	}
+
+	// 26.3 has authlib's services in a package of their own. All of it is closed, what comes later too, except public data.
+	var AUTH_SERVICES = "com/mojang/authlib/services/";
+	var PUBLIC_SERVICES = nullObj();
+	PUBLIC_SERVICES[AUTH_SERVICES + "ProfileResult"] = true;
+	PUBLIC_SERVICES[AUTH_SERVICES + "ProfileActionType"] = true;
+	PUBLIC_SERVICES[AUTH_SERVICES + "ProfileNotFoundException"] = true;
+	PUBLIC_SERVICES[AUTH_SERVICES + "ToggleValue"] = true;
+	PUBLIC_SERVICES[AUTH_SERVICES + "ServicesKeyInfo"] = true;
+	PUBLIC_SERVICES[AUTH_SERVICES + "ServicesKeySet"] = true;
+	PUBLIC_SERVICES[AUTH_SERVICES + "ServicesKeyType"] = true;
+	PUBLIC_SERVICES[AUTH_SERVICES + "response/NameAndId"] = true;
+	PUBLIC_SERVICES[AUTH_SERVICES + "response/ProfileAction"] = true;
+	PUBLIC_SERVICES[AUTH_SERVICES + "response/discovery/Service"] = true;
+	PUBLIC_SERVICES[AUTH_SERVICES + "response/PresenceStatus"] = true;
+	PUBLIC_SERVICES[AUTH_SERVICES + "response/PresenceStatusDto"] = true;
 
 	var PROTECTED_CLASS_PREFIXES = nativeFreeze([
 		"com/mojang/authlib/yggdrasil/",
@@ -890,6 +909,7 @@
 					var p = PROTECTED_CLASS_PREFIXES[i];
 					if (callStrIndexOf(cn, p) === 0 || callStrIndexOf(outer, p) === 0) { state = 2; break; }
 				}
+				if (state === 0 && callStrIndexOf(outer, AUTH_SERVICES) === 0 && !PUBLIC_SERVICES[outer]) { state = 2; }
 				if (state === 0 && (callReTest(YGGDRASIL_PATH_RE, cn) || callReTest(YGGDRASIL_SVC_RE, cn))) {
 					state = 2;
 				}

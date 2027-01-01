@@ -1023,7 +1023,7 @@
         {
           "path": "port263/java/net/minecraft/client/gui/screens/worldselection/CreateWorldScreen.java",
           "edits": "port263/net/minecraft/client/gui/screens/worldselection/CreateWorldScreen.json",
-          "sha256": "447c83db5659e5dca288308c143749d936e1a73cd4e91e2a17383e6d8faf943f"
+          "sha256": "081a0c7d6f948868ea42d1d31d1b68f483f1fdf7d645af91d602c8e76d500463"
         }
       ]
     },
