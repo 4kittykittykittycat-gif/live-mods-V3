@@ -460,7 +460,8 @@ try {
 		result.stuck = [];
 		const note = text => append(`${((Date.now()-t0)/1000).toFixed(1)} [stuck] ${text}`);
 		try {
-			await send("Debugger.enable");
+			// A page that is busy answers no new domain. STUCK_STACKS=1 opens it ahead of time, at the price of slow Wasm.
+			if (!process.env.STUCK_STACKS) await send("Debugger.enable");
 			for (let i = 0; i < 3; i++) {
 				const frames = await new Promise((ok,no) => { onPause = ok; send("Debugger.pause").catch(no); setTimeout(() => no(Error("no pause")),60000); });
 				result.stuck.push(frames);
@@ -469,7 +470,7 @@ try {
 				await sleep(5000);
 			}
 		} catch (e) { note(e.message); }
-		finally { onPause = null; await send("Debugger.disable").catch(() => {}); }
+		finally { onPause = null; }
 	};
 	const screenshot = () => send("Page.captureScreenshot",{format:"jpeg",quality:80});
 	if (frames) capture = frameCapture(send,45000,1,async()=>{
@@ -742,6 +743,7 @@ try {
 	const worldMark = log.length;
 	if (profileJoin) await startProfile("join");
 	if (profileServer) await startProfile("server",await serverForProfile());
+	if (process.env.STUCK_STACKS) await send("Debugger.enable");
 	await click(275, 719);
 	const inWorld = `(() => { const s = EaglerMods.getState(); return !!(s && s.inWorld && s.player && !(s.screenName || s.screen)); })()`;
 	const worldTimeout = +(process.env.WORLD_MS || 240000);
@@ -775,16 +777,32 @@ try {
 	if (factories) result.factories = await ev("("+checkFactories+")()");
 	if (migrations) result.migrations = await ev("("+checkMigrations+")("+JSON.stringify(migrations)+")",120000);
 	await shot("world");
-	// The page puts its own far terrain in the place of some mods (Bobby, Distant Horizons). Their feature counts
-	// only when terrain beyond the real chunks is on the screen.
+	// The page puts its own far terrain in the place of some mods (Bobby, Distant Horizons). Their feature counts only
+	// when land the player has left stays on the screen: see some, go 15 chunks away, look back, and compare the
+	// picture with the one without far terrain. What moves by itself is measured first.
 	const own = (result.diagnostics?.mods || []).filter(m => m.enabled && m.jvmSummary === "Native WasmGC LOD engine").map(m => m.file);
 	if (own.length) {
 		const stats = () => ev("JSON.stringify(EaglerMods.lod ? EaglerMods.lod.getStats() : null)").then(x => { const v = JSON.parse(x); return typeof v === "string" ? JSON.parse(v) : v; });
-		const drawn = s => !!s && s.lodActive && s.regionsDrawn > 0 && s.opaqueQuads > 0 && s.distanceChunks > s.effectiveVanillaChunks && !s.skippedByShaders;
-		result.lod = {mods:own, stats:await stats()};
-		for (let i = 0; i < 24 && !drawn(result.lod.stats); i++) { await sleep(5000); result.lod.stats = await stats(); }
-		result.lod.ok = drawn(result.lod.stats) && result.lod.stats.errorCount === 0;
-		await shot("far");
+		const say = cmd => ev("EaglerMods.sendChat(" + JSON.stringify(cmd) + ")");
+		const differ = (a, b) => ev(`(async () => { const [p, q] = await Promise.all(${JSON.stringify([a, b])}.map(async x => {
+			const m = await createImageBitmap(await (await fetch("data:image/jpeg;base64," + x)).blob()), c = new OffscreenCanvas(m.width, m.height).getContext("2d");
+			c.drawImage(m, 0, 0); return c.getImageData(0, 0, m.width, m.height).data; })); let n = 0;
+			for (let i = 0; i < p.length; i += 4) if (Math.abs(p[i] - q[i]) + Math.abs(p[i + 1] - q[i + 1]) + Math.abs(p[i + 2] - q[i + 2]) > 48) n++;
+			return n * 4 / p.length; })()`, 60000);
+		const lod = result.lod = {mods:own};
+		for (let i = 0; i < 30; i++) { lod.seen = await stats(); if (lod.seen?.realChunks >= 120 && !lod.seen.pendingCaptures) break; await sleep(4000); }
+		await say("/gamemode spectator"); await sleep(500);
+		await say("/tp @s ~ 130 ~240 180 12"); await sleep(45000);
+		const first = await shot("far-before"), far = await shot("far");
+		lod.away = await stats();
+		await ev("EaglerMods.lod.setEnabled(false)"); await sleep(6000);
+		const without = await shot("far-off");
+		await ev("EaglerMods.lod.setEnabled(true)");
+		lod.moving = await differ(first, far); lod.share = await differ(far, without);
+		lod.ok = !!lod.away?.lodActive && lod.away.regionsDrawn > 0 && lod.away.errorCount === 0 && lod.share > 0.01 + 3 * lod.moving;
+		await say("/tp @s ~ 130 ~-240 0 0"); await sleep(8000);
+		await say("/execute at @s positioned over motion_blocking run tp @s ~ ~ ~"); await sleep(1000);
+		await say("/gamemode survival"); await sleep(4000);
 	}
 
 	// 5. what the game registered for the mods' namespaces
