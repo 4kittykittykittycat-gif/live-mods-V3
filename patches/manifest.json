@@ -2320,7 +2320,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/server/packs/VanillaPackResources.java",
           "edits": "twins/net/minecraft/server/packs/VanillaPackResources.json",
-          "sha256": "7caa3cc8e281b98c4b91dacf857c620620682b4dc9b76df19e12bcb32227ba55"
+          "sha256": "098f63c6718bf08a03eeb119367734748ece8ad947fafe355606781766baf13f"
         }
       ]
     },
@@ -2330,7 +2330,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/server/packs/VanillaPackResourcesBuilder.java",
           "edits": "twins/net/minecraft/server/packs/VanillaPackResourcesBuilder.json",
-          "sha256": "2f9c6cf0629c902ce3187607d83808acbc2adc73ffe5cfa42e5b27a7df2c75ba"
+          "sha256": "6ae1e33960c9b890a8509da5085f463706e68d5652eafebda5c1b11cc0c51b7f"
         }
       ]
     },
