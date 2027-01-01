@@ -51898,6 +51898,7 @@ installJdkRegex(rt);
 installJdkScan(rt);
 installJdkZip(rt);
 installJdkUtil(rt);
+installJdkRest(rt);
 if(rt._installJdkExceptions)rt._installJdkExceptions();
 installSupertypes(rt);
 }finally{
@@ -76316,6 +76317,423 @@ fresh(SLS,AST,[...SQALL,CLN,SER],withBare(Object.assign(kSLS,ssM)));
 reg(SIE,{methods:entM(true)});
 reg(SME,{methods:entM(false)});
 Object.assign(K,{tmM,tsM,slM,smM,tmInit,slInit,tsInit,ssInit});}
+/*jdk-rest*/
+// The rest of the JDK that mods name (scripts/mod_engine/jdk_scan.mjs lists it): what the layers above lack or have only
+// in simple mode. Groups few mods touch are put together when the first of their classes is asked for. Written from the
+// documented and observed behaviour of JDK 25; what a page cannot do fails as on a headless system that refuses it.
+function installJdkRest(rt){
+const J=rt._jio,K=rt.__ju;
+if(!J||!K)return;
+const JL=_JL,JU=_JU,JUC=_JUC,JI=_JI,JN=_JN,JT="java/net/",OBJ=_OBJ,STR=_STR,LO="Ljava/lang/Object;",LS="Ljava/lang/String;";
+const{ex,iv,isA,npe,own,big,newB,copyOf,rdN,wrN}=J;
+const IAE=_IAE,ISE=_ISE,NPE=_NPE,UOE=_UOE,IOE=JI+"IOException",EA=Object.freeze([]),B=v=>v?1:0;
+const ii=(o,c,n,d,a)=>rt.invokeInterface(o,c,n,d,a||EA),is=(c,n,d,a)=>rt.invokeStatic(c,n,d,a||EA);
+const make=(c,d,a)=>rt.newInstance(c,d||"()V",a||EA),str=v=>v==null?null:rt.asJsString(v);
+const uoe=m=>ex(UOE,m),iae=m=>ex(IAE,m),ise=m=>ex(ISE,m);
+const need=(v,m)=>{if(v==null)throw npe(m);return v;};
+// what string concatenation makes of a value
+const show=v=>v==null?"null":typeof v==="string"?v:str(iv(v,"toString","()"+LS));
+const same=(a,b)=>K.oeq(a,b),hash=o=>K.hashOf(o);
+const objs=(type,list)=>{const a=rt._newObjectArray(type,list.length);for(let i=0;i<list.length;i++)a[i]=list[i];return a;};
+const listOf=list=>{const l=make(JU+"ArrayList");l._items=list;l._arr=list;return l;};
+const fixed=l=>is(JU+"Collections","unmodifiableList","(Ljava/util/List;)Ljava/util/List;",[l]);
+const fixedMap=m=>is(JU+"Collections","unmodifiableMap","(Ljava/util/Map;)Ljava/util/Map;",[m]);
+const put=(m,k,v)=>ii(m,JU+"Map","put","("+LO+LO+")"+LO,[k,v]),get=(m,k)=>ii(m,JU+"Map","get","("+LO+")"+LO,[k]);
+// the elements of any Iterable
+const all=it=>{const out=[],i=ii(it,JL+"Iterable","iterator","()Ljava/util/Iterator;");while(ii(i,JU+"Iterator","hasNext","()Z"))out.push(ii(i,JU+"Iterator","next","()"+LO));return out;};
+const opt=v=>is(JU+"Optional","ofNullable","("+LO+")Ljava/util/Optional;",[v===undefined?null:v]);
+const u8=(b,o,n)=>{const r=new Uint8Array(n===undefined?b.length:n),from=o|0;for(let i=0;i<r.length;i++)r[i]=b[from+i];return r;};
+const jb=u=>{const a=newB(u.length);for(let i=0;i<u.length;i++)a[i]=(u[i]<<24)>>24;return a;};
+const nat=n=>rt.nativeClasses.get(n);
+// adds to a class that is there already; whole classes go through own()
+const more=(name,def)=>{if(def.methods)def.methods=withBare(def.methods);return rt.registerNativeClass(name,def);};
+const iface=(name,methods,supers,statics)=>own(name,{isInterface:true,interfaces:supers||[],methods:methods||{},...statics});
+/** An enum: its constants by name, in order. */
+function enumOf(name,names,def){
+const sf=Object.create(null),fd=Object.create(null),list=names.map((n,i)=>sf[n]={__cls:name,_enumName:n,_ordinal:i}),L="L"+name+";";
+for(const n of names)fd[n]=L;
+own(name,{superName:JL+"Enum",...def,staticFields:sf,fieldDescriptors:fd,staticMethods:{
+["values()["+L](){return objs(name,list);},
+["valueOf("+LS+")"+L](n){const v=sf[str(need(n,"Name is null"))];if(!v)throw iae("No enum constant "+name.replace(/[/$]/g,".")+"."+str(n));return v;},
+...(def&&def.staticMethods)}});
+return sf;}
+// groups of classes that come when one of them is named
+const groups=[];
+const lazy=(names,install)=>groups.push({names,install,done:false});
+rt.registerLazyNativeResolver(canon=>{
+for(const g of groups)if(!g.done&&(typeof g.names==="object"&&g.names instanceof RegExp?g.names.test(canon):g.names.includes(canon))){
+g.done=true;
+g.install();}
+return null;});
+// ---- java.net
+const URLC=JT+"URL",UC=JT+"URLConnection",HUC=JT+"HttpURLConnection",SUC="javax/net/ssl/HttpsURLConnection",INA=JT+"InetAddress",ISA=JT+"InetSocketAddress";
+const MUE=JT+"MalformedURLException",HANDLER=JT+"URLStreamHandler";
+{
+// An address made elsewhere in this runtime may carry only _host and _port.
+const settle=a=>{
+if(a._addr===undefined){
+a._addr=null;
+if(a._host==null)a._addr=is(INA,"getByAddress","([B)L"+INA+";",[newB(4)]);
+else try{a._addr=is(INA,"getByName","("+LS+")L"+INA+";",[a._host]);}catch(e){if(!isA(e,IOE))throw e;}}
+return a._addr;};
+const ckPort=n=>{if(n<0||n>65535)throw iae("port out of range:"+n);return n;};
+const ipOf=a=>str(iv(a,"getHostAddress","()"+LS));
+const wildcard=()=>{const a=is(INA,"getByAddress","([B)L"+INA+";",[newB(4)]);a._hostName="0.0.0.0";return a;};
+const init=(a,host,addr,port)=>{a._host=host;a._addr=addr;a._port=port;a._addrStr=(host||"")+":"+port;};
+const nameOf=a=>{const d=settle(a);return d===null?a._host:a._host!=null&&a._host!==ipOf(d)?a._host:str(iv(d,"getHostName","()"+LS));};
+own(ISA,{superName:JT+"SocketAddress",methods:{
+"<init>(I)V"(port){init(this,null,wildcard(),ckPort(port|0));},
+"<init>(Ljava/net/InetAddress;I)V"(addr,port){init(this,null,addr==null?wildcard():addr,ckPort(port|0));},
+"<init>(Ljava/lang/String;I)V"(host,port){
+if(host==null)throw iae("hostname can't be null");
+ckPort(port|0);
+this._addr=undefined;this._host=str(host);
+if(settle(this)===null)init(this,this._host,null,port|0);else init(this,null,this._addr,port|0);},
+"getPort()I"(){return this._port|0;},
+"getAddress()Ljava/net/InetAddress;"(){return settle(this);},
+"getHostName()Ljava/lang/String;"(){return nameOf(this);},
+"getHostString()Ljava/lang/String;"(){const d=settle(this);return this._host!=null?this._host:d._hostName||ipOf(d);},
+"isUnresolved()Z"(){return B(settle(this)===null);},
+"toString()Ljava/lang/String;"(){
+const d=settle(this);
+if(d===null)return this._host+"/<unresolved>:"+this._port;
+const s=show(d),i=s.lastIndexOf("/")+1;
+return(isA(d,JT+"Inet6Address")?s.slice(0,i)+"["+s.slice(i)+"]":s)+":"+this._port;},
+"equals(Ljava/lang/Object;)Z"(o){
+if(!isA(o,ISA)||(o._port|0)!==(this._port|0))return 0;
+const a=settle(this),b=settle(o);
+return B(a===null?b===null&&this._host.toLowerCase()===o._host.toLowerCase():b!==null&&same(a,b));},
+"hashCode()I"(){const d=settle(this);return((d===null?javaStringHashCode(this._host.toLowerCase()):hash(d))+(this._port|0))|0;}},
+staticMethods:{"createUnresolved(Ljava/lang/String;I)Ljava/net/InetSocketAddress;"(host,port){
+if(host==null)throw iae("hostname can't be null");
+const a={__cls:ISA};
+init(a,str(host),null,ckPort(port|0));
+return a;}}});
+more(JT+"SocketAddress",{methods:{"<init>()V"(){}}});
+if(nat(JT+"DatagramSocket"))for(const c of[JT+"DatagramSocket",JT+"MulticastSocket"])more(c,{methods:{"getLocalAddress()Ljava/net/InetAddress;"(){return this._closed?null:wildcard();},
+"getLocalSocketAddress()Ljava/net/SocketAddress;"(){return this._closed?null:make(ISA,"(I)V",[this._lport|0]);}}});
+more(JT+"Inet6Address",{methods:{"getScopedInterface()Ljava/net/NetworkInterface;"(){return null;}}});}
+iface(JT+"ProtocolFamily",{"name()Ljava/lang/String;":null});
+enumOf(JT+"StandardProtocolFamily",["INET","INET6","UNIX"],{interfaces:[JT+"ProtocolFamily"]});
+own(JT+"PasswordAuthentication",{methods:{
+"<init>(Ljava/lang/String;[C)V"(u,p){need(p,"Cannot invoke \"[C.clone()\" because \"password\" is null");this._user=u;this._pass=p.slice();this._pass.__cls="[C";this._pass.__elemType="C";},
+"getUserName()Ljava/lang/String;"(){return this._user;},
+"getPassword()[C"(){return this._pass;}}});
+{
+// Nothing asks for a login here: there is no connection that could answer 401.
+const A=JT+"Authenticator",TYPE=A+"$RequestorType",types=enumOf(TYPE,["PROXY","SERVER"]);
+let current=null;
+const field=(n,k)=>({["get"+n](){return this[k]===undefined?null:this[k];}})["get"+n];
+own(A,{methods:{
+"<init>()V"(){},
+"getPasswordAuthentication()Ljava/net/PasswordAuthentication;"(){return null;},
+"requestPasswordAuthenticationInstance(Ljava/lang/String;Ljava/net/InetAddress;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/net/URL;Ljava/net/Authenticator$RequestorType;)Ljava/net/PasswordAuthentication;"(host,addr,port,protocol,prompt,scheme,url,type){
+this._rhost=host;this._raddr=addr;this._rport=port|0;this._rproto=protocol;this._rprompt=prompt;this._rscheme=scheme;this._rurl=url;this._rtype=type;
+return iv(this,"getPasswordAuthentication","()Ljava/net/PasswordAuthentication;");},
+"getRequestingHost()Ljava/lang/String;":field("RequestingHost","_rhost"),"getRequestingSite()Ljava/net/InetAddress;":field("RequestingSite","_raddr"),
+"getRequestingPort()I"(){return this._rport|0;},"getRequestingProtocol()Ljava/lang/String;":field("RequestingProtocol","_rproto"),
+"getRequestingPrompt()Ljava/lang/String;":field("RequestingPrompt","_rprompt"),"getRequestingScheme()Ljava/lang/String;":field("RequestingScheme","_rscheme"),
+"getRequestingURL()Ljava/net/URL;":field("RequestingURL","_rurl"),"getRequestorType()Ljava/net/Authenticator$RequestorType;"(){return this._rtype||types.SERVER;}},
+staticMethods:{"setDefault(Ljava/net/Authenticator;)V"(a){current=a===undefined?null:a;},"getDefault()Ljava/net/Authenticator;"(){return current;}}});}
+// A page knows no network cards; the loopback one is always there.
+lazy([JT+"NetworkInterface"],()=>{
+const NI=JT+"NetworkInterface",lo={__cls:NI},addr=()=>is(INA,"getLoopbackAddress","()L"+INA+";");
+const en=l=>is(JU+"Collections","enumeration","(Ljava/util/Collection;)Ljava/util/Enumeration;",[listOf(l)]),st=l=>is(JU+"Arrays","stream","(["+LO+")Ljava/util/stream/Stream;",[objs(OBJ,l)]);
+own(NI,{methods:{
+"getName()Ljava/lang/String;"(){return"lo";},"getDisplayName()Ljava/lang/String;"(){return"lo";},"getIndex()I"(){return 1;},
+"getInetAddresses()Ljava/util/Enumeration;"(){return en([addr()]);},"inetAddresses()Ljava/util/stream/Stream;"(){return st([addr()]);},
+"getInterfaceAddresses()Ljava/util/List;"(){return listOf([]);},"getSubInterfaces()Ljava/util/Enumeration;"(){return en([]);},"subInterfaces()Ljava/util/stream/Stream;"(){return st([]);},"getParent()Ljava/net/NetworkInterface;"(){return null;},
+"isUp()Z"(){return 1;},"isLoopback()Z"(){return 1;},"isPointToPoint()Z"(){return 0;},"isVirtual()Z"(){return 0;},"supportsMulticast()Z"(){return 0;},
+"getHardwareAddress()[B"(){return null;},"getMTU()I"(){return 65536;},"equals(Ljava/lang/Object;)Z"(o){return B(o===this);},"hashCode()I"(){return 3459;},"toString()Ljava/lang/String;"(){return"name:lo (lo)";}},
+staticMethods:{
+"getNetworkInterfaces()Ljava/util/Enumeration;"(){return en([lo]);},"networkInterfaces()Ljava/util/stream/Stream;"(){return st([lo]);},
+"getByName(Ljava/lang/String;)Ljava/net/NetworkInterface;"(n){return str(need(n))==="lo"?lo:null;},"getByIndex(I)Ljava/net/NetworkInterface;"(i){if((i|0)<0)throw iae("Interface index can't be negative");return(i|0)===1?lo:null;},
+"getByInetAddress(Ljava/net/InetAddress;)Ljava/net/NetworkInterface;"(a){return iv(need(a),"isLoopbackAddress","()Z")?lo:null;}}});});
+
+// ---- URLs. The stand-in's own way to open one stays: it holds the guard, the jars and the files.
+{
+const oldU=nat(URLC).methods,open0=oldU["openConnection()Ljava/net/URLConnection;"],stream0=oldU["openStream()Ljava/io/InputStream;"];
+// "memory" is this runtime's own, for files in jars
+const KNOWN={http:80,https:443,ftp:21,file:-1,jar:-1,jrt:-1,jmod:-1,mailto:-1,memory:-1};
+let factory=null;
+const made=new Map();
+const handlerOf=p=>{
+if(factory!==null){
+if(!made.has(p))made.set(p,ii(factory,JT+"URLStreamHandlerFactory","createURLStreamHandler","("+LS+")L"+HANDLER+";",[p]));
+if(made.get(p)!==null)return made.get(p);}
+return null;};
+const bad=m=>ex(MUE,m);
+// u: {p protocol, a authority, i user info, h host, n port, f path, q query, r ref}
+const form=u=>u.p+":"+(u.a?"//"+u.a:"")+(u.f||"")+(u.q!=null?"?"+u.q:"")+(u.r!=null?"#"+u.r:"");
+const store=(o,u,handler)=>{
+o._protocol=u.p;o._host=u.h||"";o._port=u.n;o._path=u.f||"";o._query=u.q==null?null:u.q;o._ref=u.r==null?null:u.r;
+o._auth=u.a==null?null:u.a;o._info=u.i==null?null:u.i;o._raw=form(u);o._handler=handler||null;};
+const load=o=>{
+if(o._auth===undefined){
+const s=o._raw||o._url||"",m=/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(s);
+o._auth=m&&o._protocol!=="jar"?m[1]:null;
+o._info=o._auth!==null&&o._auth.includes("@")?o._auth.slice(0,o._auth.indexOf("@")):null;}
+return{p:o._protocol||"",a:o._auth,i:o._info,h:o._host||"",n:o._port===undefined?-1:o._port|0,f:o._path||"",q:o._query,r:o._ref};};
+const number=s=>{if(!/^[+-]?\d+$/.test(s)||Math.abs(+s)>2147483647)throw ex(JL+"NumberFormatException","For input string: \""+s+"\"");return+s;};
+const tidy=f=>{
+let i;
+while((i=f.indexOf("/./"))>=0)f=f.slice(0,i)+f.slice(i+2);
+for(i=0;(i=f.indexOf("/../",i))>=0;){
+const k=i>0?f.lastIndexOf("/",i-1):-1;
+if(k>=0&&f.indexOf("/../",k)!==k){f=f.slice(0,k)+f.slice(i+3);i=0;}else i+=3;}
+while(f.endsWith("/..")){
+const e=f.length-3,k=e>0?f.lastIndexOf("/",e-1):-1;
+if(k<0)break;
+f=f.slice(0,k+1);}
+if(f.startsWith("./")&&f.length>2)f=f.slice(2);
+return f.endsWith("/.")?f.slice(0,-1):f;};
+const parseJar=(u,s)=>{
+const at=s.indexOf("#");
+if(at>=0){u.r=s.slice(at+1);s=s.slice(0,at);}
+if(/^[a-z][a-z0-9+.-]*:/i.test(s)){
+if(!s.includes("!/")){
+if(!s.startsWith("memory:"))throw bad("no !/ in spec");
+}
+}else{
+const c=u.f,bang=c.lastIndexOf("!/");
+if(s.startsWith("/")){
+if(bang<0)throw bad("no !/ in context URL");
+s=c.slice(0,bang+1)+s;
+}else{
+if(!c.endsWith("/")&&c.lastIndexOf("/")<0)throw bad("no !/ in context URL");
+s=c.slice(0,c.lastIndexOf("/")+1)+s;}
+const b2=s.lastIndexOf("!/");
+if(b2>=0)s=s.slice(0,b2+1)+tidy(s.slice(b2+1));}
+u.f=s;u.q=null;};
+const parse=(u,s)=>{
+let t=s;
+const at=t.indexOf("#");
+if(at>=0){u.r=t.slice(at+1);t=t.slice(0,at);}
+let onlyQuery=false;
+const k=t.indexOf("?");
+if(k>=0){onlyQuery=k===0;u.q=t.slice(k+1);t=t.slice(0,k);}
+if(t.startsWith("//")&&!t.startsWith("////")){
+t=t.slice(2);
+const e=t.indexOf("/"),a=e<0?t:t.slice(0,e);
+t=e<0?"":t.slice(e);
+u.a=a;u.i=null;
+let h=a;
+const c=a.indexOf("@");
+if(c>=0){if(c!==a.lastIndexOf("@"))h="";else{u.i=a.slice(0,c);h=a.slice(c+1);}}
+u.n=-1;
+if(h.startsWith("[")){
+const z=h.indexOf("]");
+if(z<=2||z+1<h.length&&h[z+1]!==":")throw iae("Invalid authority field: "+a);
+if(z+2<h.length)u.n=number(h.slice(z+2));
+h=h.slice(0,z+1);
+}else if(h.includes(":")){
+const z=h.indexOf(":");
+if(z+1<h.length)u.n=number(h.slice(z+1));
+h=h.slice(0,z);}
+if(u.n<-1)throw iae("Invalid port number :"+u.n);
+u.h=h;
+if(a.length>0)u.f="";}
+if(t.length>0){
+if(t[0]==="/")u.f=t;
+else if(u.f){
+const c=u.f.lastIndexOf("/");
+u.f=(c<0&&u.a!=null?"/":u.f.slice(0,c+1))+t;
+}else u.f=(u.a!=null?"/":"")+t;
+}else if(onlyQuery&&u.f!=null){
+const c=u.f.lastIndexOf("/");
+u.f=u.f.slice(0,c<0?0:c)+"/";}
+u.f=tidy(u.f||"");};
+const build=(self,context,spec,handler)=>{
+if(spec==null)throw bad("Cannot invoke \"String.length()\" because \"spec\" is null");
+const original=str(spec);
+let s=original.replace(/^[\0- ]+|[\0- ]+$/g,""),proto=null;
+if(/^url:/i.test(s))s=s.slice(4);
+const m=/^([^/:#]*):/.exec(s);
+if(m&&/^[a-z][a-z0-9.+-]*$/i.test(m[1])){proto=m[1].toLowerCase();s=s.slice(m[0].length);}
+let u={p:proto,a:null,i:null,h:"",n:-1,f:"",q:null,r:null};
+if(context!=null){
+const c=load(context);
+if(proto===null||proto===c.p){
+if(handler==null)handler=context._handler||null;
+if(proto===null||c.f.startsWith("/")){
+u={...c,q:null,r:null};
+if(s===""||s[0]==="#"){u.q=c.q;if(s==="")u.r=c.r;}}}}
+if(u.p===null)throw bad("no protocol: "+original);
+if(handler==null){
+handler=handlerOf(u.p);
+if(handler===null&&!_HOP.call(KNOWN,u.p))throw bad("unknown protocol: "+u.p);}
+try{
+if(u.p==="jar")parseJar(u,s);
+else if(handler!=null&&handler.__cls!==HANDLER&&rt.definedClasses.has(handler.__cls)){
+// The handler may parse for itself, and then says setURL.
+store(self,u,handler);
+iv(handler,"parseURL","(Ljava/net/URL;"+LS+"II)V",[self,s,0,s.indexOf("#")<0?s.length:s.indexOf("#")]);
+if(s.indexOf("#")>=0){self._ref=s.slice(s.indexOf("#")+1);self._raw=form(load(self));}
+return;
+}else parse(u,s);
+}catch(e){
+if(isA(e,MUE)||!isA(e,JL+"Exception"))throw e;
+const x=bad(e.detailMessage);
+x.cause=e;
+throw x;}
+store(self,u,handler);};
+const fromParts=(self,proto,host,port,file,handler)=>{
+const p=str(need(proto)).toLowerCase();
+let h=str(host),f=str(file),r=null,q=null,a=null;
+if(h!==null){
+if(h.includes(":")&&!h.startsWith("["))h="["+h+"]";
+if(port<-1)throw bad("Invalid port number :"+port);
+a=port===-1?h:h+":"+port;}
+need(f);
+const at=f.indexOf("#");
+if(at>=0){r=f.slice(at+1);f=f.slice(0,at);}
+const k=f.lastIndexOf("?");
+if(k>=0){q=f.slice(k+1);f=f.slice(0,k);}
+if(handler==null){handler=handlerOf(p);if(handler===null&&!_HOP.call(KNOWN,p))throw bad("unknown protocol: "+p);}
+store(self,{p,a,i:null,h:h===null?"":h,n:port,f,q,r},handler);};
+const defPort=o=>o._handler?iv(o._handler,"getDefaultPort","()I")|0:_HOP.call(KNOWN,o._protocol)?KNOWN[o._protocol]:-1;
+const sameFile=(a,b)=>{
+const x=load(a),y=load(b),port=(o,u)=>u.n!==-1?u.n:defPort(o);
+return x.p===y.p&&x.f===y.f&&(x.q==null?null:x.q)===(y.q==null?null:y.q)&&port(a,x)===port(b,y)&&x.h.toLowerCase()===y.h.toLowerCase();};
+const urlHash=o=>{
+const u=load(o),p=u.n!==-1?u.n:defPort(o);
+return(javaStringHashCode(u.p)+javaStringHashCode(u.h.toLowerCase())+javaStringHashCode(u.f+(u.q!=null?"?"+u.q:""))+p+(u.r==null?0:javaStringHashCode(u.r)))|0;};
+const connect=(u,proxy)=>{
+if(u._handler){
+const c=proxy?iv(u._handler,"openConnection","(Ljava/net/URL;Ljava/net/Proxy;)Ljava/net/URLConnection;",[u,proxy]):iv(u._handler,"openConnection","(Ljava/net/URL;)Ljava/net/URLConnection;",[u]);
+return c;}
+const c=open0.call(u);
+if(c&&c.__cls===HUC&&u._protocol==="https")c.__cls=SUC;
+return c;};
+more(URLC,{interfaces:[JI+"Serializable"],methods:{
+"<init>(Ljava/lang/String;)V"(s){build(this,null,s,null);},
+"<init>(Ljava/net/URL;Ljava/lang/String;)V"(c,s){build(this,c,s,null);},
+"<init>(Ljava/net/URL;Ljava/lang/String;Ljava/net/URLStreamHandler;)V"(c,s,h){build(this,c,s,h);},
+"<init>(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)V"(p,h,n,f){fromParts(this,p,h,n|0,f,null);},
+"<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"(p,h,f){fromParts(this,p,h,-1,f,null);},
+"<init>(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/net/URLStreamHandler;)V"(p,h,n,f,x){fromParts(this,p,h,n|0,f,x);},
+"getAuthority()Ljava/lang/String;"(){const a=load(this).a;return a==null?null:a;},
+"getUserInfo()Ljava/lang/String;"(){const a=load(this).i;return a==null?null:a;},
+"getDefaultPort()I"(){return defPort(this);},
+"getQuery()Ljava/lang/String;"(){return this._query==null?null:this._query;},
+"getRef()Ljava/lang/String;"(){return this._ref==null?null:this._ref;},
+"sameFile(Ljava/net/URL;)Z"(o){return B(sameFile(this,need(o)));},
+"equals(Ljava/lang/Object;)Z"(o){return B(o===this||isA(o,URLC)&&sameFile(this,o)&&(this._ref==null?null:this._ref)===(o._ref==null?null:o._ref));},
+"hashCode()I"(){return urlHash(this);},
+"openConnection()Ljava/net/URLConnection;"(){return connect(this,null);},
+"openConnection(Ljava/net/Proxy;)Ljava/net/URLConnection;"(p){if(p==null)throw iae("proxy can not be null");return connect(this,this._handler?p:null);},
+"openStream()Ljava/io/InputStream;"(){return this._handler?iv(connect(this,null),"getInputStream","()Ljava/io/InputStream;"):stream0.call(this);},
+"getContent()Ljava/lang/Object;"(){return iv(connect(this,null),"getContent","()"+LO);}},
+staticMethods:{
+"of(Ljava/net/URI;Ljava/net/URLStreamHandler;)Ljava/net/URL;"(uri,h){
+need(uri,"Cannot invoke \"java.net.URI.isAbsolute()\" because \"uri\" is null");
+if(!iv(uri,"isAbsolute","()Z"))throw iae("URI is not absolute");
+return make(URLC,"(Ljava/net/URL;"+LS+"L"+HANDLER+";)V",[null,show(uri),h]);},
+"setURLStreamHandlerFactory(Ljava/net/URLStreamHandlerFactory;)V"(f){if(factory!==null)throw ex(JL+"Error","factory already defined");factory=f==null?null:f;made.clear();}}});
+if(!nat(JT+"URLStreamHandlerFactory"))iface(JT+"URLStreamHandlerFactory",{"createURLStreamHandler(Ljava/lang/String;)Ljava/net/URLStreamHandler;":null});
+more(HANDLER,{methods:{
+"<init>()V"(){},
+"openConnection(Ljava/net/URL;Ljava/net/Proxy;)Ljava/net/URLConnection;"(){throw uoe("Method not implemented.");},
+"parseURL(Ljava/net/URL;Ljava/lang/String;II)V"(u,s,from,to){const p=load(u);parse(p,str(s).slice(from|0,to|0));iv(this,"setURL","(Ljava/net/URL;"+LS+LS+"I"+LS+LS+LS+LS+LS+")V",[u,p.p,p.h,p.n,p.a,p.i,p.f,p.q,p.r]);},
+"setURL(Ljava/net/URL;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"(u,p,h,n,a,i,f,q,r){store(u,{p:str(p),h:str(h),n:n|0,a:str(a),i:str(i),f:str(f),q:str(q),r:str(r)},this);},
+"getDefaultPort()I"(){return-1;},
+"equals(Ljava/net/URL;Ljava/net/URL;)Z"(a,b){return B(sameFile(a,b)&&a._ref===b._ref);},
+"sameFile(Ljava/net/URL;Ljava/net/URL;)Z"(a,b){return B(sameFile(a,b));},
+"hashCode(Ljava/net/URL;)I"(u){return urlHash(u);},
+"toExternalForm(Ljava/net/URL;)Ljava/lang/String;"(u){return form(load(u));}}});
+
+// Connections keep what was set on them. A request is a list of [name, values], names without regard to case.
+const requests=c=>{
+if(c._req===undefined){
+c._req=[];
+if(c._headers)for(const k in c._headers)c._req.push([k,[c._headers[k]]]);}
+return c._req;};
+const find=(c,k)=>requests(c).find(e=>e[0].toLowerCase()===k.toLowerCase());
+const setReq=(c,k,v,add)=>{
+need(k,"key is null");
+if(c._connected)throw ise("Already connected");
+const key=str(k),val=str(v),e=find(c,key);
+if(!e)c._req.push([key,[val]]);
+else if(add)e[1].push(val);
+else e[1][e[1].length-1]=val;
+if(!c._headers)c._headers=Object.create(null);
+c._headers[key]=val;};
+// The answer's headers, as [name, value]; the status line has no name.
+const answer=c=>{
+const h=[];
+if(isA(c,HUC))h.push([null,"HTTP/1.1 "+(iv(c,"getResponseCode","()I")|0)+" "+str(iv(c,"getResponseMessage","()"+LS))]);
+if(c._responseHeaders)for(const k of _OK(c._responseHeaders))h.push([k,c._responseHeaders[k]]);
+return h;};
+const grouped=l=>{
+const m=make(JU+"LinkedHashMap"),seen=new Map();
+for(const[k,v]of l){if(!seen.has(k))seen.set(k,[]);seen.get(k).push(...(_IA(v)?v:[v]));}
+for(const[k,v]of seen)put(m,k,fixed(listOf(v)));
+return fixedMap(m);};
+const header=(c,k)=>iv(c,"getHeaderField","("+LS+")"+LS,[k]);
+const date=(c,k,d)=>iv(c,"getHeaderFieldDate","("+LS+"J)J",[k,d]);
+const flag=(key,dflt,name)=>({
+["get"+name+"()Z"](){return B(this[key]===undefined?dflt:this[key]);},
+["set"+name+"(Z)V"](v){if(this._connected)throw ise("Already connected");this[key]=!!v;}});
+const wait=(key,name)=>({
+["get"+name+"()I"](){return this[key]|0;},
+["set"+name+"(I)V"](v){if((v|0)<0)throw iae("timeouts can't be negative");this[key]=v|0;}});
+const conn={
+...flag("_doIn",true,"DoInput"),...flag("_doOut",false,"DoOutput"),...flag("_ask",false,"AllowUserInteraction"),...flag("_caches",true,"UseCaches"),
+...wait("_connectTimeout","ConnectTimeout"),...wait("_readTimeout","ReadTimeout"),
+"getIfModifiedSince()J"(){return big(this._since||0n);},
+"setIfModifiedSince(J)V"(v){if(this._connected)throw ise("Already connected");this._since=big(v);},
+"setRequestProperty(Ljava/lang/String;Ljava/lang/String;)V"(k,v){setReq(this,k,v,false);},
+"addRequestProperty(Ljava/lang/String;Ljava/lang/String;)V"(k,v){setReq(this,k,v,true);},
+"getRequestProperty(Ljava/lang/String;)Ljava/lang/String;"(k){if(this._connected)throw ise("Already connected");if(k==null)return null;const e=find(this,str(k));return e?e[1][e[1].length-1]:null;},
+"getRequestProperties()Ljava/util/Map;"(){if(this._connected)throw ise("Already connected");return grouped(requests(this));},
+"getHeaderField(I)Ljava/lang/String;"(n){const e=answer(this)[n|0];return e?_IA(e[1])?e[1][e[1].length-1]:str(e[1]):null;},
+"getHeaderFieldKey(I)Ljava/lang/String;"(n){const e=answer(this)[n|0];return e?e[0]:null;},
+"getHeaderFields()Ljava/util/Map;"(){return grouped(answer(this));},
+"getHeaderFieldInt(Ljava/lang/String;I)I"(k,d){const v=header(this,k);return v!=null&&/^[+-]?\d+$/.test(v)&&Math.abs(+v)<=2147483647?+v|0:d|0;},
+"getHeaderFieldLong(Ljava/lang/String;J)J"(k,d){const v=header(this,k);return v!=null&&/^[+-]?\d+$/.test(v)?BigInt.asIntN(64,BigInt(v.replace("+",""))):big(d);},
+"getHeaderFieldDate(Ljava/lang/String;J)J"(k,d){const v=header(this,k),t=v==null?NaN:Date.parse(v);return Number.isNaN(t)?big(d):BigInt(t);},
+"getDate()J"(){return date(this,"date",0n);},"getExpiration()J"(){return date(this,"expires",0n);},"getLastModified()J"(){return date(this,"last-modified",0n);},
+"getContent()Ljava/lang/Object;"(){return iv(this,"getInputStream","()Ljava/io/InputStream;");},
+"getContent([Ljava/lang/Class;)Ljava/lang/Object;"(cs){const o=iv(this,"getInputStream","()Ljava/io/InputStream;");for(let i=0;i<cs.length;i++)if(iv(cs[i],"isInstance","("+LO+")Z",[o]))return o;return null;},
+"getPermission()Ljava/security/Permission;"(){return make("java/security/AllPermission");},
+"toString()Ljava/lang/String;"(){return show(iv(this,"getClass","()Ljava/lang/Class;")).replace(/^class /,"")+":"+show(this._url);},
+// ready when a mod's own connection class reads them
+};
+let defaultCaches=true;
+const caches={"getDefaultUseCaches()Z"(){return B(defaultCaches);},"setDefaultUseCaches(Z)V"(v){defaultCaches=!!v;}};
+more(UC,{methods:{...conn,...caches},fields:{
+url:{get(){return this._url===undefined?null:this._url;},set(v){this._url=v;}},connected:{get(){return B(this._connected);},set(v){this._connected=!!v;}},
+doInput:{get(){return B(this._doIn===undefined||this._doIn);},set(v){this._doIn=!!v;}},doOutput:{get(){return B(this._doOut);},set(v){this._doOut=!!v;}},
+useCaches:{get(){return B(this._caches===undefined||this._caches);},set(v){this._caches=!!v;}},allowUserInteraction:{get(){return B(this._ask);},set(v){this._ask=!!v;}},
+ifModifiedSince:{get(){return big(this._since||0n);},set(v){this._since=big(v);}}},
+fieldDescriptors:{url:"Ljava/net/URL;",connected:"Z",doInput:"Z",doOutput:"Z",useCaches:"Z",allowUserInteraction:"Z",ifModifiedSince:"J"}});
+let follow=true;
+const METHODS=["GET","POST","HEAD","OPTIONS","PUT","DELETE","TRACE"];
+more(HUC,{methods:{...conn,
+"<init>(Ljava/net/URL;)V"(u){rt.invokeSpecial(this,UC,"<init>","(Ljava/net/URL;)V",[u]);},
+"setRequestMethod(Ljava/lang/String;)V"(m){if(this._connected)throw ex(JT+"ProtocolException","Can't reset method: already connected");const s=str(need(m));if(!METHODS.includes(s))throw ex(JT+"ProtocolException","Invalid HTTP method: "+s);this._method=s;},
+"setFixedLengthStreamingMode(I)V"(n){if(this._connected)throw ise("Already connected");if(this._chunk)throw ise("Chunked encoding streaming mode set");if((n|0)<0)throw iae("invalid content length");this._fixed=true;},
+"setFixedLengthStreamingMode(J)V"(n){if(this._connected)throw ise("Already connected");if(this._chunk)throw ise("Chunked encoding streaming mode set");if(big(n)<0n)throw iae("invalid content length");this._fixed=true;},
+"setChunkedStreamingMode(I)V"(){if(this._connected)throw ise("Can't set streaming mode: already connected");if(this._fixed)throw ise("Fixed length streaming mode set");this._chunk=true;},
+"getInstanceFollowRedirects()Z"(){return B(this._follow===undefined?follow:this._follow);},"setInstanceFollowRedirects(Z)V"(v){this._follow=!!v;},
+"usingProxy()Z"(){return 0;}},
+staticMethods:{"getFollowRedirects()Z"(){return B(follow);},"setFollowRedirects(Z)V"(v){follow=!!v;}}});
+if(nat(JT+"JarURLConnection"))more(JT+"JarURLConnection",{methods:{...conn}});
+const HV="javax/net/ssl/HostnameVerifier",SF="javax/net/ssl/SSLSocketFactory",notOpen=()=>ise("connection not yet open");
+// The verifier of java.base refuses every name; https checks the certificate itself.
+let verifier={__cls:HV,__interfaces:[HV],__samName:"verify",__jsCallable:()=>0,["verify("+LS+"Ljavax/net/ssl/SSLSession;)Z"]:()=>0,verify:()=>0},sockets=null;
+const defSockets=()=>sockets||(sockets=is(SF,"getDefault","()Ljavax/net/SocketFactory;"));
+own(SUC,{superName:HUC,methods:{
+"<init>(Ljava/net/URL;)V"(u){rt.invokeSpecial(this,HUC,"<init>","(Ljava/net/URL;)V",[u]);},
+["getHostnameVerifier()L"+HV+";"](){return this._verifier||verifier;},["setHostnameVerifier(L"+HV+";)V"](v){if(v==null)throw iae("no HostnameVerifier specified");this._verifier=v;},
+["getSSLSocketFactory()L"+SF+";"](){return this._sockets||defSockets();},["setSSLSocketFactory(L"+SF+";)V"](f){if(f==null)throw iae("no SSLSocketFactory specified");this._sockets=f;},
+"getCipherSuite()Ljava/lang/String;"(){throw notOpen();},"getServerCertificates()[Ljava/security/cert/Certificate;"(){throw notOpen();},"getLocalCertificates()[Ljava/security/cert/Certificate;"(){throw notOpen();},
+"getPeerPrincipal()Ljava/security/Principal;"(){throw notOpen();},"getLocalPrincipal()Ljava/security/Principal;"(){throw notOpen();},"getSSLSession()Ljava/util/Optional;"(){throw notOpen();}},
+staticMethods:{
+["getDefaultHostnameVerifier()L"+HV+";"](){return verifier;},["setDefaultHostnameVerifier(L"+HV+";)V"](v){if(v==null)throw iae("no default HostnameVerifier specified");verifier=v;},
+["getDefaultSSLSocketFactory()L"+SF+";"](){return defSockets();},["setDefaultSSLSocketFactory(L"+SF+";)V"](f){if(f==null)throw iae("no default SSLSocketFactory specified");sockets=f;}}});}
+}
+/*jdk-rest-end*/
 /*jvm-buffers-v1*/
 // java.nio's buffers with the rules of the JDK's own classes: which exception comes first and what it says, what a view
 // shares, what keeps its byte order. A buffer has its memory in _mem: {ab, dv, u8, arr, note}. arr is the Java array it
