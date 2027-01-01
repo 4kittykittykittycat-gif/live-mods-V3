@@ -307,11 +307,15 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         problems.push(...await TRIALS[id]({...driver, page}, Object.defineProperty(out.trial, "reload", {value:reload})));
     });
     await step("rejoin", async () => {
-        const had = (await page("inventory")).length;
+        const bag = await page("inventory"), had = bag.length;
         out.rejoin = {had};
         await reopenWorld(driver, out.rejoin);
         for (let i = 0; i < 10; i++) { out.rejoin.have = (await page("inventory")).length; if (out.rejoin.have >= had) break; await sleep(1000); }
-        if (out.rejoin.have < had) problems.push(`after rejoining ${out.rejoin.have} of ${had} stacks are left`);
+        if (out.rejoin.have < had) {
+            const now = await page("inventory");
+            out.rejoin.lost = bag.filter(x => { const i = now.indexOf(x); if (i >= 0) now.splice(i, 1); return i < 0; });
+            problems.push(`after rejoining ${out.rejoin.have} of ${had} stacks are left, without ${out.rejoin.lost.slice(0, 6).join(" ")}`);
+        }
     });
     out.ok = !problems.length;
 }
