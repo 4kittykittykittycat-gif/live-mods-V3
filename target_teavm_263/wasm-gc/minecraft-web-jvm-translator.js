@@ -91819,6 +91819,21 @@ if(!sn||sn===_OBJ)return false;
 cur=rt._resolveClassNoInit(sn);}
 return false;};
 // Before 1.20.5 a play channel carried the remaining packet bytes, without a length prefix.
+// Fabric puts the server and its registries into a connection's context when the login begins. Login classes are closed to
+// mods, so it happens one step later, with the same calls: where Fabric takes the connection over for the configuration.
+const CONFIG_ADDON="net/fabricmc/fabric/impl/networking/server/ServerConfigurationNetworkAddon";
+function fillPacketContext(cls){
+const S="net/minecraft/server/MinecraftServer",key="<init>(Lnet/minecraft/server/network/ServerConfigurationPacketListenerImpl;L"+S+";)V",md=cls.methodDefs[key];
+if(!md||!md.code)return;
+const C="net/fabricmc/fabric/api/networking/v1/context/PacketContext",I="net/fabricmc/fabric/impl/networking/context/PacketContextImpl",K="L"+C+"$Key;";
+let own=null;
+cls.methods[key]=function(listener,server){
+if(own===null)own=compileJvmMethod(rt,cls,md);
+own(rt,[this,listener,server]);
+const context=rt.invokeInterface(listener,C+"Provider","getPacketContext","()L"+C+";",_EA);
+const set=function(name,value){rt.invokeInterface(context,C,"set","("+K+"Ljava/lang/Object;)V",[rt.getStatic(I,name,K),value]);};
+set("SERVER_INSTANCE",server);
+set("REGISTRY_ACCESS",rt.invokeVirtual(server,"registryAccess","()Lnet/minecraft/core/RegistryAccess$Frozen;",_EA));};}
 function bridgePlayChannel(cls,isClient){
 const owner=cls.name,channel=owner+"$PlayChannelHandler",handler=owner+"$PlayPayloadHandler",context=owner+"$Context";
 const net="net/fabricmc/fabric/api/networking/v1/",registry=net+"PayloadTypeRegistry";
@@ -91880,6 +91895,7 @@ rt._onDefineClass=function(clsObj){
 if(!clsObj||clsObj.isNative||clsObj.isInterface||clsObj._eng!==undefined)return;
 const mDefs=clsObj.methodDefs||{};
 if(clsObj.name===clientPlay||clsObj.name===serverPlay)bridgePlayChannel(clsObj,clsObj.name===clientPlay);
+if(clsObj.name===CONFIG_ADDON)fillPacketContext(clsObj);
 if(clsObj.name==="com/google/gson/JsonParser"&&rt._engine&&rt._engine.isTable("net/minecraft/util/StrictJsonParser")){
 const jpStrK="parseString(Ljava/lang/String;)Lcom/google/gson/JsonElement;";
 const jpRdrK="parseReader(Ljava/io/Reader;)Lcom/google/gson/JsonElement;";
