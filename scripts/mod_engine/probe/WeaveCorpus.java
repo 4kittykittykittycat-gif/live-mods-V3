@@ -271,6 +271,7 @@ public final class WeaveCorpus {
 		private final Map<String, Jar> mojang = new HashMap<>();
 		private final Jar game, engine, mixins;
 		private final Map<String, String[]> changed = new HashMap<>();
+		private final Map<String, String[]> added = new HashMap<>();
 		private final Map<String, Integer> kinds = new HashMap<>();
 		private final Map<String, byte[]> cache = new LinkedHashMap<>(16, 0.75f, true) {
 			@Override
@@ -296,6 +297,9 @@ public final class WeaveCorpus {
 					JsonArray row = entry.getValue().getAsJsonArray();
 					kinds.put(entry.getKey(), row.get(3).getAsInt());
 					changed.put(entry.getKey(), GSON.fromJson(row.get(0), String[].class));
+					Set<String> own = new LinkedHashSet<>(row.get(2).getAsJsonObject().keySet());
+					row.get(1).getAsJsonArray().forEach(method -> own.add(method.getAsString()));
+					added.put(entry.getKey(), own.toArray(String[]::new));
 				}
 			}
 		}
@@ -329,6 +333,11 @@ public final class WeaveCorpus {
 		String[] changed(String name) {
 			Integer kind = kinds.get(name);
 			return kind == null || kind != 0 ? null : changed.get(name);
+		}
+
+		/** The methods and lambdas only the port has. */
+		String[] added(String name) {
+			return changed(name) == null ? null : added.get(name);
 		}
 
 		byte[] jdk(String name) {
@@ -622,6 +631,8 @@ public final class WeaveCorpus {
 					String cls = (String) args[0];
 					return desktop || KEEPS_PORT.contains(cls) || isProtected(cls) || pack.changed(cls) == null ? null : pack.mojang(cls);
 				}
+				case "added":
+					return desktop || isProtected((String) args[0]) ? null : pack.added((String) args[0]);
 				case "changed":
 					return desktop || isProtected((String) args[0]) ? null : pack.changed((String) args[0]);
 				case "resource":
