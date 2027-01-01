@@ -7012,6 +7012,7 @@ if(typeof setTimeout==="function"){
 const h=setTimeout(function(){try{runTimer(t);}catch(e){if(typeof console!=="undefined")console.warn("[EaglerJvmTranslator] timed task:",formatErrorShort(e));}},ms);
 if(h&&typeof h.unref==="function")h.unref();}
 return t;};
+rt._later=later;
 /** Lets everything else go on until cond holds; false when nothing is left that could make it true. */
 const blockUntil=function(cond,limitMs){
 const end=bgNowMs()+limitMs;
@@ -82453,12 +82454,18 @@ function enumOut(v){
 // A JDK enum has no number; the engine's methods that take one get it by name where that matters.
 return peerRef(v);}
 // ---- Futures: each side waits for the other's.
+// What the game hangs on a future runs as soon as that is complete, and the game takes every call for one of its own
+// thread's. So a mod's thread does not complete it: the game's thread does, at its next turn.
 function futureOut(v){
 const e=E.x_future();
 keep(v,e);
+let before=true;
 rt.invokeVirtual(v,"whenComplete","(Ljava/util/function/BiConsumer;)Ljava/util/concurrent/CompletableFuture;",[lambda(_JUF+"BiConsumer","accept","(Ljava/lang/Object;Ljava/lang/Object;)V",2,function(value,error){
+const tell=function(){
 if(error!=null)E.x_fail(e,ref(error));
-else E.x_complete(e,ref(value));})]);
+else E.x_complete(e,ref(value));};
+if(before||!rt._bgActiveFiber||!rt._later)tell();else rt._later(0,tell);})]);
+before=false;
 return e;}
 /** Lets the engine work off what it has queued until the future is done; false when that was not enough. */
 function drain(f){return E!==null&&E.x_drain(ref(f))!==0;}
