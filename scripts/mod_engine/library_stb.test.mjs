@@ -107,3 +107,19 @@ test("stb_image_resize2 scales pixels to the native library's bytes, colours by 
 	assert.equal(run("linear", 4, 2, 4), "1936580093c27aa79d8564ffaf1d3fff9bb8da00638037a76e8c6bff809fc1ff");
 	assert.equal(run("linear", 3, 3, 4), Buffer.from(px).toString("hex"));
 });
+
+test("stb_image_resize2 resizes as the native library does", () => {
+	const rt = runtime(), BB = "Ljava/nio/ByteBuffer;", STB = "org/lwjgl/stb/STBImageResize", alloc = (n) => rt.invokeStatic("org/lwjgl/system/MemoryUtil", "memAlloc", "(I)" + BB, [n]);
+	const address = (b) => rt.invokeStatic("org/lwjgl/system/MemoryUtil", "memAddress", "(" + BB + ")J", [b]);
+	for (const [w, h, ow, oh, layout, srgb, want] of [
+		[16, 16, 5, 3, 4, 0, "8f776a6e677a9b69787d898d7f9094727d8c7492886d7d656e95697b8195a27d75808174728177837870867686766a589791877081816f7c8e768c68"],
+		[16, 16, 5, 3, 4, 1, "ad94806e8698aa699492998d9d9ea6728daa9392a582936589a7817b9aabb17d8f9595748ca0908394829d769e958658adab9f70999a8c7c9f97a468"],
+		[6, 6, 11, 4, 9, 0, "071a3d424e8a46a337991b63253abc75dd8fd245a31932216e4d849885777d28b816d41b99276947568852abbc6dbb86bbabba621300de3ad384d1528a303b552b6c55e456e357dc56a54d63326b278332753e7a3cac3bc9"]]) {
+		const n = layout === 9 ? 2 : layout, kind = srgb ? "srgb" : "linear", bytes = new Uint8Array(w * h * n), from = alloc(bytes.length), to = alloc(ow * oh * n);
+		for (let i = 0, s = 12345; i < bytes.length; i++) { s = (Math.imul(s, 1103515245) + 12345) | 0; const v = (s >>> 16) & 255; bytes[i] = i % n === n - 1 && v < 90 ? 0 : v; }
+		rt._buffers.putBytes(from, 0, bytes);
+		rt.invokeStatic(STB, "nstbir_resize_uint8_" + kind, "(JIIIJIIII)J", [address(from), w, h, 0, address(to), ow, oh, 0, layout]);
+		const got = rt._buffers.bytesOf(to, 0, ow * oh * n), expected = Buffer.from(want, "hex");
+		for (let i = 0; i < expected.length; i++) assert.ok(Math.abs(got[i] - expected[i]) <= srgb, `${w}x${h} to ${ow}x${oh} ${kind}, byte ${i}: ${got[i]}, not ${expected[i]}`);
+	}
+});
