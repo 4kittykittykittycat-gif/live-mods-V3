@@ -35,7 +35,26 @@ SKIP = ("com/mojang/authlib/", "com/mojang/realmsclient/", "net/minecraft/client
 LIBS = ("com/google/common/", "com/google/thirdparty/", "com/google/gson/", "org/apache/commons/lang3/",
         "org/apache/commons/io/", "org/apache/commons/codec/", "org/apache/commons/compress/",
         "com/mojang/util/", "com/mojang/brigadier/", "joptsimple/",
-        "com/mojang/serialization/", "com/mojang/datafixers/", "it/unimi/dsi/fastutil/", "org/joml/")
+        "com/mojang/serialization/", "com/mojang/datafixers/", "it/unimi/dsi/fastutil/", "org/joml/",
+        # Libraries with no place in the engine that mods call: their own classes run wherever the bridge has no
+        # stand-in, so an exception, an interface or a helper is the real one. What touches the machine (JNA's native
+        # part, sockets) fails as it does on a desktop that lacks it.
+        "org/slf4j/", "org/apache/logging/log4j/", "com/sun/jna/", "io/netty/")
+# What of these no browser can use, or only a part of: native bindings, sockets, log4j's own set-up from files.
+LIBS_SKIP = ("com/sun/jna/platform/", "org/apache/logging/log4j/core/", "io/netty/bootstrap/", "io/netty/channel/nio/",
+             "io/netty/channel/epoll/", "io/netty/channel/kqueue/", "io/netty/channel/unix/", "io/netty/channel/uring/",
+             "io/netty/channel/socket/Datagram", "io/netty/channel/socket/nio/", "io/netty/handler/ssl/",
+             "io/netty/internal/",
+             # Parts of Netty no mod of the corpus names.
+             "io/netty/channel/oio/", "io/netty/channel/pool/",
+             "io/netty/channel/socket/oio/", "io/netty/handler/codec/http/cors/", "io/netty/handler/codec/http/multipart/",
+             "io/netty/handler/codec/rtsp/", "io/netty/handler/codec/serialization/", "io/netty/handler/codec/spdy/",
+             "io/netty/handler/ipfilter/", "io/netty/handler/pcap/", "io/netty/handler/codec/compression/Br",
+             "io/netty/handler/codec/compression/Bzip2", "io/netty/handler/codec/compression/FastLz",
+             "io/netty/handler/codec/compression/Lz", "io/netty/handler/codec/compression/Snappy",
+             "io/netty/handler/codec/compression/Zstd")
+LIBS_KEEP = ("com/sun/jna/platform/FileUtils", "io/netty/channel/nio/AbstractNio", "io/netty/channel/socket/nio/NioSocket",
+             "io/netty/channel/socket/nio/NioServerSocket", "io/netty/channel/unix/UnixChannelOption")
 
 
 def wanted(name, table, fastutil):
@@ -46,7 +65,7 @@ def wanted(name, table, fastutil):
         return True
     if name.startswith("it/unimi/dsi/fastutil/"):
         return name in fastutil
-    return name.startswith(GAME) or name.startswith(LIBS)
+    return name.startswith(GAME + LIBS) and (not name.startswith(LIBS_SKIP) or name.startswith(LIBS_KEEP))
 
 
 def parents(data):
