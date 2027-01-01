@@ -7103,7 +7103,13 @@ const frame=rt._resolveBgEntryFrame(fn);
 if(!frame||!frame.insns.some(function(i){return i.op===0xB8&&frame.cp[i.idx].name==="onSpinWait";}))return false;
 rt._runBgRunnable(fn,frame,null,function(v,e){if(!isDone(d))put(d,v,e?encode(e):null);post(d);});
 return true;};
+/** Whether a task's code is in a class whose initializer is still running: on another thread it would wait for the end. */
+const inInitializer=function(fn){
+const plan=fn&&fn.__lambdaSite&&fn.__lambdaSite._lambdaPlan,mh=fn&&fn.__lambdaTarget?fn.__lambdaTarget.mh:plan?plan.implMh:null;
+const c=mh&&mh.referenceKind===6?rt._resolveClassNoInit(mh.owner):null;
+return!!c&&c.initState===1;};
 const supply=function(d,make,exec,fn){
+if(inInitializer(fn)){later(0,function(){supply(d,make,exec,fn);});return d;}
 const task=function(){
 if(!isDone(d))try{put(d,make(),null);}catch(x){put(d,null,encode(caught(x)));}
 post(d);};
@@ -7192,9 +7198,9 @@ const statics={
 ["failedFuture(Ljava/lang/Throwable;)L"+CF+";"]:ofError,
 ["failedStage(Ljava/lang/Throwable;)L"+CS+";"]:ofError,
 ["supplyAsync(L"+SUP+";)L"+CF+";"](s){return supply(fresh(),getOf(s),null,s);},
-["supplyAsync(L"+SUP+";L"+EXEC+";)L"+CF+";"](s,x){need(x);return supply(fresh(),getOf(s),x);},
+["supplyAsync(L"+SUP+";L"+EXEC+";)L"+CF+";"](s,x){need(x);return supply(fresh(),getOf(s),x,s);},
 ["runAsync(Ljava/lang/Runnable;)L"+CF+";"](r){return supply(fresh(),runOf(r),null,r);},
-["runAsync(Ljava/lang/Runnable;L"+EXEC+";)L"+CF+";"](r,x){need(x);return supply(fresh(),runOf(r),x);},
+["runAsync(Ljava/lang/Runnable;L"+EXEC+";)L"+CF+";"](r,x){need(x);return supply(fresh(),runOf(r),x,r);},
 ["allOf([L"+CF+";)L"+CF+";"](all){
 const d=fresh(),n=need(all).length;
 for(let i=0;i<n;i++)need(all[i]);
@@ -7662,6 +7668,13 @@ const m=f._monitors;
 if(!(m.obj===obj&&m.count>0||(m.more.get(obj)|0)>0))break;
 idle=f.state==="RUNNABLE"&&stepBgFiber(rt,f,25000,end)>0?0:idle+1;}}
 rt._monWanted=null;}
+/** Another thread is still in the initializer of this class: its static methods wait for the end of it. A thread started
+    there would otherwise run at once and find the fields below that line empty. */
+function initializing(fiber,cls){
+if(cls._initFiber===fiber)return false;
+const now=bgNowMs();
+if(fiber._initSince===undefined||fiber._initOf!==cls){fiber._initSince=now;fiber._initOf=cls;}
+return now-fiber._initSince<MONITOR_PATIENCE_MS;}
 function runBgFiber(rt,fiber,maxOps,deadlineMs){
 const prevFiber=rt._bgActiveFiber;
 const prevDepth=rt._bgNativeDepth;
@@ -7687,6 +7700,7 @@ if(frame.idx<0||frame.idx>=frame.insns.length){
 fiber.frames.pop();
 if(fiber.frames.length===0){bgFinishFiber(rt,fiber);return ops;}
 continue;}
+if(frame.idx===0&&frame.isStatic&&frame.cls.initState===1&&initializing(fiber,frame.cls))return ops;
 const insn=frame.insns[frame.idx];
 const op=insn.op;
 const S=frame.stack;
@@ -56711,6 +56725,7 @@ const ncdf=this.makeException(_JL+"NoClassDefFoundError","Could not initialize c
 ncdf.cause=cls.initError||null;
 throw ncdf;}
 cls.initState=1;
+cls._initFiber=this._bgActiveFiber||null;
 const savedSd=_CH.sd;
 try{
 if(!cls.isInterface&&cls.superName){
@@ -87865,12 +87880,6 @@ if(at.indexOf(p+s2At(b,p+1))-u[0]!==to.indexOf(q+s2At(c,q+1))-v[0])return false;
 continue;}
 for(let i=1;i<s;i++)if(b[p+i]!==c[q+i])return false;}
 return true;}
-/** Whether both only return the same field: a mod that opened such a method to others changed nothing of what it does. */
-function sameGetter(cp,old,to,md){
-const b=old.code&&old.code.bytes,c=md.code&&md.code.bytes;
-if(!b||!c||b.length!==5||c.length!==5||b[0]!==0x2A||c[0]!==0x2A||b[1]!==0xB4||c[1]!==0xB4||b[4]!==c[4])return false;
-const x=cp[u2At(b,2)],y=to[u2At(c,2)];
-return x.owner===y.owner&&x.name===y.name&&x.descriptor===y.descriptor;}
 /** Whether both are the same bridge: load the arguments, one virtual call, return. An @Overwrite brings javac's own along. */
 function sameBridge(cp,old,to,md){
 if((old.accessFlags&md.accessFlags&0x40)===0||!old.code||!md.code)return false;
@@ -87907,7 +87916,7 @@ const tries=[];
 for(let i=0;i<edits.length;i+=3){
 const k=edits[i],from=edits[i+1],md=now.get(k);
 if(md===undefined)continue;
-if(had.has(k)&&(sameBridge(before.cp,had.get(k),after.cp,md)||sameGetter(before.cp,had.get(k),after.cp,md)))continue;
+if(had.has(k)&&sameBridge(before.cp,had.get(k),after.cp,md))continue;
 const info=about(from===null?k:from);
 if(info.blocked){left.push([k,"not for mods"]);continue;}
 if(had.has(k)){
