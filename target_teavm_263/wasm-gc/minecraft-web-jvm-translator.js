@@ -76732,6 +76732,274 @@ own(SUC,{superName:HUC,methods:{
 staticMethods:{
 ["getDefaultHostnameVerifier()L"+HV+";"](){return verifier;},["setDefaultHostnameVerifier(L"+HV+";)V"](v){if(v==null)throw iae("no default HostnameVerifier specified");verifier=v;},
 ["getDefaultSSLSocketFactory()L"+SF+";"](){return defSockets();},["setDefaultSSLSocketFactory(L"+SF+";)V"](f){if(f==null)throw iae("no default SSLSocketFactory specified");sockets=f;}}});}
+// ---- files
+const FC=JN+"channels/FileChannel",FL=JN+"channels/FileLock",RAF=JI+"RandomAccessFile",FDC=JI+"FileDescriptor",NF=JN+"file/",ATT=NF+"attribute/",FILES=NF+"Files";
+const BUF="Ljava/nio/ByteBuffer;",PATH="Ljava/nio/file/Path;",LINKS="[Ljava/nio/file/LinkOption;",CHX=JN+"channels/",CCE=CHX+"ClosedChannelException";
+const fs=()=>{const b=getBridge();return b?b.fs:null;},io=()=>J.io();
+const fits=(v,m)=>{const n=Number(big(v));if(n<0)throw iae(m);return n;};
+// One record for every open file, whoever has it open. Bytes added at the end go to the store at once; other changes go
+// when the file is forced or closed, or at the latest when the code that made them has returned.
+const openFiles=new Map();
+class OpenFile{
+constructor(path,bytes,fixed){this.path=path;this.busy=false;this.b=bytes;this.n=bytes.length;this.fixed=fixed;this.users=0;this.dirty=false;this.timer=false;this.maps=[];this.locks=[];this.mark();}
+mark(){if(!this.fixed){this.seen=fs().modified(this.path);this.count=fs().changes(this.path);}}
+/** Takes in what somebody wrote to the file another way. */
+look(){
+if(this.fixed)return this;
+this.join();
+if(this.dirty)return this;
+const f=fs(),n=f.size(this.path);
+if(n>=0&&(n!==this.n||f.changes(this.path)!==this.count||f.modified(this.path)!==this.seen)){
+this.b=f.readBytes(this.path)||new Uint8Array(0);this.n=this.b.length;this.mark();}
+return this;}
+join(){for(const m of this.maps)if(m.dirty){m.dirty=false;this.room(m.at+m.u.length);this.b.set(m.u,m.at);this.dirty=true;}}
+room(n){
+if(n>this.b.length){const b=new Uint8Array(Math.max(n,this.b.length*2,256));b.set(this.b.subarray(0,this.n));this.b=b;}
+if(n>this.n){this.b.fill(0,this.n,n);this.n=n;}}
+write(at,u){
+if(u.length===0)return;
+const old=this.n,atEnd=at===old&&!this.dirty;
+this.room(at+u.length);
+this.b.set(u,at);
+if(atEnd&&fs().writeBytes(this.path,u,true))this.mark();
+else this.later();}
+cut(n){if(n<this.n){this.n=n;this.later();}else if(n>this.n){this.room(n);this.later();}}
+later(){
+this.dirty=true;
+if(this.timer)return;
+this.timer=true;
+const run=()=>{this.timer=false;this.flush();};
+if(typeof setTimeout==="function")setTimeout(run,0);else queueMicrotask(run);}
+flush(){
+this.join();
+if(!this.dirty||this.fixed)return;
+this.dirty=false;
+fs().writeBytes(this.path,this.b.subarray(0,this.n),false);
+this.mark();}
+release(){this.users--;this.flush();if(this.users<=0&&openFiles.get(this.path)===this)openFiles.delete(this.path);}}
+const openFile=(path,bytes)=>{
+fs().onRead=settled;
+let f=bytes?null:openFiles.get(path);
+if(!f){
+f=new OpenFile(path,bytes||fs().readBytes(path)||new Uint8Array(0),!!bytes);
+if(!bytes)openFiles.set(path,f);}
+f.users++;
+return f;};
+
+const settled=path=>{const f=openFiles.get(path);if(f&&(f.dirty||f.maps.length)&&!f.busy){f.busy=true;try{f.flush();}finally{f.busy=false;}}};
+
+// A channel keeps its place in {pos}, which it shares with the stream or RandomAccessFile it came from.
+const chFile=c=>{
+if(c._closed)throw ex(CCE);
+if(c._of===undefined){c._of=openFile(c._path,c._ro);c._at={pos:c._pos|0};}
+return c._of.look();};
+const canRead=c=>{chFile(c);if(c._read===false)throw ex(CHX+"NonReadableChannelException");};
+const canWrite=c=>{chFile(c);if(c._write===false)throw ex(CHX+"NonWritableChannelException");};
+const channelOf=(owner,file,at,read,write,append)=>{file.users++;return{__cls:FC,_path:file.path,_of:file,_at:at,_read:read,_write:write,_append:!!append,_closed:false,_owner:owner};};
+const readAt=(c,bb,at)=>{
+const f=c._of,room=iv(need(bb),"remaining","()I")|0;
+if(iv(bb,"isReadOnly","()Z"))throw iae("Read-only buffer");
+if(room===0)return 0;
+if(at>=f.n)return -1;
+const n=Math.min(room,f.n-at);
+rt._buffers.fill(bb,f.b.subarray(at,at+n));
+return n;};
+const writeAt=(c,bb,at)=>{const u=rt._buffers.drain(need(bb));c._of.write(at,u);return u.length;};
+const spread=(a,from,n)=>{need(a);if((from|n)<0||n>a.length-from)throw ex(JL+"IndexOutOfBoundsException","Range ["+from+", "+from+" + "+n+") out of bounds for length "+a.length);return Array.prototype.slice.call(a,from,from+n);};
+const WBC=CHX+"WritableByteChannel",RBC=CHX+"ReadableByteChannel";
+const isOpen=c=>!!ii(c,CHX+"Channel","isOpen","()Z");
+const lockAt=(c,at,size,shared)=>{
+chFile(c);
+if(shared&&c._read===false)throw ex(CHX+"NonReadableChannelException");
+if(!shared&&c._write===false)throw ex(CHX+"NonWritableChannelException");
+const p=big(at),n=big(size);
+if(p<0n)throw iae("Negative position");
+if(n<0n)throw iae("Negative size");
+if(p+n>0x7fffffffffffffffn)throw iae("Position + size overflow");
+const l=c._of.locks;
+// This page is one JVM, and there is no other program to lose the lock to.
+if(l.some(x=>over(x,p,n)))throw ex(CHX+"OverlappingFileLockException");
+const k={__cls:FL,_ch:c,_at:p,_size:n===0n&&p===0n?0x7fffffffffffffffn:n,_shared:!!shared,_released:false};
+l.push(k);
+return k;};
+const over=(x,p,n)=>!(p+n<=x._at||x._at+x._size<=p);
+const unlock=k=>{k._released=true;const l=k._ch._of.locks,i=l.indexOf(k);if(i>=0)l.splice(i,1);};
+own(FL,{interfaces:[JL+"AutoCloseable"],methods:{
+"channel()Ljava/nio/channels/FileChannel;"(){return this._ch;},"acquiredBy()Ljava/nio/channels/Channel;"(){return this._ch;},
+"position()J"(){return this._at;},"size()J"(){return this._size;},"isShared()Z"(){return B(this._shared);},
+"overlaps(JJ)Z"(p,n){return B(big(n)>=0n&&over(this,big(p),big(n)));},
+"isValid()Z"(){return B(!this._released&&!this._ch._closed);},
+"release()V"(){if(this._ch._closed)throw ex(CCE);if(!this._released)unlock(this);},
+"close()V"(){iv(this,"release","()V");},
+"toString()Ljava/lang/String;"(){return"sun.nio.ch.FileLockImpl["+this._at+":"+this._size+" "+(this._shared?"shared":"exclusive")+" "+(iv(this,"isValid","()Z")?"valid":"invalid")+"]";}}});
+const MODE=FC+"$MapMode",modes={};
+for(const n of["READ_ONLY","READ_WRITE","PRIVATE"])modes[n]={__cls:MODE,_mode:n};
+own(MODE,{staticFields:modes,fieldDescriptors:{READ_ONLY:"L"+MODE+";",READ_WRITE:"L"+MODE+";",PRIVATE:"L"+MODE+";"},methods:{"toString()Ljava/lang/String;"(){return this._mode;}}});
+const old=nat(FC).staticMethods,openChannel=old.open||old["open("+PATH+"[Ljava/nio/file/OpenOption;)L"+FC+";"];
+own(FC,{superName:CHX+"spi/AbstractInterruptibleChannel",interfaces:[CHX+"SeekableByteChannel",CHX+"GatheringByteChannel",CHX+"ScatteringByteChannel"],methods:{
+"<init>()V"(){},
+"isOpen()Z"(){return B(!this._closed);},
+"close()V"(){
+if(this._closed)return;
+const f=this._of===undefined?null:this._of,o=this._owner;
+if(f)for(const k of f.locks.slice())if(k._ch===this)unlock(k);
+this._closed=true;
+if(f)f.release();
+if(this._del&&this._ro===undefined)fs().deleteEntry(this._path);
+if(o)iv(o,"close","()V");},
+"size()J"(){return BigInt(chFile(this).n);},
+"position()J"(){chFile(this);return BigInt(this._append?this._of.n:this._at.pos);},
+["position(J)L"+FC+";"](n){chFile(this);this._at.pos=fits(n);return this;},
+["truncate(J)L"+FC+";"](n){const to=fits((chFile(this),n),"Negative size");canWrite(this);if(to<this._of.n)this._of.cut(to);if(this._at.pos>to)this._at.pos=to;return this;},
+"force(Z)V"(){chFile(this).flush();},
+"read(Ljava/nio/ByteBuffer;)I"(b){canRead(this);const n=readAt(this,b,this._at.pos);if(n>0)this._at.pos+=n;return n;},
+"read(Ljava/nio/ByteBuffer;J)I"(b,at){need(b);const p=fits(at,"Negative position");canRead(this);return readAt(this,b,p);},
+"read([Ljava/nio/ByteBuffer;II)J"(a,from,n){
+canRead(this);
+let sum=0;
+for(const b of spread(a,from|0,n|0)){
+if(iv(b,"remaining","()I")===0)continue;
+const k=readAt(this,b,this._at.pos);
+if(k<0)return sum===0?-1n:BigInt(sum);
+sum+=k;this._at.pos+=k;}
+return BigInt(sum);},
+"read([Ljava/nio/ByteBuffer;)J"(a){return iv(this,"read","([Ljava/nio/ByteBuffer;II)J",[a,0,need(a).length]);},
+"write(Ljava/nio/ByteBuffer;)I"(b){canWrite(this);const p=this._append?this._of.n:this._at.pos,n=writeAt(this,b,p);this._at.pos=p+n;return n;},
+"write(Ljava/nio/ByteBuffer;J)I"(b,at){need(b);const p=fits(at,"Negative position");canWrite(this);return writeAt(this,b,this._append?this._of.n:p);},
+"write([Ljava/nio/ByteBuffer;II)J"(a,from,n){canWrite(this);let sum=0;for(const b of spread(a,from|0,n|0))sum+=iv(this,"write","("+BUF+")I",[b]);return BigInt(sum);},
+"write([Ljava/nio/ByteBuffer;)J"(a){return iv(this,"write","([Ljava/nio/ByteBuffer;II)J",[a,0,need(a).length]);},
+"transferTo(JJLjava/nio/channels/WritableByteChannel;)J"(at,count,to){
+chFile(this);
+if(!isOpen(need(to)))throw ex(CCE);
+canRead(this);
+if(to._write===false&&to.__cls===FC)throw ex(CHX+"NonWritableChannelException");
+if(big(at)<0n||big(count)<0n)throw iae();
+const from=Number(big(at)),n=Math.min(Number(big(count)),this._of.n-from);
+if(n<=0)return 0n;
+let done=0;
+while(done<n){
+const b=rt._buffers.over(this._of.b.slice(from+done,from+Math.min(n,done+65536)),false,false,null),k=ii(to,WBC,"write","("+BUF+")I",[b])|0;
+if(k<=0)break;
+done+=k;}
+return BigInt(done);},
+"transferFrom(Ljava/nio/channels/ReadableByteChannel;JJ)J"(src,at,count){
+chFile(this);
+if(!isOpen(need(src)))throw ex(CCE);
+canWrite(this);
+if(big(at)<0n||big(count)<0n)throw iae();
+const from=Number(big(at)),n=Number(big(count));
+let done=0;
+while(done<n){
+const b=rt._buffers.allocate(0,Math.min(65536,n-done)),k=ii(src,RBC,"read","("+BUF+")I",[b])|0;
+if(k<=0)break;
+iv(b,"flip","()"+BUF);
+done+=writeAt(this,b,from+done);}
+return BigInt(done);},
+["map(L"+MODE+";JJ)Ljava/nio/MappedByteBuffer;"](mode,at,size){
+chFile(this);
+need(mode,"Mode is null");
+const from=fits(at,"Negative position"),n=fits(size,"Negative size");
+if(from+n>Number.MAX_SAFE_INTEGER)throw iae("Position + size overflow");
+if(n>2147483647)throw iae("Size exceeds Integer.MAX_VALUE");
+const rw=mode===modes.READ_WRITE;
+if(mode!==modes.READ_ONLY)canWrite(this);
+canRead(this);
+const f=this._of;
+if(from+n>f.n){if(this._write===false)throw ex(IOE,"Channel not open for writing - cannot extend file to required size");f.cut(from+n);}
+const u=f.b.slice(from,from+n),m=rw?{at:from,u,dirty:false}:null;
+if(m)f.maps.push(m);
+let b=rt._buffers.over(u,true,false,m?()=>{if(!m.dirty){m.dirty=true;f.later();}}:null);
+if(mode===modes.READ_ONLY)b=iv(b,"asReadOnlyBuffer","()"+BUF);
+b._mapped=f;
+return b;},
+["tryLock()L"+FL+";"](){return lockAt(this,0n,0x7fffffffffffffffn,false);},["lock()L"+FL+";"](){return lockAt(this,0n,0x7fffffffffffffffn,false);},
+["tryLock(JJZ)L"+FL+";"](p,n,s){return lockAt(this,p,n,!!s);},["lock(JJZ)L"+FL+";"](p,n,s){return lockAt(this,p,n,!!s);}},
+staticMethods:{
+["open("+PATH+"[Ljava/nio/file/OpenOption;)L"+FC+";"](p,o){return openChannel(need(p),o);},
+["open("+PATH+"Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)L"+FC+";"](p,o){return openChannel(need(p),o);}}});
+more(JN+"MappedByteBuffer",{methods:{"force()Ljava/nio/MappedByteBuffer;"(){if(this._mapped)this._mapped.flush();return this;},"force(II)Ljava/nio/MappedByteBuffer;"(){if(this._mapped)this._mapped.flush();return this;}}});
+// Every direct ByteBuffer is one of a mapped file's class on a JVM, and the code above hands out such.
+more(JN+"ByteBuffer",{});
+more(FDC,{methods:{"sync()V"(){if(this._of)this._of.flush();else if(this._valid===false)throw ex(JI+"SyncFailedException","sync failed");},"valid()Z"(){return B(this._valid!==false);}}});
+
+// RandomAccessFile
+const rafOf=r=>{if(r._shut)throw ex(IOE,"Stream Closed");return r._of;};
+const rafW=r=>{const f=rafOf(r);if(!r._rw)throw ex(IOE,"Bad file descriptor");return f;};
+const rafIn=(r,n)=>{const f=rafOf(r),p=r._at.pos;if(p+n>f.n){r._at.pos=Math.max(p,f.n);throw ex(JI+"EOFException");}r._at.pos=p+n;return new DataView(f.b.buffer,f.b.byteOffset+p,n);};
+const rafOut=(r,n,fill)=>{const f=rafW(r),u=new Uint8Array(n);fill(new DataView(u.buffer),u);f.write(r._at.pos,u);r._at.pos+=n;};
+const rafOpen=(r,path,mode)=>{
+const m=str(mode),k=io();
+if(!["r","rw","rws","rwd"].includes(m))throw iae("Illegal mode \""+m+"\" must be one of \"r\", \"rw\", \"rws\", or \"rwd\"");
+need(path);
+const p=k.pathOf(path),rw=m!=="r";
+if(k.isDir(p))throw ex(JI+"FileNotFoundException",p+" (Is a directory)");
+let fixed=null;
+if(!fs().isFile(p)){
+fixed=k.readFile(p);
+if(fixed===null){
+if(!rw)throw ex(JI+"FileNotFoundException",p+" (No such file or directory)");
+fs().writeBytes(p,new Uint8Array(0),false);
+}else if(rw)throw ex(JI+"FileNotFoundException",p+" (Read-only file system)");}
+r._path=p;r._rw=rw;r._shut=false;r._at={pos:0};r._of=openFile(p,fixed);r._of.look();};
+const rafM={
+"<init>(Ljava/io/File;Ljava/lang/String;)V"(f,m){rafOpen(this,f,m);},"<init>(Ljava/lang/String;Ljava/lang/String;)V"(f,m){rafOpen(this,f,m);},
+"getFD()Ljava/io/FileDescriptor;"(){if(!this._fd){this._fd=make(FDC);this._fd._valid=!this._shut;}this._fd._of=this._of;return this._fd;},
+["getChannel()L"+FC+";"](){if(!this._chan){rafOf(this);this._chan=channelOf(this,this._of,this._at,true,this._rw,false);}return this._chan;},
+"seek(J)V"(p){const n=Number(big(p));if(n<0)throw ex(IOE,"Negative seek offset");rafOf(this).look();this._at.pos=n;},
+"getFilePointer()J"(){rafOf(this);return BigInt(this._at.pos);},
+"length()J"(){return BigInt(rafOf(this).look().n);},
+"setLength(J)V"(n){const k=Number(big(n));if(k<0)throw ex(IOE,"Invalid argument");rafW(this).cut(k);if(this._at.pos>k)this._at.pos=k;},
+"close()V"(){if(this._shut)return;this._shut=true;if(this._fd)this._fd._valid=false;if(this._chan&&!this._chan._closed){this._chan._owner=null;iv(this._chan,"close","()V");}this._of.release();},
+"skipBytes(I)I"(n){const f=rafOf(this);if((n|0)<=0)return 0;const k=Math.max(0,Math.min(n|0,f.n-this._at.pos));this._at.pos+=k;return k;},
+"read()I"(){const f=rafOf(this),p=this._at.pos;if(p>=f.n)return -1;this._at.pos=p+1;return f.b[p];},
+"read([B)I"(b){return rafM["read([BII)I"].call(this,b,0,need(b).length);},
+"read([BII)I"(b,off,len){const f=rafOf(this);J.chk(off|0,len|0,need(b).length);if((len|0)===0)return 0;const p=this._at.pos,n=Math.min(len|0,f.n-p);if(n<=0)return -1;for(let i=0;i<n;i++)b[off+i]=(f.b[p+i]<<24)>>24;this._at.pos=p+n;return n;},
+"readFully([B)V"(b){iv(this,"readFully","([BII)V",[b,0,need(b).length]);},
+"readFully([BII)V"(b,off,len){J.chk(off|0,len|0,need(b).length);for(let n=0;n<(len|0);){const k=iv(this,"read","([BII)I",[b,off+n,len-n])|0;if(k<0)throw ex(JI+"EOFException");n+=k;}},
+"readBoolean()Z"(){return B(rafIn(this,1).getUint8(0));},"readByte()B"(){return rafIn(this,1).getInt8(0);},"readUnsignedByte()I"(){return rafIn(this,1).getUint8(0);},
+"readShort()S"(){return rafIn(this,2).getInt16(0);},"readUnsignedShort()I"(){return rafIn(this,2).getUint16(0);},"readChar()C"(){return rafIn(this,2).getUint16(0);},
+"readInt()I"(){return rafIn(this,4).getInt32(0);},"readLong()J"(){return rafIn(this,8).getBigInt64(0);},"readFloat()F"(){return rafIn(this,4).getFloat32(0);},"readDouble()D"(){return rafIn(this,8).getFloat64(0);},
+"readUTF()Ljava/lang/String;"(){return is(JI+"DataInputStream","readUTF","(Ljava/io/DataInput;)"+LS,[this]);},
+"readLine()Ljava/lang/String;"(){
+let s="",any=false;
+for(;;){
+const c=iv(this,"read","()I")|0;
+if(c===-1)return any?s:null;
+any=true;
+if(c===10)return s;
+if(c===13){const p=iv(this,"getFilePointer","()J");if((iv(this,"read","()I")|0)!==10)iv(this,"seek","(J)V",[p]);return s;}
+s+=String.fromCharCode(c);}},
+"write(I)V"(v){rafOut(this,1,d=>d.setUint8(0,v&255));},
+"write([B)V"(b){rafM["write([BII)V"].call(this,b,0,need(b).length);},
+"write([BII)V"(b,off,len){rafW(this);J.chk(off|0,len|0,need(b).length);rafOut(this,len|0,(d,u)=>{for(let i=0;i<u.length;i++)u[i]=b[off+i];});},
+"writeBoolean(Z)V"(v){rafOut(this,1,d=>d.setUint8(0,v?1:0));},"writeByte(I)V"(v){rafOut(this,1,d=>d.setUint8(0,v&255));},"writeShort(I)V"(v){rafOut(this,2,d=>d.setInt16(0,v));},
+"writeChar(I)V"(v){rafOut(this,2,d=>d.setUint16(0,v));},"writeInt(I)V"(v){rafOut(this,4,d=>d.setInt32(0,v));},"writeLong(J)V"(v){rafOut(this,8,d=>d.setBigInt64(0,big(v)));},
+"writeFloat(F)V"(v){rafOut(this,4,d=>d.setFloat32(0,v));},"writeDouble(D)V"(v){rafOut(this,8,d=>d.setFloat64(0,v));},
+"writeBytes(Ljava/lang/String;)V"(s){const t=str(need(s));rafOut(this,t.length,(d,u)=>{for(let i=0;i<u.length;i++)u[i]=t.charCodeAt(i);});},
+"writeChars(Ljava/lang/String;)V"(s){const t=str(need(s));rafOut(this,t.length*2,d=>{for(let i=0;i<t.length;i++)d.setUint16(i*2,t.charCodeAt(i));});},
+"writeUTF(Ljava/lang/String;)V"(s){
+const out=make(JI+"ByteArrayOutputStream");
+iv(make(JI+"DataOutputStream","(Ljava/io/OutputStream;)V",[out]),"writeUTF","("+LS+")V",[s]);
+iv(this,"write","([B)V",[iv(out,"toByteArray","()[B")]);}};
+own(RAF,{interfaces:[JI+"DataOutput",JI+"DataInput",JI+"Closeable"],methods:rafM});
+// Streams read the whole file when they open and keep what is written in _chunks; their channel shares the place in it.
+more(JI+"FileInputStream",{methods:{["getChannel()L"+FC+";"](){
+if(this._shut)return this._chan||(this._chan={__cls:FC,_closed:true});
+if(!this._chan){
+const self=this,f=openFile(this._path||"",fs().isFile(this._path||"")?null:this._bytes||new Uint8Array(0));
+f.users--;
+this._chan=channelOf(this,f,{get pos(){return self._pos|0;},set pos(v){self._pos=v;}},true,false,false);}
+return this._chan;}}});
+more(JI+"FileOutputStream",{methods:{["getChannel()L"+FC+";"](){
+if(this._closed)return this._chan||(this._chan={__cls:FC,_closed:true});
+if(!this._chan){
+const self=this,f=openFile(this._path||"",null);
+f.users--;
+const at={n:f.look().n,
+get pos(){iv(self,"flush","()V");f.look();return self._append?f.n:Math.max(this.n,0);},set pos(v){this.n=v;}};
+// The stream writes at the end of what it has written, and so does its channel unless it was moved.
+this._chan=channelOf(this,f,{get pos(){iv(self,"flush","()V");f.look();return at.moved===undefined?f.n:at.moved;},set pos(v){f.look();at.moved=v===f.n?undefined:v;}},false,true,!!this._append);}
+return this._chan;}}});
 }
 /*jdk-rest-end*/
 /*jvm-buffers-v1*/

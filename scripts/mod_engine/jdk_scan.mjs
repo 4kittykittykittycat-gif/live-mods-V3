@@ -15,7 +15,8 @@
 //           member    the call or read ends in a recorded stub
 //           silent    a constructor whose arguments are dropped, an instance field or null constant nobody reports
 //           partial   some receivers of the interface or base class have it and others do not
-//           abstract  an interface method no stand-in implements; fine for a mod's own objects
+//           made      an abstract method no stand-in implements, of a type the sources make objects of themselves
+//           abstract  the same, but all objects of the type come from mods
 //           cast      the class lacks a supertype it has in the JDK, so casts and instanceof go wrong
 // With a JDK (--jdk, JAVA_HOME, or java on PATH) names it does not have itself are left out: they are no gap.
 // Classes nothing in the corpus names, mods the browser refuses and libraries the game brings are counted apart.
@@ -325,6 +326,15 @@ export async function startRuntime(mode, packs) {
     return {sb, rt};
 }
 
+/** Names of types the translator and the bridge make objects of without a class of their own: {__cls:"..."} and the like. */
+export function madeTypes(dir) {
+    const text = ["minecraft-web-jvm-translator.js", "minecraft-web-jvm-bridge.js"].map(f => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
+    const named = new Map(), made = new Set();
+    for (const m of text.matchAll(/\b([A-Za-z_]\w*)=(?:[\w$]+\+)?"([\w$/]*[A-Z][\w$]*)"/g)) if (named.has(m[1])) named.get(m[1]).add(m[2]); else named.set(m[1], new Set([m[2]]));
+    for (const m of text.matchAll(/(?:__cls:|\b_O\(|makeObj\(|newInstance\()(?:[\w$]+\+)?(?:"([\w$/]+)"|([A-Za-z_]\w*))/g)) for (const n of m[1] ? [m[1]] : named.get(m[2]) || []) made.add(n);
+    return name => { for (let i = -1; (i = name.indexOf("/", i + 1)) >= 0;) if (made.has(name.slice(i + 1))) return true; return made.has(name); };
+}
+
 /** Asks one runtime about references, with the lookups its call sites make. */
 export class Oracle {
     constructor(rt, facts) { this.rt = rt; this.facts = facts; this.heirs = null; this.known = new Map(); }
@@ -500,7 +510,7 @@ async function scan(v) {
     if (!facts) console.log("No JDK found: names the JDK lacks are listed too, and casts are not checked");
 
     const report = {generated: new Date().toISOString(), jars: jars.size, classes: corpus.classes, references: refs.length, modes: {}};
-    const text = [];
+    const text = [], made = madeTypes(process.env.MOD_HARNESS_JS_DIR || path.join(repo, "target_teavm_263/wasm-gc"));
     for (const mode of v.mode.split(",")) {
         const {sb, rt} = await startRuntime(mode, v.packs);
         const oracle = new Oracle(rt, facts), uses = corpus.uses(slug => sb.T.isImpossibleModId(ids.get(slug) || slug) || sb.T.isImpossibleModId(slug));
@@ -538,6 +548,10 @@ async function scan(v) {
             g.note = "missing in " + g.lacking.slice(0, 5).join(" ") + (g.lacking.length > 5 ? " ..." : "");
             if (g.status === "partial" && !g.lacking.length) { gaps.splice(gaps.indexOf(g), 1); fine++; }
         }
+        for (const g of gaps) {
+            const owner = g.ref.split(" ")[1];
+            if (g.status === "abstract" && made(owner) && !(facts && facts.get("C " + owner).split(" ")[0].includes("1"))) g.status = "made";
+        }
         gaps.sort((a, b) => b.mods.length - a.mods.length || b.loads - a.loads || (a.ref < b.ref ? -1 : 1));
         // Run a part of what the lookups call missing, and as many that they call present, and compare.
         const check = {run: 0, wrong: []}, wantRuns = Number(v.verify);
@@ -550,12 +564,12 @@ async function scan(v) {
             if (!r.stub) check.wrong.push(g.ref + " -> " + (r.error || "ran"));
         }
         const count = s => gaps.filter(g => g.status === s).length;
-        const head = `${mode}: ${fine} references fine; gaps: ${["class", "member", "silent", "partial", "abstract", "cast"].map(s => count(s) + " " + s).join(", ")}; ${dead} only in code nothing loads, ${foreign} not in the JDK`
+        const head = `${mode}: ${fine} references fine; gaps: ${["class", "member", "silent", "partial", "made", "abstract", "cast"].map(s => count(s) + " " + s).join(", ")}; ${dead} only in code nothing loads, ${foreign} not in the JDK`
             + (check.run ? `; ${check.run} of the missing ones run, ${check.wrong.length} did not end in a stub` : "");
         console.log(head);
         report.modes[mode] = {fine, dead, foreign, check, gaps};
         text.push("== " + head, "");
-        for (const s of ["class", "member", "silent", "partial", "cast", "abstract"]) {
+        for (const s of ["class", "member", "silent", "made", "partial", "cast", "abstract"]) {
             const l = gaps.filter(g => g.status === s);
             if (!l.length) continue;
             text.push(`-- ${s} (${l.length})`, " mods loads  reference");

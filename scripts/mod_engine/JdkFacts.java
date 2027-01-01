@@ -7,7 +7,8 @@ import java.util.*;
  * Says what the JDK running this has of the names on standard input, one line in and one out (jdk_scan.mjs).
  * "C name" gives "flags super itf,itf" for a class; "M name desc owner" and "F name desc owner" give "flags declaringClass"
  * for a member as a call or field instruction in another class finds it. "-" stands for what this JDK lacks.
- * Flags: s static, a abstract, d default, i interface, f final, p public or protected, h throws HeadlessException.
+ * Flags: s static, a abstract, d default, i interface, f final, p public or protected, h throws HeadlessException,
+ * 1 an interface with one abstract method.
  */
 public final class JdkFacts {
     private static final Map<String, Class<?>> CLASSES = new HashMap<>();
@@ -31,6 +32,20 @@ public final class JdkFacts {
     private static String flags(int m, boolean isDefault) {
         return (Modifier.isStatic(m) ? "s" : "") + (Modifier.isAbstract(m) ? "a" : "") + (isDefault ? "d" : "")
             + (Modifier.isInterface(m) ? "i" : "") + (Modifier.isFinal(m) ? "f" : "") + ((m & (Modifier.PUBLIC | Modifier.PROTECTED)) != 0 ? "p" : "");
+    }
+
+    private static String single(Class<?> c) {
+        if (!c.isInterface()) return "";
+        Set<String> open = new HashSet<>();
+        for (Method m : c.getMethods()) {
+            if (!Modifier.isAbstract(m.getModifiers())) continue;
+            try {
+                Object.class.getMethod(m.getName(), m.getParameterTypes());
+            } catch (NoSuchMethodException e) {
+                open.add(m.getName() + m.getParameterCount());
+            }
+        }
+        return open.size() == 1 ? "1" : "";
     }
 
     private static String headless(Class<?>[] thrown) {
@@ -98,7 +113,7 @@ public final class JdkFacts {
                     if (c != null) {
                         StringJoiner itf = new StringJoiner(",");
                         for (Class<?> i : c.getInterfaces()) itf.add(i.getName().replace('.', '/'));
-                        r = flags(c.getModifiers(), false) + " " + (c.getSuperclass() == null ? "-" : c.getSuperclass().getName().replace('.', '/')) + " " + itf;
+                        r = flags(c.getModifiers(), false) + single(c) + " " + (c.getSuperclass() == null ? "-" : c.getSuperclass().getName().replace('.', '/')) + " " + itf;
                     }
                 } else {
                     Class<?> c = find(p[3]);

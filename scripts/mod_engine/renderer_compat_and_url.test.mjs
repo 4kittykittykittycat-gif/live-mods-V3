@@ -263,7 +263,9 @@ test("engine-mode HttpURLConnection keeps URLConnection superName and throws IOE
     );
     const url = rt.invokeVirtual(uri, "toURL", "()Ljava/net/URL;", []);
     const conn = rt.invokeVirtual(url, "openConnection", "()Ljava/net/URLConnection;", []);
-    assert.equal(conn.__cls, "java/net/HttpURLConnection");
+    // The JDK gives an HttpsURLConnection for https; mods cast to it.
+    assert.equal(conn.__cls, "javax/net/ssl/HttpsURLConnection");
+    assert.equal(rt.isInstanceOf(conn, "java/net/HttpURLConnection"), true);
     assert.equal(rt.isInstanceOf(conn, "java/net/URLConnection"), true);
 
     assert.throws(
