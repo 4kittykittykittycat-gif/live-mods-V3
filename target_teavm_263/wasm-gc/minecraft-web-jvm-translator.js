@@ -18324,6 +18324,7 @@ _iv(os,"write","([BII)V",[jb,0,u8.length]);};
 const pathStrOf=function(p){
 if(p==null)return"";
 if(typeof p==="string")return p;
+if(p._zfs)return p._zfs.at(p._path);
 if(typeof p._path==="string")return p._path;
 try{return _js(_iv(p,"toString",_DS,_EA));}catch(_e){return String(p);}};
 const readVfsBytes=function(p){
@@ -29228,6 +29229,7 @@ const raw=String(uri._raw||uri._str||_js(_iv(uri,"toString",_DS,_EA))||"");
 const ci=raw.indexOf(":");
 if(ci<=0)throw _mEx(_IAE,"Missing scheme: "+raw);
 const sch=raw.slice(0,ci).toLowerCase();
+if(sch==="jar"&&rt._zipFs)return rt._zipFs.path(uri);
 if(sch!=="file")throw _mEx(_JNF+"FileSystemNotFoundException","Provider \""+sch+"\" not installed");
 let p=raw.slice(ci+1);
 if(p.startsWith("//")){const sl=p.indexOf("/",2);p=sl>=0?p.slice(sl):"/";}
@@ -29246,7 +29248,7 @@ regNew(_JNF+"NoSuchFileException",{
 superName:_JNF+"FileSystemException",
 methods:{"<init>(Ljava/lang/String;)V"(f){_isp(this,_JNF+"FileSystemException","<init>","(Ljava/lang/String;)V",[f]);}}});
 const _fspCls=_JNF+"spi/FileSystemProvider";
-const _defFsp={__cls:_fspCls,_scheme:"file"};
+const _defFsp={__cls:_fspCls,_scheme:"file"},_zipFsp={__cls:_fspCls,_scheme:"jar"};
 const _defFsObj={__cls:_JNF+"FileSystem",_provider:_defFsp};
 const _getDefFs=function(){
 const fss=rt.nativeClasses.get(_JNF+"FileSystems");
@@ -29254,7 +29256,7 @@ if(fss&&fss.staticMethods&&typeof fss.staticMethods.getDefault==="function"&&fss
 return _defFsObj;};
 regNew(_fspCls,{
 staticMethods:withBare({
-"installedProviders()Ljava/util/List;"(){return _is(_JU+"Collections","unmodifiableList","(Ljava/util/List;)Ljava/util/List;",[{__cls:_JU+"ArrayList",_items:[_defFsp]}]);}}),
+"installedProviders()Ljava/util/List;"(){return _is(_JU+"Collections","unmodifiableList","(Ljava/util/List;)Ljava/util/List;",[{__cls:_JU+"ArrayList",_items:[_defFsp,_zipFsp]}]);}}),
 methods:withBare({
 "getScheme()Ljava/lang/String;"(){return this._scheme||"file";},
 "getFileSystem(Ljava/net/URI;)Ljava/nio/file/FileSystem;"(uri){
@@ -29262,10 +29264,11 @@ if(!uri)throw _mEx(_NPE,"uri");
 const raw=String(uri._raw||uri._str||_js(_iv(uri,"toString",_DS,_EA))||"");
 const ci=raw.indexOf(":"),sch=ci>0?raw.slice(0,ci).toLowerCase():"";
 const want=this._scheme||"file";
+if(sch==="jar"&&want==="jar")return rt._zipFs.find(uri);
 if(sch!==want)throw _mEx(_IAE,"URI scheme is not '"+want+"'");
 return _getDefFs();},
-"newFileSystem(Ljava/net/URI;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(uri){if(!uri)throw _mEx(_NPE,"uri");return _getDefFs();},
-"newFileSystem(Ljava/nio/file/Path;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(p){if(!p)throw _mEx(_NPE,"path");return _getDefFs();},
+"newFileSystem(Ljava/net/URI;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(uri,env){if(!uri)throw _mEx(_NPE,"uri");const f=this._scheme==="jar"?rt._zipFs.byUri(uri,env):null;if(f)return f;throw this._scheme==="jar"?_mEx(_IAE,"URI scheme is not 'jar'"):_mEx(_JNF+"FileSystemAlreadyExistsException",null);},
+"newFileSystem(Ljava/nio/file/Path;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(p,env){if(!p)throw _mEx(_NPE,"path");if(this._scheme==="jar")return rt._zipFs.byPath(p,env,true);throw _mEx(_JL+"UnsupportedOperationException",null);},
 "getPath(Ljava/net/URI;)Ljava/nio/file/Path;"(uri){return _pathFromUri(uri);},
 "getFileAttributeView(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/FileAttributeView;"(p,c,o){return _is(_JNF+"Files","getFileAttributeView","(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/FileAttributeView;",[p,c,o]);},
 "readAttributes(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/BasicFileAttributes;"(p,c,o){return _is(_JNF+"Files","readAttributes","(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/BasicFileAttributes;",[p,c,o]);},
@@ -29274,7 +29277,7 @@ return _getDefFs();},
 "checkAccess(Ljava/nio/file/Path;[Ljava/nio/file/AccessMode;)V"(p){
 if(!p)throw _mEx(_NPE,"path");
 if(rt.nativeClasses.has(_JNF+"Files")&&!_is(_JNF+"Files","exists","(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z",[p,_oa(_JNF+"LinkOption",0)])){
-throw _mEx(_JNF+"NoSuchFileException",pathStrOf(p));}},
+throw _mEx(_JNF+"NoSuchFileException",_js(_iv(p,"toString",_DS,_EA)));}},
 "toString()Ljava/lang/String;"(){return"sun.nio.fs.DefaultFileSystemProvider[scheme="+(this._scheme||"file")+"]";}})});
 // Round 45: VFS-backed java/nio/channels/AsynchronousFileChannel + CompletionHandler + FileLock
 {const _JNC="java/nio/channels/";
@@ -29455,7 +29458,7 @@ else _ii(hdl,_CH_IF,"completed","(Ljava/lang/Object;Ljava/lang/Object;)V",[_afcM
 regAugment(_JNF+"FileSystem",{
 interfaces:[_JI+"Closeable",_JL+"AutoCloseable"],
 methods:withBare({
-"provider()Ljava/nio/file/spi/FileSystemProvider;"(){return this._provider||_defFsp;},
+"provider()Ljava/nio/file/spi/FileSystemProvider;"(){return this._zip?_zipFsp:this._provider||_defFsp;},
 "getSeparator()Ljava/lang/String;"(){return"/";},
 "isOpen()Z":_RET1,
 "isReadOnly()Z":_RET0,
@@ -29463,7 +29466,10 @@ methods:withBare({
 regAugment(_JNF+"FileSystems",{
 staticMethods:withBare({
 "getDefault()Ljava/nio/file/FileSystem;":_getDefFs,
-"getFileSystem(Ljava/net/URI;)Ljava/nio/file/FileSystem;"(uri){return _iv(_defFsp,"getFileSystem","(Ljava/net/URI;)Ljava/nio/file/FileSystem;",[uri]);}})},false,true);}
+"getFileSystem(Ljava/net/URI;)Ljava/nio/file/FileSystem;"(uri){
+if(uri==null)throw _mEx(_NPE,null);
+const jar=/^jar:/i.test(_js(_iv(uri,"toString",_DS,_EA)));
+return _iv(jar?_zipFsp:_defFsp,"getFileSystem","(Ljava/net/URI;)Ljava/nio/file/FileSystem;",[uri]);}})},false,true);}
 // org/apache/commons/codec/digest/DigestUtils (fallbackOnly, pure FIPS 180-4 SHA-256 & SHA-1)
 if(!rt.nativeClasses.has("org/apache/commons/codec/digest/DigestUtils")){
 const _K256=new Uint32Array([
@@ -36172,7 +36178,9 @@ const LD=J.LD,LT=J.LT,LDT=J.LDT,ZDT=J.ZDT,ODT=J.ODT,INST=J.INST,ZO=J.ZO,ZID=J.ZI
 const OT=JT+"OffsetTime",PARSED=JT+"format/Parsed",FSTYLE=JT+"format/FormatStyle";
 const jfIAE=function(m){return _mEx(_IAE,m);};
 const jfP2=function(n){return n<10?"0"+n:""+n;};
-const jfCF=J.jtCF;
+// fields outside ChronoField that have no step of their own (WeekFields of any week, a program's own), by key
+const JF_OTHER=Object.create(null);
+const jfCF=function(f){return JF_OTHER[f]||J.jtCF(f);};
 const JF_PDISP={QUARTER_OF_YEAR:"QuarterOfYear",MJD:"ModifiedJulianDay",WB_Y:"WeekBasedYear[WeekFields[SUNDAY,1]]",WB_w:"WeekOfWeekBasedYear[WeekFields[SUNDAY,1]]",WB_W:"WeekOfMonth[WeekFields[SUNDAY,1]]",WB_e:"DayOfWeek[WeekFields[SUNDAY,1]]",WB_c:"DayOfWeek[WeekFields[SUNDAY,1]]",ISO_WBY:"WeekBasedYear",ISO_WOWBY:"WeekOfWeekBasedYear"};
 const jfDisp=function(f){if(JF_PDISP[f])return JF_PDISP[f];const o=jfCF(f);return o?String(o._disp||J.jtStrOf(o)):f;};
 const jfFieldName=function(fo){
@@ -36183,7 +36191,8 @@ if(s==="QuarterOfYear")return"QUARTER_OF_YEAR";
 if(s==="WeekBasedYear")return"ISO_WBY";
 if(s==="WeekOfWeekBasedYear")return"ISO_WOWBY";
 if(s==="ModifiedJulianDay")return"MJD";
-return null;};
+JF_OTHER["F:"+s]=fo;
+return"F:"+s;};
 const jtNnF=function(f){if(f==null)throw _mEx(_NPE,"field");return f;};
 const JF_RANGE={ERA:[0,1,"0 - 1"],YEAR_OF_ERA:[1,1000000000,"1 - 999999999/1000000000"],YEAR:[-999999999,999999999,"-999999999 - 999999999"],MONTH_OF_YEAR:[1,12,"1 - 12"],DAY_OF_MONTH:[1,31,"1 - 28/31"],DAY_OF_YEAR:[1,366,"1 - 365/366"],DAY_OF_WEEK:[1,7,"1 - 7"],
 EPOCH_DAY:[-365243219162,365241780471,"-365243219162 - 365241780471"],PROLEPTIC_MONTH:[-11999999988,11999999999,"-11999999988 - 11999999999"],ALIGNED_WEEK_OF_MONTH:[1,5,"1 - 4/5"],ALIGNED_WEEK_OF_YEAR:[1,53,"1 - 53"],
@@ -36400,6 +36409,7 @@ if(opt)return null;
 throw J.jtUtte("Unsupported field: "+jfDisp(f));};
 const jfVal=function(c,f,opt){
 let v;
+if(JF_OTHER[f]){if(opt&&!jfGenSupports(c,f))return null;return _ii(c.t,TA,"getLong","(Ljava/time/temporal/TemporalField;)J",[JF_OTHER[f]]);}
 switch(f){
 case"QUARTER_OF_YEAR":{const m=jfVal(c,"MONTH_OF_YEAR",true);if(m===null){if(opt)return null;throw J.jtUtte("Unsupported field: QuarterOfYear");}return Math.trunc((Number(m)+2)/3);}
 case"MJD":{const e=jfVal(c,"EPOCH_DAY",true);if(e===null){if(opt)return null;throw J.jtUtte("Unsupported field: ModifiedJulianDay");}return Number(e)+40587;}
@@ -37107,9 +37117,38 @@ const mo=fv.MINUTE_OF_HOUR,moh=mo!==undefined?(((mo%60)+60)%60):0;
 const ex=jfDpIncludes(dayPeriod,((((hoap%12)+12)%12)+12)*60+moh)?12:0;
 upd("HOUR_OF_AMPM","HOUR_OF_DAY",hoap+ex);dayPeriod=null;}
 if(has("HOUR_OF_DAY")&&has("MINUTE_OF_HOUR")&&has("SECOND_OF_MINUTE")&&has("NANO_OF_SECOND"))resolveTime(take("HOUR_OF_DAY"),take("MINUTE_OF_HOUR"),take("SECOND_OF_MINUTE"),take("NANO_OF_SECOND"));};
+// a field of WeekFields with the others of its week: a day of the week, or with one of those a whole date
+const resolveWeek=function(k,kind,w){
+const nm=function(x){return"F:"+w._f[x]._def.s;},chk=function(x,v){return Number(_iv(w._f[x]._def.r,"checkValidIntValue","(JLjava/time/temporal/TemporalField;)I",[BigInt(v),w._f[x]]));};
+if(kind==="dow"){const v=chk("dow",take(k));upd(k,"DAY_OF_WEEK",(w._sow-1+v-1)%7+1);return true;}
+if(!has("DAY_OF_WEEK"))return false;
+const ld=function(iso){return((iso-w._sow)%7+7)%7+1;},at=function(x,d){return jfTaInt(d,w._f[x]);},dow=ld(jfChk("DAY_OF_WEEK",fv.DAY_OF_WEEK));
+let d;
+if(has("YEAR")){
+const y=jfChk("YEAR",fv.YEAR),v=fv[k],month=kind==="wom";
+if(kind!=="woy"&&!(month&&has("MONTH_OF_YEAR")))return false;
+d=J.jtLD(y,1,1);
+if(month)d=lenient?J.jtPlusMonths(d,fv.MONTH_OF_YEAR-1):J.jtLD(y,jfChk("MONTH_OF_YEAR",fv.MONTH_OF_YEAR),1);
+d=J.jtPlusDays(d,((lenient?v:chk(kind,v))-at(kind,d))*7+(dow-ld(J.jtDow(d))));
+if(strict&&(month?d._month!==fv.MONTH_OF_YEAR:d._year!==y))throw J.jtDte("Strict mode rejected resolved date as it is in a different "+(month?"month":"year"));
+delete fv.YEAR;if(month)delete fv.MONTH_OF_YEAR;delete fv[k];
+}else{
+if(kind!=="wby"&&kind!=="wowby"||!has(nm("wby"))||!has(nm("wowby")))return false;
+const y=chk("wby",fv[nm("wby")]),v=fv[nm("wowby")];
+d=wfOfWby(w,y,1,dow);
+if(!lenient)_iv(wfRefine(w,"wowby",J.jtPlusDays(d,7),null),"checkValidValue","(JLjava/time/temporal/TemporalField;)J",[BigInt(v),w._f.wowby]);
+d=J.jtPlusDays(d,(v-1)*7);
+if(strict&&at("wby",d)!==y)throw J.jtDte("Strict mode rejected resolved date as it is in a different week-based-year");
+delete fv[nm("wby")];delete fv[nm("wowby")];}
+delete fv.DAY_OF_WEEK;
+setDate(d);
+return true;};
 // fields outside ChronoField resolve themselves: IsoFields, JulianFields and the localized WeekFields
 const resolveOther=function(){
 let changed=false;
+for(let again=true;again;){
+again=false;
+for(const k in fv){const o=JF_OTHER[k],w=o&&o._wf;if(w&&has(k)&&resolveWeek(k,o._kind,w))again=changed=true;}}
 if(has("WB_e")){const v=take("WB_e");if(!(v>=1&&v<=7))throw J.jtDte("Invalid value for DayOfWeek[WeekFields[SUNDAY,1]] (valid values 1 - 7): "+v);fv.DAY_OF_WEEK=(((6+(v-1))%7)+7)%7+1;changed=true;}
 if(has("MJD")){const v=take("MJD");if(!lenient)jfChk("MJD",v);setDate(J.jtLDed(jfChk("EPOCH_DAY",v-40587)));changed=true;}
 if(has("ISO_WOWBY")&&has("ISO_WBY")&&has("DAY_OF_WEEK")){
@@ -37170,6 +37209,7 @@ else if(k==="MJD")v=J.jtED(obj)+40587;
 else if(k==="WB_Y")v=J.jtWeekYearUS(obj,1);
 else if(k==="WB_w")v=J.jtWeekOfYearUS(obj,1);
 else if(k==="WB_W")v=J.jtWeekOfMonthUS(obj,1);
+else if(JF_OTHER[k]&&jfTaSupports(obj,JF_OTHER[k]))v=Number(jfTaLong(obj,JF_OTHER[k]));
 else continue;}
 else if(J.JT_TIME_FIELDS[k])v=J.jtTimeVal(obj,k);
 else continue;
@@ -37745,7 +37785,9 @@ const d=J.jtLD(yowby,1,1),off=wfSoff(w,1,wfLdow(w,J.jtDow(d)));
 const nyw=wfWeek(off,(J.jtLeap(yowby)?366:365)+w._min);
 const ww=Math.min(wowby,nyw-1);
 return J.jtPlusDays(d,-off+(dow-1)+(ww-1)*7);};
-_reg(WFF,{interfaces:[TFLD],methods:jfFieldMethods(function(o){return o._def;})});
+_reg(WFF,{interfaces:[TFLD],methods:Object.assign(jfFieldMethods(function(o){return o._def;}),{
+// what is missing is told by the field that is read
+"getFrom(Ljava/time/temporal/TemporalAccessor;)J"(t){return BigInt(this._def.get(t));}})});
 const wfMethods={
 "getFirstDayOfWeek()Ljava/time/DayOfWeek;"(){return dowArr[this._sow-1];},
 "getMinimalDaysInFirstWeek()I"(){return this._min;},
@@ -37759,8 +37801,12 @@ const wfMethods={
 "toString()Ljava/lang/String;"(){return wfStr(this);}};
 _reg(WF,{interfaces:[_JI+"Serializable"],methods:wfMethods,staticFields:{ISO:wfOf(1,4),SUNDAY_START:wfOf(7,1),WEEK_BASED_YEARS:ifuSf.WEEK_BASED_YEARS},staticMethods:{
 "of(Ljava/util/Locale;)Ljava/time/temporal/WeekFields;"(l){if(l==null)throw _mEx(_NPE,"locale");let c="";try{c=_js(_iv(l,"getCountry","()Ljava/lang/String;",_EA)||"");}catch(_e){}
-if(/^(US|CA|JP|KR|CN|TW|HK|IL|IN|BR|MX|PH|ZA|SA|AU)?$/.test(c)&&c!=="")return wfOf(7,1);
-if(c==="")return wfOf(7,1);
+// where the week starts on another day than Monday, and where week one has four days of the year (CLDR, as in JDK 25)
+if(c==="MV")return wfOf(5,1);
+if(/^(?:AF|BH|DJ|DZ|EG|I[QR]|JO|KW|LY|OM|QA|S[DY])$/.test(c))return wfOf(6,1);
+if(c==="PT")return wfOf(7,4);
+if(c===""||/^(?:A[GS]|B[DRSTWZ]|C[AO]|D[MO]|ET|G[TU]|H[KN]|I[DLN]|J[MP]|K[EHR]|LA|M[HMOTXZ]|N[IP]|P[AEHKRY]|S[AGV]|T[HTW]|U[MS]|V[EI]|WS|YE|Z[AW])$/.test(c))return wfOf(7,1);
+if(!/^(?:A[DTX]|B[EG]|C[HZ]|D[EK]|E[ES]|F[IJOR]|G[BFGIPR]|HU|I[EMST]|JE|L[ITU]|M[CQ]|N[LO]|PL|R[EU]|S[EJKM]|VA)$/.test(c))return wfOf(1,1);
 return wfOf(1,4);},
 "of(Ljava/time/DayOfWeek;I)Ljava/time/temporal/WeekFields;"(d,m){if(d==null)throw _mEx(_NPE,"firstDayOfWeek");const mi=m|0;if(mi<1||mi>7)throw _mEx(_IAE,"Minimal number of days is invalid");return wfOf(d._ordinal+1,mi);}}});
 // ---- parse(CharSequence[, DateTimeFormatter]) on the temporal classes
@@ -37779,7 +37825,7 @@ jfParseStatics(ODT,dtfSf.ISO_OFFSET_DATE_TIME);
 const jfFsArg=function(x,n){if(x==null)throw _mEx(_NPE,n);return x._enumName||_js(_iv(x,"name","()Ljava/lang/String;",_EA));};
 const jfSignArg=function(s){const n=jfFsArg(s,"signStyle");return n==="NORMAL"?"N":n==="NOT_NEGATIVE"?"P":n==="EXCEEDS_PAD"?"E":n==="ALWAYS"?"A":"V";};
 const bst=function(self){if(!self._b)self._b=jfB();return self._b;};
-const bFieldName=function(f){if(f==null)throw _mEx(_NPE,"field");const n=jfFieldName(f);if(n===null)throw jfIAE("Unsupported field for this formatter: "+J.jtStrOf(f));return n;};
+const bFieldName=function(f){if(f==null)throw _mEx(_NPE,"field");return jfFieldName(f);};
 const DR="L"+DTFB+";";
 const dtfbMethods={
 "<init>()V"(){this._b=jfB();},
@@ -50050,8 +50096,11 @@ fM.compareTo=fM["compareTo(Ljava/lang/Object;)I"];fM.equals=fM["equals(Ljava/lan
 fM.list=function(flt){return flt===undefined?fM["list()[Ljava/lang/String;"].call(this):fM["list(Ljava/io/FilenameFilter;)[Ljava/lang/String;"].call(this,flt);};
 fM.listFiles=function(flt){if(flt===undefined||flt===null)return fM["listFiles()[Ljava/io/File;"].call(this);return _iio(flt,_JI+"FileFilter")?fM["listFiles(Ljava/io/FileFilter;)[Ljava/io/File;"].call(this,flt):fM["listFiles(Ljava/io/FilenameFilter;)[Ljava/io/File;"].call(this,flt);};
 _reg(_JIF,{methods:fM});
-// Path.toFile keeps a relative path relative
-if(NC(_PTH))_reg(_PTH,{methods:{"toFile()Ljava/io/File;"(){return mkF(fnorm(S(_iv(this,"toString","()Ljava/lang/String;",_EA))));},toFile(){return mkF(fnorm(S(_iv(this,"toString","()Ljava/lang/String;",_EA))));}}});
+// Path.toFile keeps a relative path relative; a path in a zip has no File
+const pToFile=function(){
+if(this._zfs)throw _mEx(_JL+"UnsupportedOperationException",null);
+return mkF(fnorm(S(_iv(this,"toString","()Ljava/lang/String;",_EA))));};
+if(NC(_PTH))_reg(_PTH,{methods:{"toFile()Ljava/io/File;":pToFile,toFile:pToFile}});
 // ---- java.nio.file.Files: children resolve against the directory as given, walks are depth-first pre-order
 const pstr=(p)=>S(_iv(p,"toString","()Ljava/lang/String;",_EA));
 const pIsDir=(p)=>_toZ(_is(_FSS,"isDirectory","(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z",[p,noLinks()]));
@@ -50863,6 +50912,12 @@ _reg(_JIF,{methods:{"<init>(Ljava/net/URI;)V":fileFromUri,"<init>":fileInitAny,"
 // String.getBytes(UTF_8): an unpaired surrogate becomes '?'
 const utf8Bytes=(s)=>{const out=[];for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);if(c<0x80){out.push(c);continue;}if(c<0x800){out.push(0xC0|(c>>6),0x80|(c&63));continue;}if(c>=0xD800&&c<=0xDFFF){const d=i+1<s.length?s.charCodeAt(i+1):0;if(c<=0xDBFF&&d>=0xDC00&&d<=0xDFFF){const cp=((c-0xD800)<<10)+(d-0xDC00)+0x10000;i++;out.push(0xF0|(cp>>18),0x80|((cp>>12)&63),0x80|((cp>>6)&63),0x80|(cp&63));}else out.push(0x3F);continue;}out.push(0xE0|(c>>12),0x80|((c>>6)&63),0x80|(c&63));}return out;};
 const pathToUri=function(){
+if(this._zfs){
+const z=this._zfs,f=_is(_JNF+"Path","of","(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;",[z.host,_oa(_STR,0)]);
+const q=utf8Bytes(_js(_iv(_iv(this,"toAbsolutePath","()Ljava/nio/file/Path;",_EA),"toString","()Ljava/lang/String;",_EA)));
+let t="";
+for(let i=0;i<q.length;i++)t+=mt(q[i],UP_PATH)?String.fromCharCode(q[i]):esc2(q[i]);
+return fromStr(rt.newInstance(UC,undefined),"jar:"+_js(_iv(pathToUri.call(f),"toString","()Ljava/lang/String;",_EA))+"!"+t,false);}
 const abs=_iv(this,"toAbsolutePath","()Ljava/nio/file/Path;",_EA);
 const s=_js(_iv(abs,"toString","()Ljava/lang/String;",_EA));
 let sb="file:///";
@@ -50881,6 +50936,7 @@ if(uri==null)throw _mEx(_NPE,"Cannot invoke \"java.net.URI.getScheme()\" because
 const U=st(uri);
 if(U.scheme===null)throw iae("Missing scheme");
 if(!eqIC(U.scheme,"file")){
+if(eqIC(U.scheme,"jar")&&rt._zipFs)return rt._zipFs.path(uri);
 if(oldPfu)return oldPfu.call(this,uri);
 throw _mEx(_JNF+"FileSystemNotFoundException","Provider \""+U.scheme+"\" not installed");}
 if(U.path===null)throw iae("URI is not hierarchical");
@@ -76445,7 +76501,7 @@ return sf;}
 const groups=[];
 const lazy=(names,install)=>groups.push({names,install,done:false});
 rt.registerLazyNativeResolver(canon=>{
-for(const g of groups)if(!g.done&&(typeof g.names==="object"&&g.names instanceof RegExp?g.names.test(canon):g.names.includes(canon))){
+for(const g of groups)if(!g.done&&(g.names.test?g.names.test(canon):g.names.includes(canon))){
 g.done=true;
 g.install();}
 return null;});
@@ -77084,6 +77140,1214 @@ get pos(){iv(self,"flush","()V");f.look();return self._append?f.n:Math.max(this.
 // The stream writes at the end of what it has written, and so does its channel unless it was moved.
 this._chan=channelOf(this,f,{get pos(){iv(self,"flush","()V");f.look();return at.moved===undefined?f.n:at.moved;},set pos(v){f.look();at.moved=v===f.n?undefined:v;}},false,true,!!this._append);}
 return this._chan;}}});
+// ---- XML: parser, DOM, SAX, serializers, XPath and the stream writer
+lazy(/^(?:org\/w3c\/dom|org\/xml\/sax|javax\/xml)\//,()=>{
+const DOM="org/w3c/dom/",SAX="org/xml/sax/",JX="javax/xml/",XI="com/sun/org/apache/xerces/internal/",XML_NS="http://www.w3.org/XML/1998/namespace",XMLNS="http://www.w3.org/2000/xmlns/";
+const N="L"+DOM+"Node;",D="L"+DOM+"Document;",E="L"+DOM+"Element;",SE=SAX+"SAXException",SPE=SAX+"SAXParseException",DE=DOM+"DOMException",CHARS="([CII)V";
+const jchars=s=>{const a=rt._newPrimitiveArray(5,s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return a;};
+const thrown=(self,sup,m,c)=>rt.invokeSpecial(self,sup,"<init>",c==null?"("+LS+")V":"("+LS+"Ljava/lang/Throwable;)V",c==null?[m]:[m,c]);
+own(SE,{superName:JL+"Exception",methods:{
+"<init>()V"(){thrown(this,JL+"Exception",null,null);},"<init>(Ljava/lang/String;)V"(m){thrown(this,JL+"Exception",m,null);},
+"<init>(Ljava/lang/Exception;)V"(c){thrown(this,JL+"Exception",c==null?null:show(c),c);},"<init>(Ljava/lang/String;Ljava/lang/Exception;)V"(m,c){thrown(this,JL+"Exception",m,c);},
+"getException()Ljava/lang/Exception;"(){return this.cause&&this.cause!==this?this.cause:null;},
+"toString()Ljava/lang/String;"(){const m=str(iv(this,"getMessage","()"+LS)),s=this.__cls.replace(/\//g,".")+(m==null?"":": "+m);return this.cause&&this.cause!==this?s+"\n"+show(this.cause):s;}}});
+for(const n of["SAXNotRecognizedException","SAXNotSupportedException"])own(SAX+n,{superName:SE,methods:{"<init>()V"(){thrown(this,JL+"Exception",null,null);},"<init>(Ljava/lang/String;)V"(m){thrown(this,JL+"Exception",m,null);}}});
+const place=(e,l)=>{if(l==null){e._line=e._col=-1;e._pub=e._sys=null;}else{e._pub=ii(l,SAX+"Locator","getPublicId","()"+LS);e._sys=ii(l,SAX+"Locator","getSystemId","()"+LS);e._line=ii(l,SAX+"Locator","getLineNumber","()I");e._col=ii(l,SAX+"Locator","getColumnNumber","()I");}};
+own(SPE,{superName:SE,methods:{
+["<init>("+LS+"L"+SAX+"Locator;)V"](m,l){thrown(this,JL+"Exception",m,null);place(this,l);},["<init>("+LS+"L"+SAX+"Locator;Ljava/lang/Exception;)V"](m,l,c){thrown(this,JL+"Exception",m,c);place(this,l);},
+["<init>("+LS+LS+LS+"II)V"](m,p,s,l,c){thrown(this,JL+"Exception",m,null);this._pub=p;this._sys=s;this._line=l|0;this._col=c|0;},["<init>("+LS+LS+LS+"IILjava/lang/Exception;)V"](m,p,s,l,c,x){thrown(this,JL+"Exception",m,x);this._pub=p;this._sys=s;this._line=l|0;this._col=c|0;},
+"getPublicId()Ljava/lang/String;"(){return this._pub;},"getSystemId()Ljava/lang/String;"(){return this._sys;},"getLineNumber()I"(){return this._line;},"getColumnNumber()I"(){return this._col;},
+"toString()Ljava/lang/String;"(){const m=this.detailMessage;return"org.xml.sax.SAXParseException"+(this._pub!=null?"publicId: "+this._pub:"")+(this._sys!=null?"; systemId: "+this._sys:"")+(this._line!==-1?"; lineNumber: "+this._line:"")+(this._col!==-1?"; columnNumber: "+this._col:"")+(m!=null?"; "+str(m):"");}}});
+
+// ---- the parser. h takes the events; a fault in the document is thrown as {xml: message, line, col}.
+const START=/[:A-Za-z_\xC0-\xD6\xD8-\xF6\xF8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uDFFF\uF900-\uFDCF\uFDF0-\uFFFD]/,
+NAME=/[:A-Za-z_\xC0-\xD6\xD8-\xF6\xF8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uDFFF\uF900-\uFDCF\uFDF0-\uFFFD][:A-Za-z0-9_.\-\xB7\xC0-\xD6\xD8-\xF6\xF8-\u037D\u037F-\u1FFF\u200C\u200D\u203F\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uDFFF\uF900-\uFDCF\uFDF0-\uFFFD]*/y;
+const BAD10=/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/,BAD11=/[\x00\uFFFE\uFFFF]/,ENDS="XML document structures must start and end within the same entity.";
+const BUILTIN={lt:"<",gt:">",amp:"&",quot:"\"",apos:"'"};
+function parseXml(source,h,o){
+let s=source.replace(/\r\n?/g,"\n"),i=0,depth=0,expansions=0,BAD=BAD10;
+const entities=new Map(),params=new Map(),defaults=new Map(),path=[],scopes=[{xml:XML_NS,xmlns:XMLNS}];
+const where=(at=i)=>{const t=s.slice(0,Math.min(at,s.length)),l=t.lastIndexOf("\n");return{line:t.split("\n").length,col:at-l};};
+// at the end of the text every fault is that the text ends
+const wrong=(m,at=i)=>{throw{xml:m,...where(at)};},fail=(m,at=i)=>wrong(at>=s.length?ENDS:m,at);
+h.where=where;
+const ws=()=>{const from=i;while(i<s.length&&(s[i]===" "||s[i]==="\n"||s[i]==="\t"))i++;return i>from;};
+const name=()=>{NAME.lastIndex=i;const m=NAME.exec(s);if(!m)return"";i+=m[0].length;return m[0];};
+// the name of an element or attribute: with namespaces it ends before a second colon
+const qname=()=>{
+const n=name();
+if(!o.ns)return n;
+const c=n.indexOf(":",1);
+if(c<0)return n;
+const d=n.indexOf(":",c+1),q=d<0?n:n.slice(0,d);
+i-=n.length-q.length;
+if(!START.test(q[c+1]||" "))fail("Element or attribute \""+q+"\" do not match QName production: QName::=(NCName:)?NCName.");
+return q;};
+const until=(mark,bad)=>{const e=s.indexOf(mark,i);if(e<0){i=s.length;fail(ENDS);}const t=s.slice(i,e),x=BAD.exec(t);if(x)fail("An invalid XML character (Unicode: 0x"+x[0].charCodeAt(0).toString(16)+") was found in the "+bad+".",i+x.index);i=e+mark.length;return t;};
+const charRef=()=>{
+const from=i,m=/^&#(?:x([0-9a-fA-F]*)|([0-9]*))/.exec(s.slice(i,i+16)),c=m[1]!==undefined?parseInt(m[1],16):parseInt(m[2],10);
+i+=m[0].length;
+if(Number.isNaN(c))fail("A "+(m[1]!==undefined?"hexadecimal":"decimal")+" representation must immediately follow the \"&#"+(m[1]!==undefined?"x":"")+"\" in a character reference.");
+if(s[i]!==";")fail("The character reference must end with the ';' delimiter.");
+i++;
+if(!(c===9||c===10||c===13||BAD===BAD11&&c>0&&c<32||c>=32&&c<=0xD7FF||c>=0xE000&&c<=0xFFFD||c>=0x10000&&c<=0x10FFFF))fail("Character reference \""+s.slice(from,i-1)+"\" is an invalid XML character.");
+return String.fromCodePoint(c);};
+const entityName=()=>{i++;const n=name();if(!n)fail("The entity name must immediately follow the '&' in the entity reference.");if(s[i]!==";")fail(path.length&&i>=s.length?ENDS:"The reference to entity \""+n+"\" must end with the ';' delimiter.");i++;return n;};
+const entity=n=>{
+if(!entities.has(n))fail("The entity \""+n+"\" was referenced, but not declared.");
+if(path.includes(n)){const ref=[...path.slice(path.indexOf(n)),n];i=3;wrong("Recursive entity reference \""+n+"\". (Reference path: "+ref.join(" -> ")+"),");}
+if(++expansions>2500)fail("JAXP00010001: The parser has encountered more than \"2500\" entity expansions in this document; this is the limit imposed by the JDK.");
+return entities.get(n);};
+const attValue=(el,at)=>{
+const q=s[i];
+if(q!=="\""&&q!=="'")fail("Open quote is expected for attribute \""+at+"\" associated with an  element type  \""+el+"\".");
+i++;
+let v="";
+for(;;){
+if(i>=s.length)fail(ENDS);
+const c=s[i];
+if(c===q){i++;return v;}
+if(c==="<")fail("The value of attribute \""+at+"\" associated with an element type \""+el+"\" must not contain the '<' character.");
+if(c==="&"){v+=s[i+1]==="#"?charRef():refText(el,at);continue;}
+if(BAD.test(c))fail("An invalid XML character (Unicode: 0x"+c.charCodeAt(0).toString(16)+") was found in the value of attribute \""+at+"\" and element is \""+el+"\".");
+v+=c==="\n"||c==="\t"?" ":c;
+i++;}};
+const refText=(el,at)=>{
+const n=entityName();
+if(_HOP.call(BUILTIN,n))return BUILTIN[n];
+const e=entity(n);
+if(e.sys!=null)fail("The external entity reference \"&"+n+";\" is not permitted in an attribute value.");
+return within(n,e.text,()=>{let v="";while(i<s.length){const c=s[i];if(c==="<")fail("The value of attribute \""+at+"\" associated with an element type \""+el+"\" must not contain the '<' character.");if(c==="&")v+=s[i+1]==="#"?charRef():refText(el,at);else{v+=c==="\n"||c==="\t"?" ":c;i++;}}return v;});};
+// Reads the text of an entity in place of the document.
+const within=(n,text,f)=>{const s0=s,i0=i;s=text;i=0;path.push(n);const r=f();s=s0;i=i0;path.pop();return r;};
+const external=(pub,sys)=>{
+const t=h.external(pub,sys);
+return t==null?"":t.replace(/\r\n?/g,"\n").replace(/^\uFEFF?<\?xml[^>]*\?>/,"");};
+const misc=after=>{
+if(s.startsWith("<!-",i)&&!(after&&s[i+3]!=="-")){
+if(s[i+3]!=="-"){i+=3;fail("Comment must start with \"\x3c!--\".");}
+i+=4;
+const e=s.indexOf("--",i);
+if(e<0){i=s.length;fail(ENDS);}
+if(s[e+2]!==">"){if(e+2>=s.length)i=s.length,fail(ENDS);fail("The string \"--\" is not permitted within comments.",e+2);}
+h.comment(until("-->","comment"));
+return true;}
+if(s.startsWith("<?",i)){
+i+=2;
+const t=name();
+if(!t)fail("The processing instruction must begin with the name of the target.");
+if(/^xml$/i.test(t))fail("The processing instruction target matching \"[xX][mM][lL]\" is not allowed.");
+if(!ws()&&!s.startsWith("?>",i)){if(i>=s.length)fail(ENDS);fail("White space is required between the processing instruction target and data.");}
+h.pi(t,until("?>","processing instruction"));
+return true;}
+return false;};
+// What an xmlns attribute binds: "" for the default namespace; undefined for any other attribute.
+const binds=(n,v)=>{
+if(!o.ns)return undefined;
+const p=n==="xmlns"?"":n.startsWith("xmlns:")?n.slice(6):undefined;
+if(p===undefined)return p;
+if(p==="xmlns"||v===XMLNS)fail("The prefix \"xmlns\" cannot be bound to any namespace explicitly; neither can the namespace for \"xmlns\" be bound to any prefix explicitly.");
+if(p==="xml"!==(v===XML_NS))fail("The prefix \"xml\" cannot be bound to any namespace other than its usual namespace; neither can the namespace for \"xml\" be bound to any prefix other than \"xml\".");
+if(p!==""&&v==="")fail("The value of the attribute \"prefix=\"xmlns\",localpart=\""+p+"\",rawname=\""+n+"\"\" is invalid. Prefixed namespace bindings may not be empty.");
+return p;};
+const part=(n,what,el)=>{
+const c=n.indexOf(":",1);
+if(c<0)return{prefix:null,local:n,uri:what==="a"?n==="xmlns"?XMLNS:null:scopes[scopes.length-1][""]||null};
+const p=n.slice(0,c),l=n.slice(c+1);
+if(what==="e"&&p==="xmlns")wrong("Element \""+n+"\" cannot have \"xmlns\" as its prefix.");
+const u=scopes[scopes.length-1][p];
+if(!u)wrong(what==="a"?"The prefix \""+p+"\" for attribute \""+n+"\" associated with an element type \""+el+"\" is not bound.":"The prefix \""+p+"\" for element \""+n+"\" is not bound.");
+return{prefix:p,local:l,uri:u};};
+const element=()=>{
+// at the character after "<"
+const n=qname();
+if(!n)fail(depth===0?"The markup in the document preceding the root element must be well-formed.":"The content of elements must consist of well-formed character data or markup.");
+const attrs=[],seen=new Set();
+let empty=false,twice=null;
+for(;;){
+const gap=ws();
+if(i>=s.length)fail(ENDS);
+if(s[i]===">"){i++;break;}
+const slash=s[i]==="/";
+if(slash){i++;if(s[i]===">"){i++;empty=true;break;}}
+if(slash||!gap||!START.test(s[i]))fail("Element type \""+n+"\" must be followed by either attribute specifications, \">\" or \"/>\".");
+const a=qname();
+ws();
+if(s[i]!=="="){if(i>=s.length)fail(ENDS);fail("Attribute name \""+a+"\" associated with an element type \""+n+"\" must be followed by the ' = ' character.");}
+i++;
+ws();
+const v=attValue(n,a);
+if(seen.has(a)){if(!o.ns)fail("Attribute \""+a+"\" was already specified for element \""+n+"\".");twice=twice||a;}
+seen.add(a);
+attrs.push({name:a,value:v,type:"CDATA",specified:true,binds:binds(a,v)});}
+const declared=defaults.get(n);
+if(declared)for(const[a,d]of declared){
+const have=attrs.find(x=>x.name===a);
+if(have){have.type=d.type;if(d.type!=="CDATA")have.value=have.value.trim().replace(/ +/g," ");}
+else if(d.value!==null)attrs.push({name:a,value:d.value,type:d.type,specified:false,binds:binds(a,d.value)});}
+const mine=o.ns?[]:null;
+if(o.ns){
+const scope=Object.create(scopes[scopes.length-1]);
+scopes.push(scope);
+for(const a of attrs)if(a.binds!==undefined){scope[a.binds]=a.value;mine.push(a.binds);}}
+let q=null;
+if(o.ns){
+q=part(n,"e");
+const full=new Set();
+for(const a of attrs){
+Object.assign(a,part(a.name,"a",n));
+if(a.name===twice)wrong("Attribute \""+twice+"\" was already specified for element \""+n+"\".");
+const k=a.uri+"\0"+a.local;
+if(a.uri!==null&&full.has(k))wrong("Attribute \""+a.local+"\" bound to namespace \""+a.uri+"\" was already specified for element \""+n+"\".");
+full.add(k);}}
+depth++;
+h.start(n,attrs,q,mine);
+if(empty)end(n,q,mine);
+return empty?null:{n,q,mine};};
+const end=(n,q,mine)=>{depth--;h.end(n,q,mine);if(o.ns)scopes.pop();};
+// The content of the element that is open now, or of an entity.
+const content=top=>{
+const open=top?[top]:[];
+let text="";
+const say=()=>{if(text!==""){h.text(text);text="";}};
+for(;;){
+if(i>=s.length){if(open.length||top)fail(ENDS);say();return;}
+const c=s[i];
+if(c==="<"){
+if(s[i+1]==="/"){
+say();
+i+=2;
+const e=open.pop();
+if(!e)fail(ENDS);
+if(!s.startsWith(e.n,i))wrong("The element type \""+e.n+"\" must be terminated by the matching end-tag \"</"+e.n+">\".");
+i+=e.n.length;
+ws();
+if(s[i]!==">"){if(i>=s.length)fail(ENDS);fail("The end-tag for element type \""+e.n+"\" must end with a '>' delimiter.");}
+i++;
+end(e.n,e.q,e.mine);
+if(top&&open.length===0)return;
+}else if(s.startsWith("<![CDATA[",i)){say();i+=9;h.cdata(until("]]\x3e","CDATA section"));}
+else if(s[i+1]==="!"||s[i+1]==="?"){say();if(!misc()){i+=2;fail("The content of elements must consist of well-formed character data or markup.");}}
+else{say();i++;const e=element();if(e)open.push(e);}
+}else if(c==="&"){
+if(s[i+1]==="#"){text+=charRef();continue;}
+const n=entityName();
+if(_HOP.call(BUILTIN,n)){text+=BUILTIN[n];continue;}
+say();
+const e=entity(n);
+if(e.data)fail("The unparsed entity reference \"&"+n+";\" is not permitted.");
+within(n,e.sys!=null?external(e.pub,e.sys):e.text,()=>content(null));
+}else{
+const m=/[<&]/g;
+m.lastIndex=i;
+const e=m.exec(s),t=s.slice(i,e?e.index:s.length),x=BAD.exec(t),z=t.indexOf("]]\x3e");
+if(x)fail("An invalid XML character (Unicode: 0x"+x[0].charCodeAt(0).toString(16)+") was found in the element content of the document.",i+x.index);
+if(z>=0)fail("The character sequence \"]]\x3e\" must not appear in content unless used to mark the end of a CDATA section.",i+z+3);
+text+=t;
+i+=t.length;}}};
+const quoted=()=>{const q=s[i];if(q!=="\""&&q!=="'")fail("The system identifier must begin with either a single or double quote character.");i++;return until(q,"literal");};
+const ids=()=>{
+if(s.startsWith("SYSTEM",i)){i+=6;ws();return{pub:null,sys:quoted()};}
+if(s.startsWith("PUBLIC",i)){i+=6;ws();const pub=quoted().trim().replace(/\s+/g," ");ws();return{pub,sys:s[i]==="\""||s[i]==="'"?quoted():null};}
+return null;};
+const entityValue=()=>{
+const raw=quoted();
+return raw.replace(/&#(?:x([0-9a-fA-F]+)|([0-9]+));/g,(m,x,d)=>String.fromCodePoint(x?parseInt(x,16):parseInt(d,10))).replace(/%([\w:.-]+);/g,(m,p)=>params.has(p)?params.get(p):m);};
+let said="";
+// Declarations, of the internal subset or an external one.
+const subset=stop=>{
+for(;;){
+ws();
+if(i>=s.length){if(stop)throw{xml:"Premature end of file.",line:-1,col:-1};return;}
+if(stop&&s[i]==="]"){i++;return;}
+if(s[i]==="%"){
+i++;
+const p=name();
+if(s[i]!==";")fail("The reference to entity \""+p+"\" must end with the ';' delimiter.");
+i++;
+if(!params.has(p))continue;
+const v=params.get(p);
+within("%"+p,typeof v==="string"?v:external(v.pub,v.sys),()=>subset(false));
+continue;}
+if(misc())continue;
+if(s.startsWith("<![",i)){
+i+=3;ws();
+const k=s[i]==="%"?(i++,params.get(name()))&&"INCLUDE":name();
+ws();
+if(k==="INCLUDE"){const e=s.indexOf("[",i);i=e+1;subset(true);if(s.startsWith("]>",i))i+=2;}
+else{let d=1;while(d>0&&i<s.length){if(s.startsWith("<![",i)){d++;i+=3;}else if(s.startsWith("]]\x3e",i)){d--;i+=3;}else i++;}}
+continue;}
+const m=/^<!(ENTITY|ATTLIST|ELEMENT|NOTATION)/.exec(s.slice(i,i+10));
+if(!m){i+=s.startsWith("<!",i)?2:s[i]==="<"?1:0;fail("The markup declarations contained or pointed to by the document type declaration must be well-formed.");}
+i+=m[0].length;
+if(!ws())fail("White space is required after \""+m[0]+"\" in the "+{ENTITY:"entity",ATTLIST:"attribute-list",ELEMENT:"element type",NOTATION:"notation"}[m[1]]+" declaration.");
+if(m[1]==="ENTITY"){
+const par=s[i]==="%"&&(i++,ws(),true),n=name();
+if(!n)fail("The name of the entity is required in the entity declaration.");
+if(!ws())fail("White space is required between the entity name \""+n+"\" and the definition in the entity declaration.");
+const x=ids(),e=x?{pub:x.pub,sys:x.sys}:{text:entityValue()};
+ws();
+if(x&&s.startsWith("NDATA",i)){i+=5;ws();e.data=name();}
+said=n;
+if(par){if(!params.has(n))params.set(n,x?x:e.text);}
+else if(!entities.has(n)){entities.set(n,e);if(h.entity)h.entity(n,e);}
+}else if(m[1]==="ATTLIST"){
+const el=name();
+if(!el)fail("The element type is required in the attribute-list declaration.");
+for(ws();START.test(s[i]||">");ws()){
+const a=name();
+if(!ws())fail("White space is required before the attribute type in the declaration of attribute \""+a+"\" for element \""+el+"\".");
+const at=i,t=s[i]==="("?(i=s.indexOf(")",i)+1,"NMTOKEN"):name();
+if(!/^(?:CDATA|ID|IDREFS?|ENTIT(?:Y|IES)|NMTOKENS?|NOTATION)$/.test(t)){i=at+1;fail("The attribute type is required in the declaration of attribute \""+a+"\" for element \""+el+"\".");}
+ws();
+if(t==="NOTATION")i=s.indexOf(")",i)+1;
+ws();
+let v=null;
+if(s.startsWith("#REQUIRED",i))i+=9;
+else if(s.startsWith("#IMPLIED",i))i+=8;
+else{if(s.startsWith("#FIXED",i)){i+=6;ws();}v=attValue(el,a);if(t!=="CDATA")v=v.trim().replace(/ +/g," ");}
+if(!defaults.has(el))defaults.set(el,new Map());
+if(!defaults.get(el).has(a))defaults.get(el).set(a,{type:t,value:v});}
+if(s[i]!==">")fail("The attribute name must be specified in the attribute-list declaration for element \""+el+"\".");
+}else if(m[1]==="NOTATION"){const n=name();ws();const x=ids();if(h.notation)h.notation(n,x);}
+else i=s.indexOf(">",i);
+ws();
+if(s[i]!==">")fail(m[1]==="ENTITY"?"The declaration for the entity \""+said+"\" must end with '>'.":"The declaration must end with '>'.");
+i++;}};
+h.startDocument();
+if(/^<\?xml\s/.test(s)){
+i=5;
+const d={},order=["version","encoding","standalone"];
+for(let n=0;;){
+const gap=ws();
+if(s.startsWith("?>",i)){i+=2;break;}
+const k=name(),at=i;
+ws();
+if(s[at-k.length]==="?"){i=at+1;fail("The XML declaration must end with \"?>\".");}
+if(!k||s[i]!=="="||!order.includes(k)){i=k&&s[i]!=="="?i:at-k.length;if(!k||!order.includes(k)){i=at-k.length;fail("A pseudo attribute name is expected.");}fail("The ' = ' character must follow \""+k+"\" in the XML declaration.");}
+i++;
+ws();
+const q=s[i];
+if(q!=="\""&&q!=="'")fail("The value following \""+k+"\" in the XML declaration must be a quoted string.");
+i++;
+const e=s.indexOf(q,i);
+if(e<0){i=s.length;fail(ENDS);}
+d[k]=s.slice(i,e);
+i=e+1;
+if(k==="version"){if(d[k]!=="1.0"&&d[k]!=="1.1")fail("XML version \""+d[k]+"\" is not supported, only XML 1.0 is supported.");if(d[k]==="1.1")BAD=BAD11;}
+else if(d.version===undefined)fail("The version is required in the XML declaration.");
+if(!gap)fail("White space is required before the "+k+" pseudo attribute in the XML declaration.");
+if(order.indexOf(k)<n)fail("A pseudo attribute name is expected.");
+n=order.indexOf(k)+1;
+if(k==="standalone"&&d[k]!=="yes"&&d[k]!=="no")fail("The standalone document declaration value must be \"yes\" or \"no\", not \""+d[k]+"\".");}
+if(d.version===undefined)fail("The version is required in the XML declaration.");
+h.decl(d.version,d.encoding||null,d.standalone||null);}
+let root=false,typed=false;
+for(;;){
+const from=i;
+ws();
+if(i>=s.length){if(!root){if(from===0&&s.length>0)i=s.length;wrong("Premature end of file.");}break;}
+if(s[i]!=="<"){if(s[i]==="&"&&!root){i++;fail("Reference is not allowed in prolog.");}fail(root?"Content is not allowed in trailing section.":"Content is not allowed in prolog.");}
+if(s.startsWith("<!DOCTYPE",i)&&!root){
+i+=9;
+if(typed)fail("Already seen doctype.");
+if(o.noDoctype)fail("DOCTYPE is disallowed when the feature \"http://apache.org/xml/features/disallow-doctype-decl\" set to true.");
+typed=true;
+if(!ws())fail("White space is required after \"<!DOCTYPE\" in the document type declaration.");
+const n=name();
+if(!n)fail("The root element type must appear after \"<!DOCTYPE\" in the document type declaration.");
+ws();
+const x=ids()||{pub:null,sys:null};
+ws();
+let inner=null;
+h.doctype(n,x.pub,x.sys);
+if(s[i]==="["){i++;const at=i;subset(true);inner=s.slice(at,i-1);ws();}
+if(s[i]!==">")fail("The document type declaration for root element type \""+n+"\" must end with '>'.");
+i++;
+if(x.sys!==null&&o.loadDtd!==false)within("%dtd",external(x.pub,x.sys),()=>subset(false));
+h.endDoctype(inner);
+continue;}
+if(s[i+1]==="!"||s[i+1]==="?"){if(!misc(root)){i+=2;fail(root?"Comment must start with \"\x3c!--\".":"The markup in the document preceding the root element must be well-formed.");}continue;}
+if(root){i+=s[i+1]==="/"?2:1;fail("The markup in the document following the root element must be well-formed.");}
+i++;
+root=true;
+const e=element();
+if(e)content(e);}
+h.endDocument();}
+const fault=(x,src,handler,cause)=>{
+if(!x||x.xml===undefined)return x;
+const e=make(SPE,"("+LS+LS+LS+"II)V",[x.xml,src&&src._pub||null,src&&src._sys||null,x.line,x.col]);
+if(handler!=null)ii(handler,SAX+"ErrorHandler","fatalError","(L"+SPE+";)V",[e]);
+return e;};
+
+// ---- where the text comes from
+const decode=b=>{
+const a=(n,k)=>{let t="";for(let i=0;i<Math.min(n,b.length);i+=k)t+=String.fromCharCode(b[i]);return t;};
+let enc="UTF-8";
+if(b[0]===0xFE&&b[1]===0xFF||b[0]===0xFF&&b[1]===0xFE)enc="UTF-16";
+else if(b[0]===0&&b[1]===0x3C)enc="UTF-16BE";
+else if(b[0]===0x3C&&b[1]===0)enc="UTF-16LE";
+else if(!(b[0]===0xEF&&b[1]===0xBB)){const m=/^<\?xml[^>]*?encoding\s*=\s*["']([^"']*)["']/.exec(a(200,1));if(m)enc=m[1];}
+if(!/^[A-Za-z][\w.-]*$/.test(enc))throw{xml:"Invalid encoding name \""+enc+"\".",line:1,col:1};
+if(!is(JN+"charset/Charset","isSupported","("+LS+")Z",[enc]))throw ex(JI+"UnsupportedEncodingException",enc);
+if(enc==="UTF-8"&&b[0]===0xEF)b=b.subarray(3);
+return show(iv(is(JN+"charset/Charset","forName","("+LS+")Ljava/nio/charset/Charset;",[enc]),"decode","(Ljava/nio/ByteBuffer;)Ljava/nio/CharBuffer;",[is(JN+"ByteBuffer","wrap","([B)Ljava/nio/ByteBuffer;",[jb(b)])]));};
+const openUri=sys=>{
+const file=/^(?:file:(?:\/\/)?)?(\/.*)$/.exec(sys);
+if(file)return make(JI+"FileInputStream","("+LS+")V",[decodeURI(file[1])]);
+if(!/^[a-z][a-z0-9+.-]+:/i.test(sys))return make(JI+"FileInputStream","("+LS+")V",[sys]);
+return iv(make(URLC,"("+LS+")V",[sys]),"openStream","()Ljava/io/InputStream;");};
+const textOf=src=>{
+if(src._chars!=null)return str(rt._readAllJavaReader(src._chars));
+const st=src._bytes!=null?src._bytes:openUri(str(need(src._sys)));
+const b=iv(st,"readAllBytes","()[B");
+if(src._enc!=null&&src._bytes!=null)return show(make(JI+"ByteArrayOutputStream")&&iv(is(JN+"charset/Charset","forName","("+LS+")Ljava/nio/charset/Charset;",[src._enc]),"decode","(Ljava/nio/ByteBuffer;)Ljava/nio/CharBuffer;",[is(JN+"ByteBuffer","wrap","([B)Ljava/nio/ByteBuffer;",[b])]));
+return decode(u8(b));};
+const IS=SAX+"InputSource",hold=(k,t)=>({get(){return this[k]===undefined?null:this[k];}});
+const prop=(m,name,key,type)=>{m["get"+name+"()"+type]=function(){return this[key]===undefined?null:this[key];};m["set"+name+"("+type+")V"]=function(v){this[key]=v===undefined?null:v;};return m;};
+const sourceM={"<init>()V"(){},"<init>(Ljava/lang/String;)V"(s){this._sys=s;},"<init>(Ljava/io/InputStream;)V"(s){this._bytes=s;},"<init>(Ljava/io/Reader;)V"(r){this._chars=r;},"isEmpty()Z"(){return B(this._sys==null&&this._pub==null&&this._bytes==null&&this._chars==null);}};
+prop(sourceM,"PublicId","_pub",LS);prop(sourceM,"SystemId","_sys",LS);prop(sourceM,"ByteStream","_bytes","Ljava/io/InputStream;");prop(sourceM,"CharacterStream","_chars","Ljava/io/Reader;");prop(sourceM,"Encoding","_enc",LS);
+own(IS,{methods:sourceM});
+const source=o=>({__cls:IS,...o});
+// An external entity: what the mod's resolver gives, or the file; the network is not there, as on a computer without one.
+const resolver=(r,src)=>(pub,sys)=>{
+if(r!=null){const x=ii(r,SAX+"EntityResolver","resolveEntity","("+LS+LS+")L"+IS+";",[pub,sys]);if(x!=null)return textOf(x);}
+const m=/^(https?|ftp):\/\/([^/:?#]+)/i.exec(sys);
+if(m)throw ex(JT+"UnknownHostException",m[2]);
+return textOf(source({_sys:sys}));};
+
+// ---- the DOM
+const domFail=(code,m)=>{const e=ex(DE,m);e._code=code;return e;};
+own(DE,{superName:JL+"RuntimeException",fields:{code:{get(){return this._code|0;},set(v){this._code=v;}}},fieldDescriptors:{code:"S"},methods:{"<init>(SLjava/lang/String;)V"(c,m){thrown(this,JL+"RuntimeException",m,null);this._code=c|0;}}});
+const WRONG_PLACE=()=>domFail(3,"HIERARCHY_REQUEST_ERR: An attempt was made to insert a node where it is not permitted."),WRONG_DOC=()=>domFail(4,"WRONG_DOCUMENT_ERR: A node is used in a different document than the one that created it."),NOT_FOUND=()=>domFail(8,"NOT_FOUND_ERR: An attempt is made to reference a node in a context where it does not exist."),
+BAD_CHAR=()=>domFail(5,"INVALID_CHARACTER_ERR: An invalid or illegal XML character is specified."),BAD_NS=()=>domFail(14,"NAMESPACE_ERR: An attempt is made to create or change an object in a way which is incorrect with regard to namespaces."),BAD_INDEX=()=>domFail(1,"INDEX_SIZE_ERR: The index or size is negative, or greater than the allowed value."),READ_ONLY=()=>domFail(7,"NO_MODIFICATION_ALLOWED_ERR: An attempt is made to modify an object where modifications are not allowed.");
+const KIND=["","ElementNSImpl","AttrNSImpl","TextImpl","CDATASectionImpl","EntityReferenceImpl","EntityImpl","ProcessingInstructionImpl","CommentImpl","DocumentImpl","DocumentTypeImpl","DocumentFragmentImpl","NotationImpl"],XD=XI+"dom/",LISTS=XD+"Nodes",MAPS=XD+"AttributeMap";
+const ALLOWED={1:[1,3,4,5,7,8],9:[1,7,8,10],11:[1,3,4,5,7,8],5:[1,3,4,5,7,8],6:[1,3,4,5,7,8]};
+const node=(type,doc,name,value)=>({__cls:XD+KIND[type],_t:type,_doc:doc,_name:name,_value:value===undefined?null:value,_ns:null,_local:null,_prefix:null,_parent:null,_at:0,_kids:type===1||type===9||type===11?[]:null,_attrs:type===1?[]:null});
+const okName=n=>{NAME.lastIndex=0;const m=NAME.exec(n);return!!m&&m[0].length===n.length;};
+const indexOf=n=>{const k=n._parent._kids;if(k[n._at]!==n)n._at=k.indexOf(n);return n._at;};
+const sibling=(n,d)=>{if(!n._parent||!n._parent._kids)return null;return n._parent._kids[indexOf(n)+d]||null;};
+const detach=n=>{if(n._parent){n._parent._kids.splice(indexOf(n),1);n._parent=null;}};
+const insert=(p,n,before)=>{
+if(!p._kids)throw WRONG_PLACE();
+if((p._t===9?p:p._doc)!==(n._t===9?n:n._doc)&&!(n._t===10&&!n._doc))throw WRONG_DOC();
+const list=n._t===11?n._kids.slice():[n];
+for(const x of list){
+if(!(ALLOWED[p._t]||[]).includes(x._t))throw WRONG_PLACE();
+if(p._t===9&&(x._t===1||x._t===10)&&p._kids.some(k=>k._t===x._t&&k!==x))throw WRONG_PLACE();}
+if(before!=null&&before._parent!==p)throw NOT_FOUND();
+for(let a=p;a;a=a._parent)if(a===n)throw WRONG_PLACE();
+if(before===n)return n;
+for(const x of list)detach(x);
+const at=before==null?p._kids.length:indexOf(before);
+p._kids.splice(at,0,...list);
+list.forEach((x,i)=>{x._parent=p;x._at=at+i;if(x._t===10)x._doc=p._t===9?p:p._doc;});
+return n;};
+const own1=(n,doc)=>{n._doc=doc;if(n._kids)for(const k of n._kids)own1(k,doc);if(n._attrs)for(const a of n._attrs)own1(a,doc);};
+const copy=(n,doc,deep)=>{
+const c=node(n._t,doc,n._name,n._value);
+c._ns=n._ns;c._local=n._local;c._prefix=n._prefix;c._pub=n._pub;c._sys=n._sys;c._inner=n._inner;
+if(n._attrs)for(const a of n._attrs){if(a._dflt&&doc!==n._doc)continue;const b=copy(a,doc,true);b._owner=c;b._dflt=a._dflt;b._isId=a._isId;c._attrs.push(b);}
+if(n._kids&&(deep||n._t===2))for(const k of n._kids){const b=copy(k,doc,true);b._parent=c;b._at=c._kids.length;c._kids.push(b);}
+return c;};
+const textIn=n=>{
+if(n._t===9||n._t===10||n._t===12)return null;
+if(!n._kids)return n._value;
+let s="";
+for(const k of n._kids)if(k._t!==8&&k._t!==7)s+=textIn(k)||"";
+return s;};
+const order=(a,b)=>a<b?-1:a>b?1:0;
+const putAttr=(e,a)=>{let i=0;while(i<e._attrs.length&&order(e._attrs[i]._name,a._name)<0)i++;e._attrs.splice(i,0,a);a._owner=e;};
+const attr=(e,n)=>e._attrs.find(a=>a._name===n)||null,attrNS=(e,u,l)=>e._attrs.find(a=>a._ns===u&&(a._local===null?a._name:a._local)===l)||null;
+const qualify=(n,ns,name)=>{
+if(!okName(name))throw BAD_CHAR();
+const c=name.indexOf(":"),p=c<0?null:name.slice(0,c),l=c<0?name:name.slice(c+1);
+if(c===0||l===""||l.includes(":")||p!==null&&(ns===null||ns===""))throw BAD_NS();
+if(p==="xml"&&ns!==XML_NS||(name==="xmlns"||p==="xmlns")!==(ns===XMLNS)&&n._t===2)throw BAD_NS();
+n._name=name;n._ns=ns===""?null:ns;n._prefix=p;n._local=l;
+return n;};
+const setAttr=(e,name,value)=>{
+let a=attr(e,name);
+if(!a){if(!okName(name))throw BAD_CHAR();a=node(2,e._doc,name,value);putAttr(e,a);}
+a._value=value;a._dflt=false;
+return a;};
+const walk=(n,f)=>{if(n._kids)for(const k of n._kids){if(f(k))return k;const r=walk(k,f);if(r)return r;}return null;};
+const every=(n,f)=>{const out=[];walk(n,k=>{if(k._t===1&&f(k))out.push(k);});return out;};
+const listFor=f=>({__cls:LISTS,_f:f});
+const nsOf=(n,p)=>{
+for(let e=n._t===9?n._kids.find(k=>k._t===1):n._t===2?n._owner:n;e&&e._t===1;e=e._parent){
+if((e._prefix||"")===p&&e._ns!==null)return e._ns;
+const a=attr(e,p===""?"xmlns":"xmlns:"+p);
+if(a)return a._value||null;}
+return p==="xml"?XML_NS:p==="xmlns"?XMLNS:null;};
+const equal=(a,b)=>{
+if(a===b)return true;
+if(a==null||b==null||a._t!==b._t||a._name!==b._name||a._local!==b._local||a._ns!==b._ns||a._prefix!==b._prefix||a._value!==b._value)return false;
+if(a._attrs&&(a._attrs.length!==b._attrs.length||a._attrs.some(x=>!equal(x,x._ns!==null?attrNS(b,x._ns,x._local):attr(b,x._name)))))return false;
+return!a._kids||a._kids.length===b._kids.length&&a._kids.every((k,i)=>equal(k,b._kids[i]));};
+const chain=n=>{const c=[];for(let x=n;x;x=x._t===2?x._owner:x._parent)c.unshift(x);return c;};
+const compare=(a,b)=>{
+if(a===b)return 0;
+const x=chain(a),y=chain(b);
+if(x[0]!==y[0])return 1|32|2;
+let i=0;
+while(i<x.length&&i<y.length&&x[i]===y[i])i++;
+if(i===x.length)return 4|16;
+if(i===y.length)return 2|8;
+if(x[i]._t===2||y[i]._t===2)return x[i]._t===2&&y[i]._t===2?32|(x[i]._owner._attrs.indexOf(x[i])<x[i]._owner._attrs.indexOf(y[i])?4:2):x[i]._t===2?4:2;
+return indexOf(x[i])<indexOf(y[i])?4:2;};
+const normal=n=>{
+if(!n._kids)return;
+for(let i=0;i<n._kids.length;i++){
+const k=n._kids[i];
+if(k._t!==3){normal(k);continue;}
+while(n._kids[i+1]&&n._kids[i+1]._t===3){const z=n._kids[i+1];k._value+=z._value;detach(z);}
+if(k._value===""){detach(k);i--;}}};
+const jn=v=>v==null?null:str(v),attrArg=a=>{if(a==null)throw npe();return a;};
+const nodeM={
+"getNodeName()Ljava/lang/String;"(){return this._name;},"getNodeValue()Ljava/lang/String;"(){return this._value;},
+"setNodeValue(Ljava/lang/String;)V"(v){if(this._t===2||this._t===3||this._t===4||this._t===7||this._t===8)this._value=jn(v)||"";},
+"getNodeType()S"(){return this._t;},["getParentNode()"+N](){return this._t===2?null:this._parent;},
+["getChildNodes()L"+DOM+"NodeList;"](){return listFor(()=>this._kids||[]);},
+["getFirstChild()"+N](){return this._kids&&this._kids[0]||null;},["getLastChild()"+N](){return this._kids&&this._kids[this._kids.length-1]||null;},
+["getPreviousSibling()"+N](){return sibling(this,-1);},["getNextSibling()"+N](){return sibling(this,1);},
+["getAttributes()L"+DOM+"NamedNodeMap;"](){return this._t===1?{__cls:MAPS,_e:this}:null;},
+["getOwnerDocument()"+D](){return this._t===9?null:this._doc||null;},
+["insertBefore("+N+N+")"+N](n,b){return insert(this,need(n),b);},["appendChild("+N+")"+N](n){return insert(this,need(n),null);},
+["replaceChild("+N+N+")"+N](n,o){
+if(o==null||o._parent!==this)throw NOT_FOUND();
+if(this._t===9&&n._t===o._t){const at=indexOf(o),b=this._kids[at+1]||null;detach(o);insert(this,n,b);return o;}
+insert(this,need(n),o);if(n!==o)detach(o);return o;},
+["removeChild("+N+")"+N](o){if(o==null||o._parent!==this)throw NOT_FOUND();detach(o);return o;},
+"hasChildNodes()Z"(){return B(this._kids&&this._kids.length);},["cloneNode(Z)"+N](deep){const c=copy(this,this._t===9?null:this._doc,!!deep);if(this._t===9)own1(c,c);return c;},
+"normalize()V"(){normal(this);},"isSupported(Ljava/lang/String;Ljava/lang/String;)Z"(f,v){return B(/^(?:Core|XML|Traversal|Events|LS)$/i.test(str(f)));},
+"getNamespaceURI()Ljava/lang/String;"(){return this._ns;},"getPrefix()Ljava/lang/String;"(){return this._prefix;},"getLocalName()Ljava/lang/String;"(){return this._local;},
+"setPrefix(Ljava/lang/String;)V"(p){if(this._local===null||this._ns===null)throw BAD_NS();const q=jn(p);this._prefix=q===""?null:q;this._name=(this._prefix?this._prefix+":":"")+this._local;},
+"hasAttributes()Z"(){return B(this._attrs&&this._attrs.length);},"getBaseURI()Ljava/lang/String;"(){const d=this._t===9?this:this._doc;return d&&d._uri||null;},
+["compareDocumentPosition("+N+")S"](o){return compare(this,need(o));},"getTextContent()Ljava/lang/String;"(){return textIn(this);},
+"setTextContent(Ljava/lang/String;)V"(v){
+const s=jn(v);
+if(this._t===9||this._t===10||this._t===12)return;
+if(!this._kids){this._value=s||"";return;}
+for(const k of this._kids.slice())detach(k);
+if(s)insert(this,node(3,this._doc,"#text",s),null);},
+["isSameNode("+N+")Z"](o){return B(this===o);},["isEqualNode("+N+")Z"](o){return B(equal(this,o));},
+"lookupPrefix(Ljava/lang/String;)Ljava/lang/String;"(u){
+const ns=jn(u);
+if(ns==null)return null;
+for(let e=this._t===9?this._kids.find(k=>k._t===1):this._t===2?this._owner:this;e&&e._t===1;e=e._parent){
+if(e._ns===ns&&e._prefix&&nsOf(this,e._prefix)===ns)return e._prefix;
+for(const a of e._attrs)if(a._name.startsWith("xmlns:")&&a._value===ns&&nsOf(this,a._name.slice(6))===ns)return a._name.slice(6);}
+return null;},
+"isDefaultNamespace(Ljava/lang/String;)Z"(u){return B(nsOf(this,"")===jn(u));},"lookupNamespaceURI(Ljava/lang/String;)Ljava/lang/String;"(p){return nsOf(this,jn(p)||"");},
+"getFeature(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;"(){return this;},
+["setUserData("+LS+LO+"L"+DOM+"UserDataHandler;)"+LO](k,v){const m=this._ud||(this._ud=new Map()),key=str(k),old=m.has(key)?m.get(key):null;if(v==null)m.delete(key);else m.set(key,v);return old;},
+"getUserData(Ljava/lang/String;)Ljava/lang/Object;"(k){const m=this._ud,key=str(k);return m&&m.has(key)?m.get(key):null;},
+"toString()Ljava/lang/String;"(){return this._t===2?this._name+"=\""+this._value+"\"":"["+this._name+": "+this._value+"]";}};
+const charM={
+"getData()Ljava/lang/String;"(){return this._value;},"setData(Ljava/lang/String;)V"(v){this._value=jn(v)||"";},"getLength()I"(){return this._value.length;},
+"substringData(II)Ljava/lang/String;"(at,n){if((n|0)<0||(at|0)<0||at>this._value.length-1)throw BAD_INDEX();return this._value.slice(at,at+n);},
+"appendData(Ljava/lang/String;)V"(v){if(v!=null)this._value+=str(v);},"insertData(ILjava/lang/String;)V"(at,v){if((at|0)<0||at>this._value.length)throw BAD_INDEX();this._value=this._value.slice(0,at)+str(v)+this._value.slice(at);},
+"deleteData(II)V"(at,n){if((at|0)<0||(n|0)<0||at>this._value.length)throw BAD_INDEX();this._value=this._value.slice(0,at)+this._value.slice(at+n);},
+"replaceData(IILjava/lang/String;)V"(at,n,v){if((at|0)<0||(n|0)<0||at>this._value.length)throw BAD_INDEX();this._value=this._value.slice(0,at)+str(v)+this._value.slice(at+n);}};
+const textM={...charM,
+["splitText(I)L"+DOM+"Text;"](at){if((at|0)<0||at>this._value.length)throw BAD_INDEX();const t=node(this._t,this._doc,this._name,this._value.slice(at));this._value=this._value.slice(0,at);if(this._parent)insert(this._parent,t,sibling(this,1));return t;},
+"isElementContentWhitespace()Z"(){return 0;},"getWholeText()Ljava/lang/String;"(){let a=this,s="";for(let p;(p=sibling(a,-1))&&(p._t===3||p._t===4);)a=p;for(;a&&(a._t===3||a._t===4);a=sibling(a,1))s+=a._value;return s;},
+["replaceWholeText("+LS+")L"+DOM+"Text;"](v){for(let p;(p=sibling(this,1))&&(p._t===3||p._t===4);)detach(p);for(let p;(p=sibling(this,-1))&&(p._t===3||p._t===4);)detach(p);if(v==null||str(v)===""){detach(this);return null;}this._value=str(v);return this;}};
+const byName=n=>{const t=str(need(n));return t==="*"?()=>true:e=>e._name===t;},byNS=(u,l)=>{const ns=jn(u),t=str(l);return e=>(ns==="*"||e._ns===(ns===""?null:ns))&&(t==="*"||e._local===t);};
+const finders={["getElementsByTagName("+LS+")L"+DOM+"NodeList;"](n){const f=byName(n);return listFor(()=>every(this,f));},["getElementsByTagNameNS("+LS+LS+")L"+DOM+"NodeList;"](u,l){const f=byNS(u,l);return listFor(()=>every(this,f));}};
+const A="L"+DOM+"Attr;",takeAttr=(e,a,old)=>{attrArg(a);if(a._doc!==e._doc)throw WRONG_DOC();if(a._owner&&a._owner!==e)throw domFail(10,"INUSE_ATTRIBUTE_ERR: An attempt is made to add an attribute that is already in use elsewhere.");if(old===a)return a;if(old){e._attrs.splice(e._attrs.indexOf(old),1);old._owner=null;}putAttr(e,a);return old;};
+const dropAttr=(e,a)=>{if(a){e._attrs.splice(e._attrs.indexOf(a),1);a._owner=null;}return a;};
+const elementM={...finders,
+"getTagName()Ljava/lang/String;"(){return this._name;},"getAttribute(Ljava/lang/String;)Ljava/lang/String;"(n){const a=attr(this,jn(n));return a?a._value:"";},
+"setAttribute(Ljava/lang/String;Ljava/lang/String;)V"(n,v){setAttr(this,jn(n),jn(v)===null?"":str(v));},"removeAttribute(Ljava/lang/String;)V"(n){dropAttr(this,attr(this,jn(n)));},
+["getAttributeNode("+LS+")"+A](n){return attr(this,jn(n));},["setAttributeNode("+A+")"+A](a){return takeAttr(this,a,attr(this,attrArg(a)._name));},["removeAttributeNode("+A+")"+A](a){if(!this._attrs.includes(a))throw NOT_FOUND();return dropAttr(this,a);},
+"getAttributeNS(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"(u,l){const a=attrNS(this,jn(u)||null,str(l));return a?a._value:"";},
+"setAttributeNS(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"(u,q,v){const t=qualify(node(2,this._doc,""),jn(u),str(q)),a=attrNS(this,t._ns,t._local);if(a){a._value=jn(v)||"";a._prefix=t._prefix;a._name=t._name;}else{t._value=jn(v)||"";putAttr(this,t);}},
+"removeAttributeNS(Ljava/lang/String;Ljava/lang/String;)V"(u,l){dropAttr(this,attrNS(this,jn(u)||null,str(l)));},["getAttributeNodeNS("+LS+LS+")"+A](u,l){return attrNS(this,jn(u)||null,str(l));},["setAttributeNodeNS("+A+")"+A](a){return takeAttr(this,a,attrNS(this,attrArg(a)._ns,a._local||a._name));},
+"hasAttribute(Ljava/lang/String;)Z"(n){return B(attr(this,jn(n)));},"hasAttributeNS(Ljava/lang/String;Ljava/lang/String;)Z"(u,l){return B(attrNS(this,jn(u)||null,str(l)));},
+"setIdAttribute(Ljava/lang/String;Z)V"(n,v){const a=attr(this,jn(n));if(!a)throw NOT_FOUND();a._isId=!!v;},"setIdAttributeNS(Ljava/lang/String;Ljava/lang/String;Z)V"(u,l,v){const a=attrNS(this,jn(u)||null,str(l));if(!a)throw NOT_FOUND();a._isId=!!v;},["setIdAttributeNode("+A+"Z)V"](a,v){if(!this._attrs.includes(a))throw NOT_FOUND();a._isId=!!v;},
+["getSchemaTypeInfo()L"+DOM+"TypeInfo;"](){return null;}};
+const newEl=(d,n)=>{const t=str(need(n));if(!okName(t))throw BAD_CHAR();return node(1,d,t);};
+const documentM={...finders,
+["getDocumentElement()"+E](){return this._kids.find(k=>k._t===1)||null;},["getDoctype()L"+DOM+"DocumentType;"](){return this._kids.find(k=>k._t===10)||null;},["getImplementation()L"+DOM+"DOMImplementation;"](){return IMPL;},
+["createElement("+LS+")"+E](n){return newEl(this,n);},["createElementNS("+LS+LS+")"+E](u,q){return qualify(node(1,this,""),jn(u),str(need(q)));},
+["createDocumentFragment()L"+DOM+"DocumentFragment;"](){return node(11,this,"#document-fragment");},["createTextNode("+LS+")L"+DOM+"Text;"](v){return node(3,this,"#text",jn(v));},["createComment("+LS+")L"+DOM+"Comment;"](v){return node(8,this,"#comment",jn(v));},
+["createCDATASection("+LS+")L"+DOM+"CDATASection;"](v){return node(4,this,"#cdata-section",jn(v));},["createProcessingInstruction("+LS+LS+")L"+DOM+"ProcessingInstruction;"](t,v){if(!okName(str(t)))throw BAD_CHAR();return node(7,this,str(t),jn(v));},
+["createAttribute("+LS+")"+A](n){if(!okName(str(n)))throw BAD_CHAR();return node(2,this,str(n),"");},["createAttributeNS("+LS+LS+")"+A](u,q){const a=qualify(node(2,this,""),jn(u),str(q));a._value="";return a;},["createEntityReference("+LS+")L"+DOM+"EntityReference;"](n){return node(5,this,str(n));},
+["importNode("+N+"Z)"+N](n,deep){if(n._t===9||n._t===10)throw domFail(9,"NOT_SUPPORTED_ERR: The implementation does not support the requested type of object or operation.");return copy(n,this,!!deep);},
+["adoptNode("+N+")"+N](n){if(n._t===9||n._t===10)throw domFail(9,"NOT_SUPPORTED_ERR: The implementation does not support the requested type of object or operation.");if(n._t===2)dropAttr(n._owner||{_attrs:[]},n._owner?n:null);else detach(n);own1(n,this);return n;},
+["getElementById("+LS+")"+E](id){const v=jn(id);return walk(this,k=>k._t===1&&k._attrs.some(a=>a._isId&&a._value===v))||null;},
+"getInputEncoding()Ljava/lang/String;"(){return this._in||null;},"getXmlEncoding()Ljava/lang/String;"(){return this._enc||null;},"getXmlStandalone()Z"(){return B(this._alone);},"setXmlStandalone(Z)V"(v){this._alone=!!v;this._saidAlone=true;},"getXmlVersion()Ljava/lang/String;"(){return this._ver||"1.0";},"setXmlVersion(Ljava/lang/String;)V"(v){this._ver=str(v);},
+"getStrictErrorChecking()Z"(){return 1;},"setStrictErrorChecking(Z)V"(){},"getDocumentURI()Ljava/lang/String;"(){return this._uri||null;},"setDocumentURI(Ljava/lang/String;)V"(v){this._uri=jn(v);},["getDomConfig()L"+DOM+"DOMConfiguration;"](){return config({});},"normalizeDocument()V"(){normal(this);},
+["renameNode("+N+LS+LS+")"+N](n,u,q){if(n._t!==1&&n._t!==2)throw domFail(9,"NOT_SUPPORTED_ERR: The implementation does not support the requested type of object or operation.");const o=n._owner;if(o&&n._t===2){dropAttr(o,n);qualify(n,jn(u),str(q));putAttr(o,n);return n;}return qualify(n,jn(u),str(q));},
+["createNodeIterator("+N+"IL"+DOM+"traversal/NodeFilter;Z)L"+DOM+"traversal/NodeIterator;"](r,show,f){if(r==null)throw domFail(9,"NOT_SUPPORTED_ERR: The implementation does not support the requested type of object or operation.");return{__cls:XD+"NodeIteratorImpl",_root:r,_show:show|0,_filter:f,_last:null,_fwd:true};},
+["createTreeWalker("+N+"IL"+DOM+"traversal/NodeFilter;Z)L"+DOM+"traversal/TreeWalker;"](r,show,f){if(r==null)throw domFail(9,"NOT_SUPPORTED_ERR: The implementation does not support the requested type of object or operation.");return{__cls:XD+"TreeWalkerImpl",_root:r,_cur:r,_show:show|0,_filter:f};}};
+const typeM={"getName()Ljava/lang/String;"(){return this._name;},["getEntities()L"+DOM+"NamedNodeMap;"](){return{__cls:MAPS,_e:{_attrs:this._ents||[]}};},["getNotations()L"+DOM+"NamedNodeMap;"](){return{__cls:MAPS,_e:{_attrs:this._nots||[]}};},
+"getPublicId()Ljava/lang/String;"(){return this._pub||null;},"getSystemId()Ljava/lang/String;"(){return this._sys||null;},"getInternalSubset()Ljava/lang/String;"(){return this._inner||null;}};
+const attrM={"getName()Ljava/lang/String;"(){return this._name;},"getSpecified()Z"(){return B(!this._dflt);},"getValue()Ljava/lang/String;"(){return this._value;},"setValue(Ljava/lang/String;)V"(v){this._value=jn(v)||"";},["getOwnerElement()"+E](){return this._owner||null;},["getSchemaTypeInfo()L"+DOM+"TypeInfo;"](){return null;},"isId()Z"(){return B(this._isId);}};
+const piM={"getTarget()Ljava/lang/String;"(){return this._name;},"getData()Ljava/lang/String;"(){return this._value;},"setData(Ljava/lang/String;)V"(v){this._value=jn(v);}};
+const TYPES=["ELEMENT","ATTRIBUTE","TEXT","CDATA_SECTION","ENTITY_REFERENCE","ENTITY","PROCESSING_INSTRUCTION","COMMENT","DOCUMENT","DOCUMENT_TYPE","DOCUMENT_FRAGMENT","NOTATION"],consts=Object.fromEntries([...TYPES.map((t,i)=>[t+"_NODE",i+1]),["DOCUMENT_POSITION_DISCONNECTED",1],["DOCUMENT_POSITION_PRECEDING",2],["DOCUMENT_POSITION_FOLLOWING",4],["DOCUMENT_POSITION_CONTAINS",8],["DOCUMENT_POSITION_CONTAINED_BY",16],["DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC",32]]);
+const abs=m=>Object.fromEntries(Object.keys(m).filter(k=>k!=="toString()"+LS).map(k=>[k,null]));
+iface(DOM+"Node",abs(nodeM),[],{staticFields:consts});
+iface(DOM+"CharacterData",abs(charM),[DOM+"Node"]);iface(DOM+"Text",abs(textM),[DOM+"CharacterData"]);iface(DOM+"Comment",{},[DOM+"CharacterData"]);iface(DOM+"CDATASection",{},[DOM+"Text"]);
+iface(DOM+"Element",abs(elementM),[DOM+"Node"]);iface(DOM+"Attr",abs(attrM),[DOM+"Node"]);iface(DOM+"Document",abs(documentM),[DOM+"Node"]);iface(DOM+"DocumentType",abs(typeM),[DOM+"Node"]);iface(DOM+"ProcessingInstruction",abs(piM),[DOM+"Node"]);
+for(const n of["DocumentFragment","EntityReference","Entity","Notation"])iface(DOM+n,{},[DOM+"Node"]);
+for(const n of["TypeInfo","UserDataHandler","DOMError","DOMErrorHandler","DOMLocator","DOMStringList","DOMImplementationSource","traversal/NodeFilter"])iface(DOM+n);
+const members=[null,[elementM,"Element"],[attrM,"Attr"],[textM,"Text"],[textM,"CDATASection"],[{},"EntityReference"],[typeM,"Entity"],[piM,"ProcessingInstruction"],[charM,"Comment"],[documentM,"Document"],[typeM,"DocumentType"],[{},"DocumentFragment"],[typeM,"Notation"]];
+for(let t=1;t<KIND.length;t++)own(XD+KIND[t],{interfaces:[DOM+members[t][1],JL+"Cloneable",JI+"Serializable",...(t===9?[DOM+"traversal/DocumentTraversal"]:[])],methods:{...nodeM,...members[t][0]}});
+const listM={["item(I)"+N](i){const l=this._f();if((i|0)<0&&this._strict!==false)throw ex(JL+"IndexOutOfBoundsException","Index "+(i|0)+" out of bounds for length "+l.length);return l[i|0]||null;},"getLength()I"(){return this._f().length;}};
+iface(DOM+"NodeList",abs(listM));own(LISTS,{interfaces:[DOM+"NodeList"],methods:listM});
+const mapM={["getNamedItem("+LS+")"+N](n){return attr(this._e,jn(n));},["setNamedItem("+N+")"+N](a){return takeAttr(this._e,a,attr(this._e,attrArg(a)._name));},["removeNamedItem("+LS+")"+N](n){const a=attr(this._e,jn(n));if(!a)throw NOT_FOUND();return dropAttr(this._e,a);},
+["item(I)"+N](i){return this._e._attrs[i|0]||null;},"getLength()I"(){return this._e._attrs.length;},["getNamedItemNS("+LS+LS+")"+N](u,l){return attrNS(this._e,jn(u)||null,str(l));},["setNamedItemNS("+N+")"+N](a){return takeAttr(this._e,a,attrNS(this._e,attrArg(a)._ns,a._local||a._name));},
+["removeNamedItemNS("+LS+LS+")"+N](u,l){const a=attrNS(this._e,jn(u)||null,str(l));if(!a)throw NOT_FOUND();return dropAttr(this._e,a);}};
+iface(DOM+"NamedNodeMap",abs(mapM));own(MAPS,{interfaces:[DOM+"NamedNodeMap"],methods:mapM});
+// traversal
+const seen=(w,n)=>(w._show&1<<n._t-1)!==0||w._show===-1,verdict=(w,n)=>!seen(w,n)?3:w._filter==null?1:ii(w._filter,DOM+"traversal/NodeFilter","acceptNode","("+N+")S",[n]);
+const after=(r,n,into)=>{if(into&&n._kids&&n._kids.length)return n._kids[0];for(let x=n;x&&x!==r;x=x._parent){const s=sibling(x,1);if(s)return s;}return null;},before=(r,n)=>{if(n===r)return null;let p=sibling(n,-1);if(!p)return n._parent;while(p._kids&&p._kids.length)p=p._kids[p._kids.length-1];return p;};
+const iterM={["nextNode()"+N](){for(let n=this._last===null?this._root:this._fwd?after(this._root,this._last,true):this._last;n;n=after(this._root,n,true))if(verdict(this,n)===1){this._last=n;this._fwd=true;return n;}return null;},["previousNode()"+N](){if(this._last===null)return null;for(let n=this._fwd?this._last:before(this._root,this._last);n;n=before(this._root,n))if(verdict(this,n)===1){this._last=n;this._fwd=false;return n;}return null;},
+["getRoot()"+N](){return this._root;},"getWhatToShow()I"(){return this._show;},"getExpandEntityReferences()Z"(){return 1;},"detach()V"(){}};
+iface(DOM+"traversal/NodeIterator",abs(iterM));own(XD+"NodeIteratorImpl",{interfaces:[DOM+"traversal/NodeIterator"],methods:iterM});
+const step=(w,f)=>{for(let n=f(w._cur);n;n=f(n))if(verdict(w,n)===1)return w._cur=n;return null;};
+const walkM={["getCurrentNode()"+N](){return this._cur;},["setCurrentNode("+N+")V"](n){this._cur=n;},["getRoot()"+N](){return this._root;},["nextNode()"+N](){return step(this,n=>after(this._root,n,true));},["previousNode()"+N](){return step(this,n=>before(this._root,n));},["parentNode()"+N](){return this._cur===this._root?null:step(this,n=>n===this._root?null:n._parent);},
+["firstChild()"+N](){const f=(this._cur._kids||[]).find(n=>verdict(this,n)===1);return f?this._cur=f:null;},["lastChild()"+N](){const f=(this._cur._kids||[]).slice().reverse().find(n=>verdict(this,n)===1);return f?this._cur=f:null;},["nextSibling()"+N](){return step(this,n=>n===this._root?null:sibling(n,1));},["previousSibling()"+N](){return step(this,n=>n===this._root?null:sibling(n,-1));}};
+iface(DOM+"traversal/TreeWalker",abs(walkM));own(XD+"TreeWalkerImpl",{interfaces:[DOM+"traversal/TreeWalker"],methods:walkM});
+iface(DOM+"traversal/DocumentTraversal",{["createNodeIterator("+N+"IL"+DOM+"traversal/NodeFilter;Z)L"+DOM+"traversal/NodeIterator;"]:null,["createTreeWalker("+N+"IL"+DOM+"traversal/NodeFilter;Z)L"+DOM+"traversal/TreeWalker;"]:null});
+const newDoc=()=>{const d=node(9,null,"#document");d._doc=d;return d;};
+const IMPL={__cls:XD+"DOMImplementationImpl"};
+const docType=(n,p,s)=>{const t=node(10,null,n);t._pub=p;t._sys=s;return t;};
+const implM={"hasFeature(Ljava/lang/String;Ljava/lang/String;)Z"(f,v){const k=str(f).replace(/^\+/,"");return B(/^(?:Core|XML|Traversal|Events|MutationEvents|LS|XPath)$/i.test(k)&&(v==null||/^(?:|1\.0|2\.0|3\.0)$/.test(str(v))));},["createDocumentType("+LS+LS+LS+")L"+DOM+"DocumentType;"](n,p,s){if(!okName(str(n)))throw BAD_CHAR();return docType(str(n),jn(p),jn(s));},
+["createDocument("+LS+LS+"L"+DOM+"DocumentType;)"+D](u,q,t){const d=newDoc();if(t!=null){if(t._parent)throw WRONG_DOC();t._doc=d;insert(d,t,null);}if(q!=null)insert(d,qualify(node(1,d,""),jn(u),str(q)),null);return d;},"getFeature(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;"(){return this;}};
+iface(DOM+"DOMImplementation",abs(implM));
+/** Builds a document from the parser's events. */
+const builder=(o,src)=>{
+const d=newDoc();
+let at=d,type=null;
+const text=(t,v)=>{const k=at._kids,l=k[k.length-1];if(l&&l._t===3&&t===3){l._value+=v;return;}const n=node(t,d,t===3?"#text":"#cdata-section",v);n._parent=at;n._at=k.length;k.push(n);};
+const add=n=>{n._parent=at;n._at=at._kids.length;at._kids.push(n);};
+return{doc:d,startDocument(){},endDocument(){},decl(v,e,a){d._ver=v;d._enc=e;d._alone=a==="yes";},
+doctype(n,p,s){type=docType(n,p,s);type._doc=d;type._ents=[];type._nots=[];add(type);},endDoctype(inner){type._inner=inner;type=null;},
+entity(n,e){if(type){const x=node(6,d,n);x._pub=e.pub;x._sys=e.sys;type._ents.push(x);}},notation(n,x){if(type){const y=node(12,d,n);y._pub=x&&x.pub;y._sys=x&&x.sys;type._nots.push(y);}},
+start(n,attrs,q){
+const e=node(1,d,n);
+if(q){e._ns=q.uri;e._local=q.local;e._prefix=q.prefix;}
+for(const a of attrs){const x=node(2,d,a.name,a.value);if(q){x._ns=a.uri;x._local=a.local;x._prefix=a.prefix;}x._dflt=!a.specified;x._isId=a.type==="ID";putAttr(e,x);}
+add(e);at=e;},
+end(){at=at._parent;},text(v){text(3,v);},cdata(v){text(o.coalesce?3:4,v);},
+comment(v){if(!type&&!o.noComments)add(node(8,d,"#comment",v));},pi(t,v){if(!type)add(node(7,d,t,v));},external:resolver(o.resolver,src)};};
+const parseDom=(src,o)=>{
+const h=builder(o,src);
+try{parseXml(textOf(src),h,o);}catch(x){throw fault(x,src,o.errors);}
+h.doc._in=src._enc||(src._chars!=null?null:"UTF-8");
+h.doc._uri=src._sys||null;
+return h.doc;};
+
+// ---- factories and parsers
+const FEATURES=/^http:\/\/(?:javax\.xml\.XMLConstants\/feature\/secure-processing|apache\.org\/xml\/features\/(?:disallow-doctype-decl|xinclude(?:\/fixup-base-uris|\/fixup-language)?|nonvalidating\/load-(?:external-dtd|dtd-grammar)|validation(?:\/[\w/-]+)?|dom\/(?:defer-node-expansion|create-entity-ref-nodes|include-ignorable-whitespace)|continue-after-fatal-error|create-cdata-nodes|include-comments|allow-java-encodings|warn-on-[\w-]+|standard-uri-conformant|scanner\/[\w-]+|generate-synthetic-annotations|honour-all-schemaLocations|namespace-growth|internal\/[\w/-]+)|xml\.org\/sax\/features\/(?:namespaces|namespace-prefixes|validation|external-general-entities|external-parameter-entities|string-interning|use-(?:attributes2|locator2|entity-resolver2)|lexical-handler\/parameter-entities|is-standalone|resolve-dtd-uris|xmlns-uris|xml-1\.1|unicode-normalization-checking))$/;
+const SECURE="http://javax.xml.XMLConstants/feature/secure-processing",NO_TYPE="http://apache.org/xml/features/disallow-doctype-decl",LOAD_DTD="http://apache.org/xml/features/nonvalidating/load-external-dtd";
+const PROPS=/^(?:http:\/\/(?:javax\.xml\.XMLConstants\/property\/accessExternal(?:DTD|Schema|Stylesheet)|java\.sun\.com\/xml\/jaxp\/properties\/schema(?:Language|Source)|apache\.org\/xml\/properties\/[\w/-]+|www\.oracle\.com\/xml\/jaxp\/properties\/\w+|xml\.org\/sax\/properties\/(?:lexical-handler|declaration-handler|dom-node|document-xml-version|xml-string))|jdk\.xml\.\w+)$/;
+const options=f=>({ns:!!f._ns,noDoctype:!!(f._features&&f._features[NO_TYPE]),loadDtd:f._features&&f._features[LOAD_DTD]===false?false:true});
+const flags={};
+for(const[n,k]of[["NamespaceAware","_ns"],["Validating","_valid"],["XIncludeAware","_xinc"],["ExpandEntityReferences","_expand"],["IgnoringComments","_noComments"],["Coalescing","_coalesce"],["IgnoringElementContentWhitespace","_noSpace"]]){
+flags["is"+n+"()Z"]=function(){return B(this[k]===undefined?k==="_expand":this[k]);};
+flags["set"+n+"(Z)V"]=function(v){this[k]=!!v;};}
+const DBF=JX+"parsers/DocumentBuilderFactory",DB=JX+"parsers/DocumentBuilder",PCE=JX+"parsers/ParserConfigurationException",DBFI=XI+"jaxp/DocumentBuilderFactoryImpl",DBI=XI+"jaxp/DocumentBuilderImpl";
+const SCHEMA={["getSchema()L"+JX+"validation/Schema;"](){return null;},["setSchema(L"+JX+"validation/Schema;)V"](s){if(s!=null)throw uoe("No schema validation here");}};
+own(DBF,{methods:{"<init>()V"(){},...flags,...SCHEMA},staticMethods:{
+["newInstance()L"+DBF+";"](){return{__cls:DBFI};},["newDefaultInstance()L"+DBF+";"](){return{__cls:DBFI};},["newNSInstance()L"+DBF+";"](){return{__cls:DBFI,_ns:true};},["newDefaultNSInstance()L"+DBF+";"](){return{__cls:DBFI,_ns:true};},
+["newInstance("+LS+"Ljava/lang/ClassLoader;)L"+DBF+";"](n){return make(str(n).replace(/\./g,"/"));}}});
+const setFeature=(self,n,v)=>{const k=str(need(n));if(!FEATURES.test(k))return false;(self._features||(self._features={}))[k]=!!v;return true;};
+own(DBFI,{superName:DBF,methods:{"<init>()V"(){},
+["newDocumentBuilder()L"+DB+";"](){return{__cls:DBI,_f:{_ns:this._ns,_valid:this._valid,_xinc:this._xinc,_noComments:this._noComments,_coalesce:this._coalesce,_features:{...this._features}},_errors:null,_resolver:null};},
+"setFeature(Ljava/lang/String;Z)V"(n,v){if(!setFeature(this,n,v))throw ex(PCE,"Feature '"+str(n)+"' is not recognized.");},
+"getFeature(Ljava/lang/String;)Z"(n){const k=str(need(n));if(k===SECURE)return B(!this._features||this._features[k]!==false);if(!FEATURES.test(k))throw ex(PCE,"Feature '"+k+"' is not recognized.");return B(this._features&&this._features[k]);},
+"setAttribute(Ljava/lang/String;Ljava/lang/Object;)V"(n,v){const k=str(need(n));if(v!=null&&isA(v,JL+"Boolean")&&setFeature(this,k,iv(v,"booleanValue","()Z")))return;if(!PROPS.test(k))throw iae((v!=null&&isA(v,JL+"Boolean")?"Feature '":"Property '")+k+"' is not recognized.");(this._props||(this._props={}))[k]=v;},
+"getAttribute(Ljava/lang/String;)Ljava/lang/Object;"(n){const k=str(n);if(this._props&&_HOP.call(this._props,k))return this._props[k];if(FEATURES.test(k))return is(JL+"Boolean","valueOf","(Z)Ljava/lang/Boolean;",[B(this._features&&this._features[k])]);if(!PROPS.test(k))throw iae("Property '"+k+"' is not recognized.");return null;}}});
+const RES="L"+SAX+"EntityResolver;",EH="L"+SAX+"ErrorHandler;";
+const builds=(self,src)=>parseDom(src,{...options(self._f),noComments:self._f._noComments,coalesce:self._f._coalesce,errors:self._errors,resolver:self._resolver});
+const dbM={"<init>()V"(){},["parse(L"+IS+";)"+D](s){if(s==null)throw iae("InputSource cannot be null");return builds(this,s);},["parse(Ljava/io/InputStream;)"+D](s){if(s==null)throw iae("InputStream cannot be null");return iv(this,"parse","(L"+IS+";)"+D,[source({_bytes:s})]);},["parse(Ljava/io/InputStream;"+LS+")"+D](s,u){if(s==null)throw iae("InputStream cannot be null");return iv(this,"parse","(L"+IS+";)"+D,[source({_bytes:s,_sys:u})]);},
+["parse("+LS+")"+D](u){if(u==null)throw iae("URI cannot be null");return iv(this,"parse","(L"+IS+";)"+D,[source({_sys:u})]);},["parse(Ljava/io/File;)"+D](f){if(f==null)throw iae("File cannot be null");return iv(this,"parse","(L"+IS+";)"+D,[source({_sys:"file:"+str(iv(f,"getAbsolutePath","()"+LS)).split("/").map(encodeURIComponent).join("/")})]);},
+["newDocument()"+D](){return newDoc();},["getDOMImplementation()L"+DOM+"DOMImplementation;"](){return IMPL;},["setErrorHandler("+EH+")V"](h){this._errors=h;},["setEntityResolver("+RES+")V"](r){this._resolver=r;},"isNamespaceAware()Z"(){return B(this._f&&this._f._ns);},"isValidating()Z"(){return B(this._f&&this._f._valid);},"isXIncludeAware()Z"(){return B(this._f&&this._f._xinc);},"reset()V"(){this._errors=null;this._resolver=null;},...SCHEMA};
+own(DB,{methods:dbM});own(DBI,{superName:DB,methods:{}});
+
+// ---- SAX
+const ATTS="L"+SAX+"Attributes;",CH=SAX+"ContentHandler",LH=SAX+"ext/LexicalHandler",LOC=SAX+"Locator";
+const contentM={["setDocumentLocator(L"+LOC+";)V"]:null,"startDocument()V":null,"endDocument()V":null,["startPrefixMapping("+LS+LS+")V"]:null,["endPrefixMapping("+LS+")V"]:null,["startElement("+LS+LS+LS+ATTS+")V"]:null,["endElement("+LS+LS+LS+")V"]:null,["characters"+CHARS]:null,["ignorableWhitespace"+CHARS]:null,["processingInstruction("+LS+LS+")V"]:null,["skippedEntity("+LS+")V"]:null};
+const errorM={["warning(L"+SPE+";)V"]:null,["error(L"+SPE+";)V"]:null,["fatalError(L"+SPE+";)V"]:null},resolveM={["resolveEntity("+LS+LS+")L"+IS+";"]:null},dtdM={["notationDecl("+LS+LS+LS+")V"]:null,["unparsedEntityDecl("+LS+LS+LS+LS+")V"]:null};
+const lexM={["startDTD("+LS+LS+LS+")V"]:null,"endDTD()V":null,["startEntity("+LS+")V"]:null,["endEntity("+LS+")V"]:null,"startCDATA()V":null,"endCDATA()V":null,["comment"+CHARS]:null};
+const nothing=m=>Object.fromEntries(Object.keys(m).map(k=>[k,k.endsWith(")V")?function(){}:function(){return null;}]));
+iface(CH,{...contentM,["declaration("+LS+LS+LS+")V"](){}});iface(SAX+"ErrorHandler",errorM);iface(SAX+"EntityResolver",resolveM);iface(SAX+"DTDHandler",dtdM);iface(LH,lexM);
+iface(SAX+"ext/EntityResolver2",{["getExternalSubset("+LS+LS+")L"+IS+";"]:null,["resolveEntity("+LS+LS+LS+LS+")L"+IS+";"]:null},[SAX+"EntityResolver"]);iface(SAX+"ext/DeclHandler");
+const AL1="L"+SAX+"AttributeList;";
+iface(SAX+"DocumentHandler",{["setDocumentLocator(L"+LOC+";)V"]:null,"startDocument()V":null,"endDocument()V":null,["startElement("+LS+AL1+")V"]:null,["endElement("+LS+")V"]:null,["characters"+CHARS]:null,["ignorableWhitespace"+CHARS]:null,["processingInstruction("+LS+LS+")V"]:null});
+iface(SAX+"AttributeList",{"getLength()I":null,["getName(I)"+LS]:null,["getType(I)"+LS]:null,["getValue(I)"+LS]:null,["getType("+LS+")"+LS]:null,["getValue("+LS+")"+LS]:null});
+const fatal={["fatalError(L"+SPE+";)V"](e){throw e;}};
+own(SAX+"helpers/DefaultHandler",{interfaces:[SAX+"EntityResolver",SAX+"DTDHandler",CH,SAX+"ErrorHandler"],methods:{"<init>()V"(){},...nothing(contentM),...nothing(errorM),...nothing(resolveM),...nothing(dtdM),...fatal}});
+own(SAX+"ext/DefaultHandler2",{superName:SAX+"helpers/DefaultHandler",interfaces:[LH,SAX+"ext/DeclHandler",SAX+"ext/EntityResolver2"],methods:{"<init>()V"(){},...nothing(lexM),["getExternalSubset("+LS+LS+")L"+IS+";"](){return null;},["resolveEntity("+LS+LS+LS+LS+")L"+IS+";"](){return null;}}});
+const locM={"getPublicId()Ljava/lang/String;"(){return this._src._pub||null;},"getSystemId()Ljava/lang/String;"(){return this._src._sys||null;},"getLineNumber()I"(){return this._h.where().line;},"getColumnNumber()I"(){return this._h.where().col;}};
+iface(LOC,abs(locM));own(XI+"parsers/Locator",{interfaces:[LOC],methods:locM});
+own(SAX+"helpers/LocatorImpl",{interfaces:[LOC],methods:{"<init>()V"(){this._l=this._c=0;},["<init>(L"+LOC+";)V"](l){this._p=ii(l,LOC,"getPublicId","()"+LS);this._s=ii(l,LOC,"getSystemId","()"+LS);this._l=ii(l,LOC,"getLineNumber","()I");this._c=ii(l,LOC,"getColumnNumber","()I");},"getPublicId()Ljava/lang/String;"(){return this._p||null;},"getSystemId()Ljava/lang/String;"(){return this._s||null;},"getLineNumber()I"(){return this._l|0;},"getColumnNumber()I"(){return this._c|0;},"setPublicId(Ljava/lang/String;)V"(v){this._p=v;},"setSystemId(Ljava/lang/String;)V"(v){this._s=v;},"setLineNumber(I)V"(v){this._l=v|0;},"setColumnNumber(I)V"(v){this._c=v|0;}}});
+const row=(a,i)=>a._list[i|0],findQ=(a,n)=>a._list.find(x=>x.name===str(n)),findNS=(a,u,l)=>a._list.find(x=>(x.uri||"")===str(u)&&x.local===str(l));
+const attsM={"getLength()I"(){return this._list.length;},["getURI(I)"+LS](i){const a=row(this,i);return a?a.uri||"":null;},["getLocalName(I)"+LS](i){const a=row(this,i);return a?a.local===undefined?a.name:a.local===null?"":a.local:null;},["getQName(I)"+LS](i){const a=row(this,i);return a?a.name:null;},["getType(I)"+LS](i){const a=row(this,i);return a?a.type:null;},["getValue(I)"+LS](i){const a=row(this,i);return a?a.value:null;},
+["getIndex("+LS+LS+")I"](u,l){return this._list.indexOf(findNS(this,u,l));},["getIndex("+LS+")I"](n){return this._list.indexOf(findQ(this,n));},["getType("+LS+LS+")"+LS](u,l){const a=findNS(this,u,l);return a?a.type:null;},["getType("+LS+")"+LS](n){const a=findQ(this,n);return a?a.type:null;},["getValue("+LS+LS+")"+LS](u,l){const a=findNS(this,u,l);return a?a.value:null;},["getValue("+LS+")"+LS](n){const a=findQ(this,n);return a?a.value:null;}};
+iface(SAX+"Attributes",abs(attsM));
+const AI=SAX+"helpers/AttributesImpl";
+own(AI,{interfaces:[SAX+"Attributes"],methods:{"<init>()V"(){this._list=[];},["<init>("+ATTS+")V"](a){this._list=[];iv(this,"setAttributes","("+ATTS+")V",[a]);},...attsM,
+["setAttributes("+ATTS+")V"](a){const g=(n,i)=>str(ii(a,SAX+"Attributes",n,"(I)"+LS,[i]));this._list=[];for(let i=0,n=ii(a,SAX+"Attributes","getLength","()I");i<n;i++)this._list.push({uri:g("getURI",i),local:g("getLocalName",i),name:g("getQName",i),type:g("getType",i),value:g("getValue",i)});},"clear()V"(){this._list=[];},
+["addAttribute("+LS+LS+LS+LS+LS+")V"](u,l,q,t,v){this._list.push({uri:str(u),local:str(l),name:str(q),type:str(t),value:jn(v)});},["setValue(I"+LS+")V"](i,v){this._list[i].value=jn(v);},"removeAttribute(I)V"(i){this._list.splice(i,1);}}});
+const SXP=JX+"parsers/SAXParser",SPF=JX+"parsers/SAXParserFactory",XR=SAX+"XMLReader",SPI=XI+"jaxp/SAXParserImpl",SPFI=XI+"jaxp/SAXParserFactoryImpl",XRI=XI+"parsers/SAXReader",LEX="http://xml.org/sax/properties/lexical-handler",NSF="http://xml.org/sax/features/namespaces",PXF="http://xml.org/sax/features/namespace-prefixes";
+/** Parses for a reader: its handlers get what a Xerces SAX parser tells them. */
+const events=(r,src)=>{
+const c=r._content,x=r._lexical,o={ns:r._features[NSF]!==false,noDoctype:!!r._features[NO_TYPE],loadDtd:r._features[LOAD_DTD]!==false},prefixes=!!r._features[PXF];
+const C=(n,d,a)=>{if(c!=null)ii(c,CH,n,d,a);},X=(n,d,a)=>{if(x!=null)ii(x,LH,n,d,a);},S3="("+LS+LS+LS+")V";
+let inDtd=false;
+const h={startDocument(){if(c!=null){C("setDocumentLocator","(L"+LOC+";)V",[{__cls:XI+"parsers/Locator",_h:h,_src:src}]);C("startDocument","()V");}},endDocument(){C("endDocument","()V");},decl(){},
+doctype(n,p,s){inDtd=true;X("startDTD",S3,[n,p,s]);},endDoctype(){inDtd=false;X("endDTD","()V");},notation(n,i){if(r._dtd!=null)ii(r._dtd,SAX+"DTDHandler","notationDecl",S3,[n,i&&i.pub,i&&i.sys]);},
+start(n,attrs,q,mine){
+if(mine)for(const p of mine)C("startPrefixMapping","("+LS+LS+")V",[p,attrs.find(a=>a.name===(p?"xmlns:"+p:"xmlns")).value]);
+const l=attrs.filter(a=>!o.ns||prefixes||a.name!=="xmlns"&&!a.name.startsWith("xmlns:"));
+C("startElement","("+LS+LS+LS+ATTS+")V",[q&&q.uri||"",q?q.local:"",n,{__cls:AI,_list:l}]);},
+end(n,q,mine){C("endElement",S3,[q&&q.uri||"",q?q.local:"",n]);if(mine)for(const p of mine)C("endPrefixMapping","("+LS+")V",[p]);},
+text(v){C("characters",CHARS,[jchars(v),0,v.length]);},cdata(v){X("startCDATA","()V");this.text(v);X("endCDATA","()V");},comment(v){X("comment",CHARS,[jchars(v),0,v.length]);},pi(t,v){if(!inDtd)C("processingInstruction","("+LS+LS+")V",[t,v]);},external:resolver(r._resolver,src)};
+try{parseXml(textOf(src),h,o);}catch(e){throw fault(e,src,r._errors);}};
+const readerM={"<init>()V"(){this._features={};},
+"getFeature(Ljava/lang/String;)Z"(n){const k=str(n);if(!FEATURES.test(k))throw ex(SAX+"SAXNotRecognizedException","Feature '"+k+"' is not recognized.");return B(this._features[k]===undefined?k===NSF||k===LOAD_DTD:this._features[k]);},"setFeature(Ljava/lang/String;Z)V"(n,v){if(!setFeature(this,n,v))throw ex(SAX+"SAXNotRecognizedException","Feature '"+str(n)+"' is not recognized.");},
+"getProperty(Ljava/lang/String;)Ljava/lang/Object;"(n){const k=str(n);if(!PROPS.test(k))throw ex(SAX+"SAXNotRecognizedException","Property '"+k+"' is not recognized.");return k===LEX?this._lexical||null:this._props&&this._props[k]||null;},"setProperty(Ljava/lang/String;Ljava/lang/Object;)V"(n,v){const k=str(n);if(!PROPS.test(k))throw ex(SAX+"SAXNotRecognizedException","Property '"+k+"' is not recognized.");if(k===LEX)this._lexical=v;else(this._props||(this._props={}))[k]=v;},
+["parse(L"+IS+";)V"](s){events(this,need(s));},["parse("+LS+")V"](u){events(this,source({_sys:u}));}};
+prop(readerM,"ContentHandler","_content","L"+CH+";");prop(readerM,"ErrorHandler","_errors",EH);prop(readerM,"EntityResolver","_resolver",RES);prop(readerM,"DTDHandler","_dtd","L"+SAX+"DTDHandler;");
+iface(XR,abs(Object.fromEntries(Object.entries(readerM).filter(([k])=>!k.startsWith("<init>")))));own(XRI,{interfaces:[XR],methods:readerM});
+iface(SAX+"Parser");iface(SAX+"XMLFilter",{["setParent(L"+XR+";)V"]:null,["getParent()L"+XR+";"]:null},[XR]);
+own(SAX+"helpers/XMLReaderFactory",{staticMethods:{["createXMLReader()L"+XR+";"](){return{__cls:XRI,_features:{}};},["createXMLReader("+LS+")L"+XR+";"](){return{__cls:XRI,_features:{}};}}});
+const DH="L"+SAX+"helpers/DefaultHandler;",runSax=(self,src,h)=>{const r=iv(self,"getXMLReader","()L"+XR+";");if(h!=null)for(const[m,d]of[["setContentHandler","L"+CH+";"],["setEntityResolver",RES],["setErrorHandler",EH],["setDTDHandler","L"+SAX+"DTDHandler;"]])ii(r,XR,m,"("+d+")V",[h]);ii(r,XR,"parse","(L"+IS+";)V",[src]);};
+own(SXP,{methods:{"<init>()V"(){},"reset()V"(){},...SCHEMA,"isXIncludeAware()Z"(){return 0;},
+["parse(L"+IS+";"+DH+")V"](s,h){if(s==null)throw iae("InputSource cannot be null");runSax(this,s,h);},["parse(Ljava/io/InputStream;"+DH+")V"](s,h){if(s==null)throw iae("InputStream cannot be null");runSax(this,source({_bytes:s}),h);},["parse(Ljava/io/InputStream;"+DH+LS+")V"](s,h,u){if(s==null)throw iae("InputStream cannot be null");runSax(this,source({_bytes:s,_sys:u}),h);},["parse("+LS+DH+")V"](u,h){if(u==null)throw iae("uri cannot be null");runSax(this,source({_sys:u}),h);},["parse(Ljava/io/File;"+DH+")V"](f,h){if(f==null)throw iae("File cannot be null");runSax(this,source({_sys:"file:"+str(iv(f,"getAbsolutePath","()"+LS))}),h);}}});
+own(SPI,{superName:SXP,methods:{["getXMLReader()L"+XR+";"](){return this._reader;},["getParser()L"+SAX+"Parser;"](){throw uoe("SAX 1 parsers are not supported");},"isNamespaceAware()Z"(){return B(this._f._ns);},"isValidating()Z"(){return B(this._f._valid);},"setProperty(Ljava/lang/String;Ljava/lang/Object;)V"(n,v){iv(this._reader,"setProperty","("+LS+LO+")V",[n,v]);},"getProperty(Ljava/lang/String;)Ljava/lang/Object;"(n){return iv(this._reader,"getProperty","("+LS+")"+LO,[n]);}}});
+own(SPF,{methods:{"<init>()V"(){},...Object.fromEntries(Object.entries(flags).filter(([k])=>/^(?:is|set)(?:Namespace|Validating|XInclude)/.test(k))),...SCHEMA},staticMethods:{["newInstance()L"+SPF+";"](){return{__cls:SPFI};},["newDefaultInstance()L"+SPF+";"](){return{__cls:SPFI};},["newNSInstance()L"+SPF+";"](){return{__cls:SPFI,_ns:true};},["newDefaultNSInstance()L"+SPF+";"](){return{__cls:SPFI,_ns:true};},["newInstance("+LS+"Ljava/lang/ClassLoader;)L"+SPF+";"](n){return make(str(n).replace(/\./g,"/"));}}});
+own(SPFI,{superName:SPF,methods:{"<init>()V"(){},["newSAXParser()L"+SXP+";"](){return{__cls:SPI,_f:{_ns:!!this._ns,_valid:!!this._valid},_reader:{__cls:XRI,_features:{...this._features,[NSF]:!!this._ns}}};},"setFeature(Ljava/lang/String;Z)V"(n,v){if(!setFeature(this,n,v))throw ex(SAX+"SAXNotRecognizedException","Feature '"+str(n)+"' is not recognized.");},"getFeature(Ljava/lang/String;)Z"(n){const k=str(n);if(!FEATURES.test(k))throw ex(SAX+"SAXNotRecognizedException","Feature '"+k+"' is not recognized.");return B(this._features&&this._features[k]);}}});
+
+// ---- writing documents out
+const VOID=/^(?:area|base|br|col|frame|hr|img|input|isindex|link|meta|param)$/i;
+const ascii=e=>/^(?:US-)?ASCII$/i.test(e)?127:/^(?:ISO-8859-1|latin1|windows-1252)$/i.test(e)?255:0xFFFFFF;
+const esc=(s,max,inAttr)=>{let r="";for(const ch of s){const c=ch.codePointAt(0);r+=c===38?"&amp;":c===60?"&lt;":c===62?"&gt;":inAttr&&c===34?"&quot;":inAttr&&(c===9||c===10)||c===13?"&#"+c+";":c>max?"&#"+c+";":ch;}return r;};
+/** o: {decl, encoding, standalone, indent: spaces or -1, pub, sys, cdata: names, html, ls: as the DOM's own serializer writes} */
+function write(root,o){
+const max=ascii(o.encoding),out=[],at=v=>o.html?v.replace(/&/g,"&amp;").replace(/"/g,"&quot;"):esc(v,max,true);
+let typed=false,made=0;
+if(o.decl)out.push("<?xml version=\"1.0\" encoding=\""+o.encoding+"\""+(o.standalone==null?"":" standalone=\""+o.standalone+"\"")+"?>",o.indent>=0&&(o.ls||o.standalone!=null)?"\n":"");
+const line=d=>out.push("\n"+" ".repeat(d*o.indent));
+// Children on lines of their own. Text joins that of its neighbours and gets a line when something else is there too; a
+// CDATA section counts as text. It is what both serializers of the JDK do.
+const inner=(n,d,scope)=>{
+if(o.indent<0){for(const k of n._kids)one(k,d,scope);return;}
+let count=0,text="",last=false;
+const flush=counted=>{
+if(text==="")return;
+if(counted)count++;
+if(count>1)line(d),out.push(esc(text.replace(/^\n+/,""),max,false));
+else out.push(esc(text,max,false));
+text="";
+last=true;};
+for(const k of n._kids){
+if(k._t===3){if(!o.ls||/[^ \t\n\r]/.test(k._value))text+=k._value;continue;}
+if(k._t===4){flush(false);if(count>1)line(d);one(k,d,scope);last=true;continue;}
+count++;
+flush(true);
+line(d);
+one(k,d,scope);
+if(k._t===1)last=false;}
+flush(true);
+if(count>1||!last&&n._kids.length)line(d-1);};
+// the prefix an attribute that has a namespace but no prefix gets
+const named=(a,now,nth)=>{
+if(!o.ls)return"ns"+nth;
+for(const p in now)if(p&&now[p]===a._ns)return p;
+return"NS"+ ++made;};
+const start=(n,scope)=>{
+const now=Object.assign(Object.create(null),scope),parts=[],own=n._attrs.filter(a=>a._name==="xmlns"||a._name.startsWith("xmlns:"));
+const say=(name,v)=>parts.push(" "+name+"=\""+at(v||"")+"\"");
+const bind=(p,u)=>{if(p==="xml"||p==="xmlns"||(now[p]||"")===(u||""))return;now[p]=u||"";say("xmlns"+(p?":"+p:""),u);};
+for(const a of own)now[a._name.slice(6)]=a._value;
+if(!o.ls)for(const a of own)say(a._name,a._value);
+else if(n._local!==null)bind(n._prefix||"",n._ns);
+let nth=0;
+for(const a of n._attrs){
+if(own.includes(a)){if(o.ls)say(a._name,a._value);continue;}
+let name=a._name;
+if(a._ns&&a._prefix!=="xml"){const p=a._prefix||named(a,now,nth);nth++;bind(p,a._ns);if(!a._prefix)name=p+":"+name;}
+say(name,a._value);}
+if(!o.ls&&n._local!==null)bind(n._prefix||"",n._ns);
+out.push("<"+n._name,...parts);
+return now;};
+const cd=v=>"<![CDATA["+v.replace(/\]\]>/g,"]]]]\x3e<![CDATA[>")+"]]\x3e";
+const one=(n,d,scope)=>{
+switch(n._t){
+case 1:{
+if(!typed){typed=true;if(o.sys!=null)out.push("<!DOCTYPE "+n._name+(o.pub!=null?" PUBLIC \""+o.pub+"\"":" SYSTEM")+" \""+o.sys+"\">\n");}
+const now=start(n,scope);
+if(!n._kids.length||o.ls&&o.indent>=0&&n._kids.every(k=>k._t===3&&!/[^ \t\n\r]/.test(k._value))){out.push(!o.html?"/>":VOID.test(n._name)?">":"></"+n._name+">");return;}
+out.push(">");
+if(o.cdata&&o.cdata.includes(n._name)&&n._kids.every(k=>k._t===3))out.push(cd(textIn(n)));
+else inner(n,d+1,now);
+out.push("</"+n._name+">");
+return;}
+case 3:out.push(o.html&&n._parent&&/^(?:script|style)$/i.test(n._parent._name)?n._value:esc(n._value,max,false));return;
+case 4:out.push(cd(n._value));return;
+case 5:out.push("&"+n._name+";");return;
+case 7:out.push("<?"+n._name+(n._value?" "+n._value:"")+(o.html?">":"?>"));return;
+case 8:out.push("\x3c!--"+n._value+"--\x3e");return;
+case 9:case 11:for(const k of n._kids)one(k,d,scope);return;
+case 10:if(o.ls)out.push("<!DOCTYPE "+n._name+(n._pub?" PUBLIC \""+n._pub+"\" \""+n._sys+"\"":n._sys?" SYSTEM \""+n._sys+"\"":"")+(n._inner?" [ \n"+n._inner+"\n]":"")+">\n");return;
+case 2:out.push(esc(n._value||"",max,false));return;}};
+one(root,0,{});
+if(o.indent>=0)out.push("\n");
+return out.join("");}
+const bytesFor=(text,enc)=>{const s=make(JI+"ByteArrayOutputStream"),w=make(JI+"OutputStreamWriter","(Ljava/io/OutputStream;"+LS+")V",[s,enc]);iv(w,"write","("+LS+")V",[text]);iv(w,"flush","()V");return iv(s,"toByteArray","()[B");};
+
+// ---- javax.xml.transform: the identity transformation, which is what a transformer without a style sheet does
+const TR=JX+"transform/",SRC=TR+"Source",RSL=TR+"Result",TE=TR+"TransformerException",TF=TR+"Transformer",TFF=TR+"TransformerFactory",TI="com/sun/org/apache/xalan/internal/xsltc/trax/";
+iface(SRC,{["setSystemId("+LS+")V"]:null,["getSystemId()"+LS]:null,"isEmpty()Z"(){return 0;}});iface(RSL,{["setSystemId("+LS+")V"]:null,["getSystemId()"+LS]:null});
+for(const n of["ErrorListener","URIResolver","SourceLocator","Templates"])iface(TR+n);
+own(TR+"OutputKeys",{staticFields:{METHOD:"method",VERSION:"version",ENCODING:"encoding",OMIT_XML_DECLARATION:"omit-xml-declaration",STANDALONE:"standalone",DOCTYPE_PUBLIC:"doctype-public",DOCTYPE_SYSTEM:"doctype-system",CDATA_SECTION_ELEMENTS:"cdata-section-elements",INDENT:"indent",MEDIA_TYPE:"media-type"}});
+const sysM=()=>prop({},"SystemId","_sys",LS);
+own(TR+"dom/DOMSource",{interfaces:[SRC],methods:{"<init>()V"(){},["<init>("+N+")V"](n){this._node=n;},["<init>("+N+LS+")V"](n,s){this._node=n;this._sys=s;},...prop({},"Node","_node",N),...sysM(),"isEmpty()Z"(){return B(this._node==null&&this._sys==null);}}});
+own(TR+"dom/DOMResult",{interfaces:[RSL],methods:{"<init>()V"(){},["<init>("+N+")V"](n){this._node=n;},["<init>("+N+LS+")V"](n,s){this._node=n;this._sys=s;},...prop({},"Node","_node",N),...prop({},"NextSibling","_next",N),...sysM()}});
+own(TR+"stream/StreamSource",{interfaces:[SRC],methods:{"<init>()V"(){},"<init>(Ljava/io/InputStream;)V"(s){this._bytes=s;},"<init>(Ljava/io/InputStream;Ljava/lang/String;)V"(s,u){this._bytes=s;this._sys=u;},"<init>(Ljava/io/Reader;)V"(r){this._chars=r;},"<init>(Ljava/io/Reader;Ljava/lang/String;)V"(r,u){this._chars=r;this._sys=u;},"<init>(Ljava/lang/String;)V"(u){this._sys=u;},"<init>(Ljava/io/File;)V"(f){this._sys="file:"+str(iv(f,"getAbsolutePath","()"+LS));},...prop({},"InputStream","_bytes","Ljava/io/InputStream;"),...prop({},"Reader","_chars","Ljava/io/Reader;"),...prop({},"PublicId","_pub",LS),...sysM()}});
+own(TR+"stream/StreamResult",{interfaces:[RSL],methods:{"<init>()V"(){},"<init>(Ljava/io/OutputStream;)V"(s){this._out=s;},"<init>(Ljava/io/Writer;)V"(w){this._w=w;},"<init>(Ljava/lang/String;)V"(u){this._sys=u;},"<init>(Ljava/io/File;)V"(f){this._sys="file:"+str(iv(f,"getAbsolutePath","()"+LS));},...prop({},"OutputStream","_out","Ljava/io/OutputStream;"),...prop({},"Writer","_w","Ljava/io/Writer;"),...sysM()}});
+own(TR+"sax/SAXSource",{interfaces:[SRC],methods:{"<init>()V"(){},["<init>(L"+IS+";)V"](s){this._is=s;},["<init>(L"+XR+";L"+IS+";)V"](r,s){this._is=s;},...prop({},"InputSource","_is","L"+IS+";"),...sysM()}});
+const OUT={method:"xml",version:"1.0",encoding:"UTF-8",indent:"no","omit-xml-declaration":"no",standalone:null,"doctype-public":null,"doctype-system":null,"cdata-section-elements":null,"media-type":"text/xml"};
+const AMOUNT=/^\{http:\/\/xml\.apache\.org\/x(?:slt|alan)\}indent-amount$/;
+const transform=(self,from,to)=>{
+let root,said=null;
+if(from._is!=null||from.__cls===TR+"stream/StreamSource"){
+try{root=parseDom(from._is||source(from),{ns:true});}
+catch(e){if(e&&isA(e,SE)){const x=ex(TE,show(e));x.cause=e;throw x;}throw e;}
+said=null;
+}else{
+root=from._node;
+if(root==null)root=newDoc();
+if(root._t===9)said=root._alone?"yes":"no";}
+const p=self._out,g=k=>_HOP.call(p,k)?p[k]:OUT[k],amount=_OK(p).find(k=>AMOUNT.test(k));
+if(to.__cls===TR+"dom/DOMResult"){
+const d=to._node==null?newDoc():to._node,home=d._t===9?d:d._doc;
+for(const k of root._t===9||root._t===11?root._kids:[root])if(k._t!==10)insert(d,copy(k,home,true),to._next||null);
+to._node=d;
+return;}
+const method=g("method");
+// The declared standalone value is the document's own: as the JDK writes it, "no" unless the document says yes.
+const text=method==="text"?textIn(root._t===9?root._kids.find(k=>k._t===1)||root:root)||"":write(root,{decl:method!=="html"&&g("omit-xml-declaration")!=="yes",encoding:g("encoding"),standalone:said,indent:g("indent")==="yes"?amount?+p[amount]:4:-1,pub:g("doctype-public"),sys:g("doctype-system"),cdata:g("cdata-section-elements")?g("cdata-section-elements").split(/\s+/):null,html:method==="html"});
+if(to._w!=null){iv(to._w,"write","("+LS+")V",[text]);iv(to._w,"flush","()V");}
+else if(to._out!=null){iv(to._out,"write","([B)V",[bytesFor(text,g("encoding"))]);iv(to._out,"flush","()V");}
+else if(to._sys!=null){const f=make(JI+"FileOutputStream","("+LS+")V",[decodeURI(str(to._sys).replace(/^file:(?:\/\/)?/,""))]);iv(f,"write","([B)V",[bytesFor(text,g("encoding"))]);iv(f,"close","()V");}
+else throw ex(TE,"No output specified");};
+const goodKey=k=>{if(!_HOP.call(OUT,k)&&k[0]!=="{")throw iae("Attempting to access invalid Transformer property '"+k+"'.");return k;};
+own(TF,{methods:{"<init>()V"(){},"reset()V"(){throw uoe("This Transformer, \""+show(iv(this,"getClass","()Ljava/lang/Class;"))+"\", does not support the reset functionality.");}}});
+own(TI+"TransformerImpl",{superName:TF,methods:{["transform(L"+SRC+";L"+RSL+";)V"](a,b){transform(this,need(a),need(b));},"reset()V"(){this._out={};},
+"setOutputProperty(Ljava/lang/String;Ljava/lang/String;)V"(k,v){this._out[goodKey(str(k))]=str(v);},"getOutputProperty(Ljava/lang/String;)Ljava/lang/String;"(k){const n=goodKey(str(k));return _HOP.call(this._out,n)?this._out[n]:_HOP.call(OUT,n)?OUT[n]:null;},
+"setOutputProperties(Ljava/util/Properties;)V"(p){if(p==null){this._out={};return;}for(const e of all(iv(p,"stringPropertyNames","()Ljava/util/Set;")))this._out[goodKey(str(e))]=str(iv(p,"getProperty","("+LS+")"+LS,[e]));},
+"getOutputProperties()Ljava/util/Properties;"(){const p=make(JU+"Properties"),o={...OUT,...this._out};for(const k of _OK(o))if(o[k]!==null)iv(p,"setProperty","("+LS+LS+")"+LO,[k,o[k]]);return p;},
+"setParameter(Ljava/lang/String;Ljava/lang/Object;)V"(k,v){(this._par||(this._par=new Map())).set(str(k),v);},"getParameter(Ljava/lang/String;)Ljava/lang/Object;"(k){return this._par&&this._par.has(str(k))?this._par.get(str(k)):null;},"clearParameters()V"(){this._par=null;},...prop({},"ErrorListener","_el","L"+TR+"ErrorListener;"),...prop({},"URIResolver","_ur","L"+TR+"URIResolver;")}});
+own(TFF,{methods:{"<init>()V"(){}},staticMethods:{["newInstance()L"+TFF+";"](){return{__cls:TI+"TransformerFactoryImpl"};},["newDefaultInstance()L"+TFF+";"](){return{__cls:TI+"TransformerFactoryImpl"};},["newInstance("+LS+"Ljava/lang/ClassLoader;)L"+TFF+";"](n){return make(str(n).replace(/\./g,"/"));}}});
+const TCE=TR+"TransformerConfigurationException",ATTRS=/^(?:indent-number|http:\/\/javax\.xml\.XMLConstants\/property\/accessExternal\w+|(?:translet|destination|package|jar)-\w+|debug|enable-inlining|jdk\.xml\.\w+|http:\/\/www\.oracle\.com\/xml\/\S+)$/;
+own(TI+"TransformerFactoryImpl",{superName:TFF,methods:{"<init>()V"(){},["newTransformer()L"+TF+";"](){return{__cls:TI+"TransformerImpl",_out:this._ind?{"{http://xml.apache.org/xslt}indent-amount":this._ind}:{}};},["newTransformer(L"+SRC+";)L"+TF+";"](){throw ex(TCE,"Style sheets are not supported here");},
+"setFeature(Ljava/lang/String;Z)V"(n,v){const k=str(need(n));if(!/^(?:http:\/\/javax\.xml\.XMLConstants\/feature\/secure-processing|jdk\.xml\.\w+)$/.test(k))throw ex(TCE,"Cannot set the feature '"+k+"' on this TransformerFactory.");},"getFeature(Ljava/lang/String;)Z"(n){return B(/^http:\/\/javax\.xml\.(?:XMLConstants\/feature\/secure-processing|transform\.(?:dom|stream)\.)/.test(str(n)));},
+"setAttribute(Ljava/lang/String;Ljava/lang/Object;)V"(n,v){const k=str(n);if(!ATTRS.test(k))throw iae("TransformerFactory does not recognise attribute '"+k+"'.");if(k==="indent-number")this._ind=show(v);},"getAttribute(Ljava/lang/String;)Ljava/lang/Object;"(n){throw iae("TransformerFactory does not recognise attribute '"+str(n)+"'.");},...prop({},"ErrorListener","_el","L"+TR+"ErrorListener;"),...prop({},"URIResolver","_ur","L"+TR+"URIResolver;")}});
+
+// ---- load and save
+const LS3=DOM+"ls/",CFG=XD+"DOMConfigurationImpl",PARAMS={"xml-declaration":true,"format-pretty-print":false,"discard-default-content":true,"namespaces":true,"namespace-declarations":true,"comments":true,"cdata-sections":true,"entities":false,"well-formed":true,"element-content-whitespace":true,"split-cdata-sections":true,"canonical-form":false,"validate":false,"normalize-characters":false,"infoset":false,"check-character-normalization":false,"ignore-unknown-character-denormalizations":true};
+const config=set=>({__cls:CFG,_set:set});
+const bool=v=>v!=null&&isA(v,JL+"Boolean")?!!iv(v,"booleanValue","()Z"):v;
+const cfgM={["setParameter("+LS+LO+")V"](n,v){const k=str(n).toLowerCase();if(!_HOP.call(PARAMS,k)&&k!=="error-handler")throw domFail(8,"The parameter "+str(n)+" is not recognized.");this._set[k]=bool(v);},["getParameter("+LS+")"+LO](n){const k=str(n).toLowerCase(),v=_HOP.call(this._set,k)?this._set[k]:PARAMS[k];if(v===undefined){if(k==="error-handler")return null;throw domFail(8,"The parameter "+str(n)+" is not recognized.");}return typeof v==="boolean"?is(JL+"Boolean","valueOf","(Z)Ljava/lang/Boolean;",[B(v)]):v;},
+["canSetParameter("+LS+LO+")Z"](n,v){const k=str(n).toLowerCase();return B(k==="error-handler"||_HOP.call(PARAMS,k)&&(v==null||isA(v,JL+"Boolean")));},["getParameterNames()L"+DOM+"DOMStringList;"](){return{__cls:XD+"StringList",_l:_OK(PARAMS)};}};
+iface(DOM+"DOMConfiguration",abs(cfgM));own(CFG,{interfaces:[DOM+"DOMConfiguration"],methods:cfgM});
+own(XD+"StringList",{interfaces:[DOM+"DOMStringList"],methods:{["item(I)"+LS](i){return this._l[i|0]||null;},"getLength()I"(){return this._l.length;},["contains("+LS+")Z"](s){return B(this._l.includes(str(s)));}}});
+const lso={};
+prop(lso,"CharacterStream","_w","Ljava/io/Writer;");prop(lso,"ByteStream","_out","Ljava/io/OutputStream;");prop(lso,"SystemId","_sys",LS);prop(lso,"Encoding","_enc",LS);
+iface(LS3+"LSOutput",abs(lso));own(XD+"LSOutputImpl",{interfaces:[LS3+"LSOutput"],methods:lso});
+const lsText=(self,n,enc)=>{const g=k=>_HOP.call(self._cfg._set,k)?self._cfg._set[k]:PARAMS[k];return write(n,{decl:g("xml-declaration")!==false&&n._t===9,encoding:enc,standalone:null,indent:g("format-pretty-print")===true?4:-1,ls:true});};
+const lssM={["getDomConfig()L"+DOM+"DOMConfiguration;"](){return this._cfg;},["writeToString("+N+")"+LS](n){return lsText(this,need(n),"UTF-16");},
+["write("+N+"L"+LS3+"LSOutput;)Z"](n,o){const enc=str(ii(o,LS3+"LSOutput","getEncoding","()"+LS))||"UTF-8",w=ii(o,LS3+"LSOutput","getCharacterStream","()Ljava/io/Writer;"),s=ii(o,LS3+"LSOutput","getByteStream","()Ljava/io/OutputStream;"),t=lsText(this,need(n),enc);if(w!=null){iv(w,"write","("+LS+")V",[t]);iv(w,"flush","()V");}else if(s!=null){iv(s,"write","([B)V",[bytesFor(t,enc)]);iv(s,"flush","()V");}else return 0;return 1;},
+"getNewLine()Ljava/lang/String;"(){return"\n";},"setNewLine(Ljava/lang/String;)V"(){}};
+iface(LS3+"LSSerializer",abs(lssM));own(XD+"LSSerializerImpl",{interfaces:[LS3+"LSSerializer"],methods:lssM});
+const lsM={["createLSSerializer()L"+LS3+"LSSerializer;"](){return{__cls:XD+"LSSerializerImpl",_cfg:config({})};},["createLSOutput()L"+LS3+"LSOutput;"](){return{__cls:XD+"LSOutputImpl"};},["createLSInput()L"+LS3+"LSInput;"](){throw uoe();},["createLSParser(S"+LS+")L"+LS3+"LSParser;"](){throw uoe();}};
+iface(LS3+"DOMImplementationLS",abs(lsM));for(const n of["LSInput","LSParser","LSResourceResolver","LSSerializerFilter"])iface(LS3+n);
+own(XD+"DOMImplementationImpl",{interfaces:[DOM+"DOMImplementation",LS3+"DOMImplementationLS"],methods:{...implM,...lsM}});
+const REG=DOM+"bootstrap/DOMImplementationRegistry",knows=f=>/^\s*(?:(?:\+?(?:XML|Core|LS|Traversal|Events|XPath))(?:\s+[123]\.0)?\s*)+$/i.test(str(f)),DIL=DOM+"DOMImplementationList";
+iface(DIL,{["item(I)L"+DOM+"DOMImplementation;"]:null,"getLength()I":null});own(XD+"DOMImplementationListImpl",{interfaces:[DIL],methods:{["item(I)L"+DOM+"DOMImplementation;"](i){return this._l[i|0]||null;},"getLength()I"(){return this._l.length;}}});
+own(REG,{methods:{["getDOMImplementation("+LS+")L"+DOM+"DOMImplementation;"](f){return knows(f)?IMPL:null;},["getDOMImplementationList("+LS+")L"+DIL+";"](f){return{__cls:XD+"DOMImplementationListImpl",_l:knows(f)?[IMPL]:[]};}},staticMethods:{["newInstance()L"+REG+";"](){return{__cls:REG};}}});
+
+// ---- XPath 1.0
+const QN=JX+"namespace/QName",XP=JX+"xpath/",XPE=XP+"XPathExpressionException";
+own(QN,{interfaces:[JI+"Serializable"],methods:{"<init>(Ljava/lang/String;)V"(l){qname(this,"",l,"");},"<init>(Ljava/lang/String;Ljava/lang/String;)V"(u,l){qname(this,u,l,"");},"<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"(u,l,p){if(p==null)throw iae("prefix cannot be \"null\" when creating a QName");qname(this,u,l,p);},
+"getNamespaceURI()Ljava/lang/String;"(){return this._u;},"getLocalPart()Ljava/lang/String;"(){return this._l;},"getPrefix()Ljava/lang/String;"(){return this._p;},"equals(Ljava/lang/Object;)Z"(o){return B(o===this||isA(o,QN)&&o._u===this._u&&o._l===this._l);},"hashCode()I"(){return javaStringHashCode(this._u)^javaStringHashCode(this._l);},"toString()Ljava/lang/String;"(){return this._u===""?this._l:"{"+this._u+"}"+this._l;}},
+staticMethods:{"valueOf(Ljava/lang/String;)Ljavax/xml/namespace/QName;"(s){if(s==null)throw iae("cannot create QName from \"null\" or \"\" String");const m=/^\{([^}]*)\}(.*)$/.exec(str(s)),q={__cls:QN};qname(q,m?m[1]:"",m?m[2]:str(s),"");return q;}}});
+function qname(q,u,l,p){if(l==null)throw iae("local part cannot be \"null\" when creating a QName");q._u=u==null?"":str(u);q._l=str(l);q._p=str(p);}
+iface(JX+"namespace/NamespaceContext",{["getNamespaceURI("+LS+")"+LS]:null,["getPrefix("+LS+")"+LS]:null,["getPrefixes("+LS+")Ljava/util/Iterator;"]:null});
+const XC={};
+for(const n of["NUMBER","STRING","BOOLEAN","NODESET","NODE"])qname(XC[n]={__cls:QN},"http://www.w3.org/1999/XSL/Transform",n,"");
+own(XP+"XPathConstants",{staticFields:{...XC,DOM_OBJECT_MODEL:"http://java.sun.com/jaxp/xpath/dom"},fieldDescriptors:Object.fromEntries(_OK(XC).map(k=>[k,"L"+QN+";"]))});
+const xfail=m=>{const e=make(XPE,"(Ljava/lang/Throwable;)V",[ex(TE,m)]);e.detailMessage="javax.xml.transform.TransformerException: "+m;return e;};
+const LEXER=/\s*(?:(\/\/|::|\.\.|!=|<=|>=|[()[\]@,|+\-=<>*/$.])|(\d+(?:\.\d*)?|\.\d+)|"([^"]*)"|'([^']*)'|([A-Za-z_\u0080-\uFFFF][\w.\-\u0080-\uFFFF]*(?::(?:\*|[A-Za-z_\u0080-\uFFFF][\w.\-\u0080-\uFFFF]*))?))/y;
+const AXES=["ancestor","ancestor-or-self","attribute","child","descendant","descendant-or-self","following","following-sibling","namespace","parent","preceding","preceding-sibling","self"];
+// how many arguments each function takes, how the JDK says so and, where it differs, what it calls the function
+const A01=[0,1,"0 or 1"],A0=[0,0,"0"],A1=[1,1,"1"],A2=[2,2,"2"];
+const ARGS={last:A0,position:A0,count:A1,id:A1,"local-name":[...A01,"LocalPart"],"namespace-uri":[...A01,"Namespace"],name:[...A01,"Qname"],string:A01,concat:[2,Infinity,">1"],"starts-with":[...A2,"StartsWith"],contains:A2,"substring-before":[...A2,"SubstringBefore"],"substring-after":[...A2,"SubstringAfter"],substring:[2,3,"2 or 3"],"string-length":[...A01,"StringLength"],"normalize-space":[...A01,"NormalizeSpace"],translate:[3,3,"3"],boolean:A1,not:A1,true:A0,false:A0,lang:A1,number:A01,sum:A1,floor:A1,ceiling:A1,round:A1};
+/** Reads an expression into a tree of ["operator", ...parts]. */
+function readPath(text){
+const tk=[];
+for(LEXER.lastIndex=0;/\S/.test(text.slice(LEXER.lastIndex));){
+const at=LEXER.lastIndex,m=LEXER.exec(text);
+if(!m){const r=text.slice(at).trim();throw xfail(r[0]==="'"?"misquoted literal... expected single quote!":r[0]==="\""?"misquoted literal... expected double quote!":"A location path was expected, but the following token was encountered:  "+r[0]);}
+if(m[1]!==undefined){
+// "." before a digit is part of a number; the lexer tries the signs first
+const d=m[1]==="."?/^\.\d+/.exec(text.slice(LEXER.lastIndex-1)):null;
+if(d){tk.push({n:+d[0]});LEXER.lastIndex+=d[0].length-1;}else tk.push({s:m[1]});
+}else if(m[2]!==undefined){
+if(/^[A-Za-z_]/.test(text.slice(LEXER.lastIndex)))throw xfail(/^[\w.]+/.exec(text.slice(at).trim())[0]+" could not be formatted to a number!");
+tk.push({n:+m[2]});
+}else if(m[3]!==undefined||m[4]!==undefined)tk.push({t:m[3]!==undefined?m[3]:m[4]});
+else tk.push({w:m[5]});}
+let p=0;
+const sign=x=>p<tk.length&&tk[p].s===x,take=x=>sign(x)&&(p++,true),want=x=>{if(!take(x))throw xfail("Expected "+x+", but found: "+(p<tk.length?tk[p].s||tk[p].w||tk[p].t||tk[p].n:"end of expression"));};
+const binary=(next,ops)=>()=>{let l=next();for(;;){const t=tk[p],o=t&&(t.s||t.w);if(!t||t.t!==undefined||t.n!==undefined||!ops.includes(o))return l;p++;l=[o,l,next()];}};
+const path=()=>{
+const t=tk[p];
+if(t&&(t.n!==undefined||t.t!==undefined||t.s==="("||t.s==="$"||t.w&&tk[p+1]&&tk[p+1].s==="("&&!["node","text","comment","processing-instruction"].includes(t.w))){
+let e;
+if(t.n!==undefined){p++;e=["num",t.n];}
+else if(t.t!==undefined){p++;e=["str",t.t];}
+else if(take("(")){e=or();want(")");}
+else if(take("$"))e=["var",tk[p++].w];
+else{
+p+=2;
+const ar=_HOP.call(ARGS,t.w)?ARGS[t.w]:null,a=[];
+if(!ar)throw xfail("Could not find function: "+t.w);
+if(!sign(")"))do a.push(or());while(take(","));
+want(")");
+if(a.length<ar[0]||a.length>ar[1])throw xfail("com.sun.org.apache.xpath.internal.functions.Func"+(ar[3]||t.w[0].toUpperCase()+t.w.slice(1))+" only allows "+ar[2]+" arguments");
+e=["call",t.w,a];}
+const f=preds();
+if(f.length)e=["filter",e,f];
+if(sign("/")||sign("//")){const s=[];if(take("//"))s.push(ANY);else p++;steps(s,true);return["path",e,s];}
+return e;}
+const s=[];
+if(take("//")){s.push(ANY);steps(s,true);return["path",["root"],s];}
+if(take("/")){if(p<tk.length&&(tk[p].w||tk[p].s==="@"||tk[p].s==="."||tk[p].s===".."||tk[p].s==="*"))steps(s);return["path",["root"],s];}
+steps(s);
+return["path",["here"],s];};
+const ANY={axis:"descendant-or-self",test:["node"],preds:[]};
+const steps=(s,after)=>{for(;;after=true){s.push(one(after));if(take("//"))s.push(ANY);else if(!take("/"))return;}};
+const one=step=>{
+if(take("."))return{axis:"self",test:["node"],preds:[]};
+if(take(".."))return{axis:"parent",test:["node"],preds:[]};
+let axis="child";
+if(take("@"))axis="attribute";
+else if(tk[p]&&tk[p].w&&tk[p+1]&&tk[p+1].s==="::"){axis=tk[p].w;if(!AXES.includes(axis))throw xfail("illegal axis name: "+axis);p+=2;}
+const t=tk[p];
+if(!t||!t.w&&t.s!=="*")throw xfail(axis==="attribute"?"A node test that matches either NCName:* or QName was expected.":step?"A location step was expected following the '/' or '//' token.":t?"A location path was expected, but the following token was encountered:  "+(t.s||t.t||t.n):"A location path was expected, but the end of the XPath expression was found instead.");
+p++;
+let test;
+if(t.s==="*")test=["name",null,"*"];
+else if(sign("(")){p++;const a=tk[p]&&tk[p].t!==undefined?tk[p++].t:null;want(")");test=[t.w,a];}
+else{const c=t.w.indexOf(":");test=["name",c<0?null:t.w.slice(0,c),c<0?t.w:t.w.slice(c+1)];}
+return{axis,test,preds:preds()};};
+const preds=()=>{const l=[];while(take("[")){l.push(or());want("]");}return l;};
+const union=binary(path,["|"]),unary=()=>{let n=0;while(take("-"))n++;const e=union();return n===0?e:n%2?["neg",e]:["neg",["neg",e]];};
+const mul=binary(unary,["*","div","mod"]),add=binary(mul,["+","-"]),rel=binary(add,["<",">","<=",">="]),eq=binary(rel,["=","!="]),and=binary(eq,["and"]),or=binary(and,["or"]);
+if(!tk.length)throw xfail("Empty expression!");
+const e=or();
+if(p<tk.length)throw xfail("Extra illegal tokens: "+tk.slice(p).map(t=>"'"+(t.s||t.w||t.t||t.n)+"'").join(", "));
+return e;}
+const localOf=n=>n._local!==null?n._local:n._name.slice(n._name.indexOf(":")+1);
+const upTo=n=>n._t===2?n._owner:n._parent;
+const AXIS={child:n=>n._kids||[],attribute:n=>n._attrs?n._attrs.filter(a=>a._name!=="xmlns"&&!a._name.startsWith("xmlns:")):[],self:n=>[n],parent:n=>upTo(n)?[upTo(n)]:[],
+descendant:n=>{const o=[];walk(n,k=>{o.push(k);});return o;},"descendant-or-self":n=>[n,...AXIS.descendant(n)],ancestor:n=>{const o=[];for(let p=upTo(n);p;p=upTo(p))o.push(p);return o;},"ancestor-or-self":n=>[n,...AXIS.ancestor(n)],
+"following-sibling":n=>n._t===2||!n._parent?[]:n._parent._kids.slice(indexOf(n)+1),"preceding-sibling":n=>n._t===2||!n._parent?[]:n._parent._kids.slice(0,indexOf(n)).reverse(),
+following:n=>{const o=[];for(let x=n;x;x=upTo(x))for(const s of AXIS["following-sibling"](x))o.push(s,...AXIS.descendant(s));return o;},preceding:n=>{const o=[];for(let x=n;x;x=upTo(x))for(const s of AXIS["preceding-sibling"](x))o.push(...[s,...AXIS.descendant(s)].reverse());return o;},namespace:n=>{
+if(n._t!==1)return[];
+const seen=new Map(),out=[];
+for(let e=n;e&&e._t===1;e=e._parent)for(const a of e._attrs)if((a._name==="xmlns"||a._name.startsWith("xmlns:"))&&!seen.has(a._name)){seen.set(a._name,a);if(a._value)out.push(a);}
+if(!seen.has("xmlns:xml")){const x=node(2,n._doc,"xmlns:xml",XML_NS);x._ns=XMLNS;x._owner=n;out.push(x);}
+return out;}};
+const sortDoc=l=>{const u=[...new Set(l)];return u.length<2?u:u.sort((a,b)=>compare(a,b)&4?-1:1);};
+const sval=n=>n._t===9||n._t===1||n._t===11?(n._t===9?n._kids.map(k=>k._t===1?textIn(k):"").join(""):textIn(n)):n._value||"";
+const xnum=n=>{if(Number.isNaN(n))return"NaN";if(!Number.isFinite(n))return n>0?"Infinity":"-Infinity";if(Number.isInteger(n))return BigInt(n).toString();const s=String(n),m=/^(-?)(\d)(?:\.(\d+))?e-(\d+)$/.exec(s);return m?m[1]+"0."+"0".repeat(+m[4]-1)+m[2]+(m[3]||""):s;};
+const toStr=v=>_IA(v)?v.length?sval(v[0]):"":typeof v==="number"?xnum(v):typeof v==="boolean"?String(v):v,toNum=v=>{if(typeof v==="number")return v;if(typeof v==="boolean")return v?1:0;const s=toStr(v).trim();return/^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(s)?+s:NaN;},toBool=v=>_IA(v)?v.length>0:typeof v==="number"?v!==0&&!Number.isNaN(v):typeof v==="string"?v.length>0:v;
+const roundUp=n=>Number.isNaN(n)||!Number.isFinite(n)?n:Math.floor(n+0.5);
+const cmp=(op,a,b)=>{
+const num={"<":(x,y)=>x<y,">":(x,y)=>x>y,"<=":(x,y)=>x<=y,">=":(x,y)=>x>=y},test=(x,y)=>op==="="||op==="!="?(op==="=")===(typeof x==="boolean"||typeof y==="boolean"?toBool(x)===toBool(y):typeof x==="number"||typeof y==="number"?toNum(x)===toNum(y):x===y):num[op](toNum(x),toNum(y));
+if(_IA(a)&&_IA(b))return a.some(x=>b.some(y=>test(sval(x),sval(y))));
+if(_IA(a))return typeof b==="boolean"?test(toBool(a),b):a.some(x=>test(typeof b==="number"?toNum(sval(x)):sval(x),b));
+if(_IA(b))return typeof a==="boolean"?test(a,toBool(b)):b.some(y=>test(a,typeof a==="number"?toNum(sval(y)):sval(y)));
+return test(a,b);};
+const nodesOf=a=>{if(!_IA(a))throw cant(a);return a;};
+const FN={last:c=>c.size,position:c=>c.pos,count:(c,a)=>nodesOf(a).length,id:(c,a)=>{const d=c.node._t===9?c.node:c.node._doc,ids=(_IA(a)?a.map(sval).join(" "):toStr(a)).split(/\s+/);return every(d,e=>e._attrs.some(x=>x._isId&&ids.includes(x._value)));},
+"local-name":(c,a=[c.node])=>a.length&&!a[0]._name.startsWith("#")?localOf(a[0]):"","namespace-uri":(c,a=[c.node])=>a.length?a[0]._ns||"":"",name:(c,a=[c.node])=>a.length&&!a[0]._name.startsWith("#")?a[0]._name:"",
+string:(c,a=[c.node])=>toStr(a),concat:(c,...a)=>a.map(toStr).join(""),"starts-with":(c,a,b)=>toStr(a).startsWith(toStr(b)),contains:(c,a,b)=>toStr(a).includes(toStr(b)),"substring-before":(c,a,b)=>{const s=toStr(a),i=s.indexOf(toStr(b));return i<0?"":s.slice(0,i);},"substring-after":(c,a,b)=>{const s=toStr(a),t=toStr(b),i=s.indexOf(t);return i<0?"":s.slice(i+t.length);},
+substring:(c,a,b,n)=>{const s=toStr(a),f=roundUp(toNum(b)),e=n===undefined?Infinity:f+roundUp(toNum(n));let r="";for(let i=1;i<=s.length;i++)if(i>=f&&i<e)r+=s[i-1];return r;},"string-length":(c,a=[c.node])=>toStr(a).length,"normalize-space":(c,a=[c.node])=>toStr(a).replace(/[ \t\r\n]+/g," ").trim(),translate:(c,a,f,t)=>{const x=toStr(f),y=toStr(t);return[...toStr(a)].map(h=>{const i=x.indexOf(h);return i<0?h:y[i]||"";}).join("");},
+boolean:(c,a)=>toBool(a),not:(c,a)=>!toBool(a),true:()=>true,false:()=>false,lang:(c,a)=>{for(let n=c.node;n;n=upTo(n)){const x=n._attrs&&attr(n,"xml:lang");if(x)return x._value.toLowerCase().split("-")[0]===toStr(a).toLowerCase().split("-")[0];}return false;},number:(c,a=[c.node])=>toNum(a),sum:(c,a)=>nodesOf(a).reduce((s,n)=>s+toNum(sval(n)),0),floor:(c,a)=>Math.floor(toNum(a)),ceiling:(c,a)=>Math.ceil(toNum(a)),round:(c,a)=>roundUp(toNum(a))};
+const fits=(c,n,axis,t)=>{
+if(axis==="namespace")return t[0]==="node"||t[0]==="name"&&t[1]===null&&(t[2]==="*"||n._name.slice(6)===t[2]);
+if(t[0]==="node")return true;
+if(t[0]==="text")return n._t===3||n._t===4;
+if(t[0]==="comment")return n._t===8;
+if(t[0]==="processing-instruction")return n._t===7&&(t[1]===null||n._name===t[1]);
+if(n._t!==(axis==="attribute"?2:1))return false;
+if(t[1]===null)return t[2]==="*"||localOf(n)===t[2]&&n._ns===null;
+const u=c.ns(t[1]);
+return n._ns===u&&(t[2]==="*"||n._local===t[2]);};
+const keep=(c,l,preds)=>{for(const p of preds){const size=l.length;l=l.filter((n,i)=>{const v=run(p,{...c,node:n,pos:i+1,size});return typeof v==="number"?v===i+1:toBool(v);});}return l;};
+function run(e,c){
+switch(e[0]){
+case"num":case"str":return e[1];
+case"root":{let n=c.node;while(upTo(n))n=upTo(n);return[n];}
+case"here":return[c.node];
+case"var":{const q={__cls:QN};qname(q,"",e[1],"");const v=c.vars==null?null:ii(c.vars,XP+"XPathVariableResolver","resolveVariable","(L"+QN+";)"+LO,[q]);if(v===null)throw xfail(c.vars==null?"Attempting to resolve variable "+e[1]+", but a variable resolver is not set.":"resolveVariable for variable "+e[1]+" returning null");return typeof v==="string"?v:isA(v,JL+"Number")?iv(v,"doubleValue","()D"):isA(v,JL+"Boolean")?!!iv(v,"booleanValue","()Z"):v._t?[v]:show(v);}
+case"path":{
+let l=run(e[1],c);
+if(!_IA(l))throw xfail("The expression does not evaluate to a node-set.");
+for(const s of e[2])l=sortDoc(l.flatMap(n=>keep(c,AXIS[s.axis](n).filter(k=>fits(c,k,s.axis,s.test)),s.preds)));
+return l;}
+case"filter":{const l=run(e[1],c);return keep(c,_IA(l)?l:[],e[2]);}
+case"call":{const f=_HOP.call(FN,e[1])?FN[e[1]]:null;if(!f)throw xfail("Could not find function: "+e[1]);return f(c,...e[2].map(a=>run(a,c)));}
+case"neg":return-toNum(run(e[1],c));
+case"|":return sortDoc([...run(e[1],c),...run(e[2],c)]);
+case"or":return toBool(run(e[1],c))||toBool(run(e[2],c));
+case"and":return toBool(run(e[1],c))&&toBool(run(e[2],c));
+case"+":return toNum(run(e[1],c))+toNum(run(e[2],c));
+case"-":return toNum(run(e[1],c))-toNum(run(e[2],c));
+case"*":return toNum(run(e[1],c))*toNum(run(e[2],c));
+case"div":return toNum(run(e[1],c))/toNum(run(e[2],c));
+case"mod":return toNum(run(e[1],c))%toNum(run(e[2],c));
+default:return cmp(e[0],run(e[1],c),run(e[2],c));}}
+const leans=t=>_IA(t)&&(t[0]==="root"||t[0]==="here"||t.some(leans));
+const evaluate=(x,tree,item,type)=>{
+if(item==null&&leans(tree))throw xfail("The context can not be null when the operation is context-dependent.");
+const node=item==null?newDoc():_IA(item._l)?item._l[0]:item;
+const v=run(tree,{node,pos:1,size:1,vars:x._vars,ns:p=>{if(x._nsc==null)return undefined;const u=str(ii(x._nsc,JX+"namespace/NamespaceContext","getNamespaceURI","("+LS+")"+LS,[p]));if(!u)throw xfail("Prefix must resolve to a namespace: "+p);return u;}});
+if(type===null)return v;
+switch(type._l){
+case"STRING":return toStr(v);
+case"NUMBER":return is(JL+"Double","valueOf","(D)Ljava/lang/Double;",[toNum(v)]);
+case"BOOLEAN":return is(JL+"Boolean","valueOf","(Z)Ljava/lang/Boolean;",[B(toBool(v))]);
+case"NODE":if(!_IA(v))break;return v[0]||null;
+case"NODESET":{if(!_IA(v))break;return{__cls:LISTS,_f:()=>v,_strict:false};}
+default:throw iae("UnSupported Return Type : "+show(type));}
+throw cant(v);};
+function cant(v){const no=xfail("Can not convert "+(typeof v==="number"?"#NUMBER":typeof v==="string"?"#STRING":"#BOOLEAN")+" to a NodeList!");no.detailMessage=no.detailMessage.replace("javax.xml.transform.TransformerException","com.sun.org.apache.xpath.internal.XPathException");return no;}
+const XR9=XP+"XPathEvaluationResult",XNS=XP+"XPathNodes",XRT=enumOf(XR9+"$XPathResultType",["ANY","BOOLEAN","NUMBER","STRING","NODESET","NODE"]);
+iface(XR9,{["type()L"+XR9+"$XPathResultType;"]:null,["value()"+LO]:null});iface(XNS,{"size()I":null,["get(I)"+N]:null},[JL+"Iterable"]);
+own("jdk/xml/internal/XPathNodesImpl",{interfaces:[XNS],methods:{"size()I"(){return this._l.length;},["get(I)"+N](i){if(i<0||i>=this._l.length)throw ex(JL+"IndexOutOfBoundsException","Index "+i+" out of bounds for length "+this._l.length);return this._l[i];},"iterator()Ljava/util/Iterator;"(){return iv(listOf(this._l.slice()),"iterator","()Ljava/util/Iterator;");}}});
+own("jdk/xml/internal/XPathResultImpl",{interfaces:[XR9],methods:{["type()L"+XR9+"$XPathResultType;"](){return XRT[this._k];},["value()"+LO](){return this._v;}}});
+const typed=(x,t,item,c)=>{
+const n=c==null?"XPathEvaluationResult":c._internalName.split("/").pop(),as=k=>evaluate(x,t,item,XC[k]);
+if(n==="XPathEvaluationResult"){const v=evaluate(x,t,item,null);return{__cls:"jdk/xml/internal/XPathResultImpl",_k:_IA(v)?"NODESET":typeof v==="number"?"NUMBER":typeof v==="string"?"STRING":"BOOLEAN",_v:_IA(v)?{__cls:"jdk/xml/internal/XPathNodesImpl",_l:v}:typeof v==="number"?is(JL+"Double","valueOf","(D)Ljava/lang/Double;",[v]):typeof v==="boolean"?is(JL+"Boolean","valueOf","(Z)Ljava/lang/Boolean;",[B(v)]):v};}
+if(n==="XPathNodes")return{__cls:"jdk/xml/internal/XPathNodesImpl",_l:as("NODESET")._f()};
+if(n==="String")return as("STRING");
+if(n==="Boolean")return as("BOOLEAN");
+if(n==="Node")return as("NODE");
+if(n==="Double"||n==="Number")return as("NUMBER");
+if(n==="Integer"||n==="Long"){const d=iv(as("NUMBER"),"doubleValue","()D");return n==="Integer"?is(JL+"Integer","valueOf","(I)Ljava/lang/Integer;",[Math.trunc(d)|0]):is(JL+"Long","valueOf","(J)Ljava/lang/Long;",[BigInt(Math.trunc(d))]);}
+throw iae("UnSupported Return Type : "+str(iv(c,"toString","()"+LS)));};
+const XE=XP+"XPathExpression",ISD="L"+IS+";",QD="L"+QN+";",fromSrc=s=>{if(s==null)throw npe("InputSource");try{return parseDom(s,{ns:true});}catch(x){if(!x||!x.__cls)throw x;const e=make(XPE,"(Ljava/lang/Throwable;)V",[x]);e.detailMessage=show(x);throw e;}};
+const CL="Ljava/lang/Class;",RT=t=>{if(t==null)throw npe("returnType argument can not be null");return t;};
+const xeM={["evaluateExpression("+LO+CL+")"+LO](n,c){return typed(this._x,this._tree,n,c);},["evaluateExpression("+LO+")L"+XR9+";"](n){return typed(this._x,this._tree,n,null);},["evaluate("+LO+QD+")"+LO](n,t){return evaluate(this._x,this._tree,n,RT(t));},["evaluate("+LO+")"+LS](n){return evaluate(this._x,this._tree,n,XC.STRING);},["evaluate("+ISD+QD+")"+LO](s,t){return evaluate(this._x,this._tree,fromSrc(s),RT(t));},["evaluate("+ISD+")"+LS](s){return evaluate(this._x,this._tree,fromSrc(s),XC.STRING);}};
+iface(XE,abs(xeM));own("com/sun/org/apache/xpath/internal/jaxp/XPathExpressionImpl",{interfaces:[XE],methods:xeM});
+const tree=s=>readPath(str(need(s,"XPath expression argument can not be null"))),xpM={"reset()V"(){this._nsc=this._vars=null;},["compile("+LS+")L"+XE+";"](s){return{__cls:"com/sun/org/apache/xpath/internal/jaxp/XPathExpressionImpl",_x:this,_tree:tree(s)};},
+["evaluateExpression("+LS+LO+CL+")"+LO](s,n,c){return typed(this,tree(s),n,c);},["evaluateExpression("+LS+LO+")L"+XR9+";"](s,n){return typed(this,tree(s),n,null);},["evaluate("+LS+LO+QD+")"+LO](s,n,t){return evaluate(this,tree(s),n,RT(t));},["evaluate("+LS+LO+")"+LS](s,n){return evaluate(this,tree(s),n,XC.STRING);},["evaluate("+LS+ISD+QD+")"+LO](s,i,t){return evaluate(this,tree(s),fromSrc(i),RT(t));},["evaluate("+LS+ISD+")"+LS](s,i){return evaluate(this,tree(s),fromSrc(i),XC.STRING);}};
+prop(xpM,"NamespaceContext","_nsc","L"+JX+"namespace/NamespaceContext;");prop(xpM,"XPathVariableResolver","_vars","L"+XP+"XPathVariableResolver;");prop(xpM,"XPathFunctionResolver","_fns","L"+XP+"XPathFunctionResolver;");
+iface(XP+"XPathVariableResolver",{["resolveVariable("+QD+")"+LO]:null});iface(XP+"XPathFunctionResolver");iface(XP+"XPathFunction");
+iface(XP+"XPath",abs(xpM));own("com/sun/org/apache/xpath/internal/jaxp/XPathImpl",{interfaces:[XP+"XPath"],methods:xpM});
+const XF=XP+"XPathFactory",newXF=()=>({__cls:"com/sun/org/apache/xpath/internal/jaxp/XPathFactoryImpl"});
+own(XF,{methods:{"<init>()V"(){}},staticFields:{DEFAULT_PROPERTY_NAME:"javax.xml.xpath.XPathFactory",DEFAULT_OBJECT_MODEL_URI:"http://java.sun.com/jaxp/xpath/dom"},staticMethods:{["newInstance()L"+XF+";"]:newXF,["newDefaultInstance()L"+XF+";"]:newXF,["newInstance("+LS+")L"+XF+";"](u){if(str(need(u))!=="http://java.sun.com/jaxp/xpath/dom")throw ex(XP+"XPathFactoryConfigurationException","No XPathFactory implementation found for the object model: "+str(u));return newXF();},["newInstance("+LS+LS+"Ljava/lang/ClassLoader;)L"+XF+";"]:newXF}});
+own("com/sun/org/apache/xpath/internal/jaxp/XPathFactoryImpl",{superName:XF,methods:{["newXPath()L"+XP+"XPath;"](){return{__cls:"com/sun/org/apache/xpath/internal/jaxp/XPathImpl",_vars:this._vars,_nsc:null};},["isObjectModelSupported("+LS+")Z"](u){return B(str(need(u))==="http://java.sun.com/jaxp/xpath/dom");},"setFeature(Ljava/lang/String;Z)V"(n){const k=str(need(n));if(k!==SECURE&&!/^jdk\.xml\./.test(k))throw ex(XP+"XPathFactoryConfigurationException","Trying to set the unknown feature \""+k+"\" to true for the class \"com.sun.org.apache.xpath.internal.jaxp.XPathFactoryImpl\"");},"getFeature(Ljava/lang/String;)Z"(n){return B(str(n)===SECURE);},["setXPathVariableResolver(L"+XP+"XPathVariableResolver;)V"](v){this._vars=v;},["setXPathFunctionResolver(L"+XP+"XPathFunctionResolver;)V"](){}}});
+
+// ---- javax.xml.stream: writing
+const ST=JX+"stream/",XSW=ST+"XMLStreamWriter",XSE=ST+"XMLStreamException",OF=ST+"XMLOutputFactory";
+const xput=(w,s)=>{iv(w._w,"write","("+LS+")V",[s]);},closeTag=w=>{if(w._open){w._open=false;xput(w,w._empty?"/>":">");if(w._empty){w._empty=false;w._stack.pop();}}};
+const startEl=(w,p,l,u,empty)=>{if(l==null)throw ex(XSE,"Local Name cannot be null");closeTag(w);const pre=p!=null?str(p):u!=null&&str(u)!==""?w._binds.get(str(u)):"";if(pre===undefined)throw ex(XSE,"Prefix cannot be null");const n=(pre?pre+":":"")+str(l);xput(w,"<"+n);w._stack.push(n);w._open=true;w._empty=empty;};
+const xmlAttr=(w,p,u,l,v)=>{if(!w._open)throw ex(XSE,"Attribute not associated with any element");if(v==null)throw ex(XSE,"Attribute value cannot be null");const pre=p!=null?str(p):u!=null&&str(u)!==""?w._binds.get(str(u)):"";xput(w," "+(pre?pre+":":"")+str(l)+"=\""+esc(str(v),0xFFFFFF,true).replace(/&#(?:9|10);/g,m=>m)+"\"");};
+const endEl=w=>{closeTag(w);if(!w._stack.length)throw ex(XSE,"No element was found to write: java.lang.ArrayIndexOutOfBoundsException: Index -1 out of bounds for length 10");xput(w,"</"+w._stack.pop()+">");};
+const xswM={["writeStartElement("+LS+")V"](l){startEl(this,"",l,null,false);},["writeStartElement("+LS+LS+")V"](u,l){if(u==null)throw ex(XSE,"NamespaceURI cannot be null");startEl(this,null,l,u,false);},["writeStartElement("+LS+LS+LS+")V"](p,l,u){startEl(this,p,l,u,false);},["writeEmptyElement("+LS+")V"](l){startEl(this,"",l,null,true);},["writeEmptyElement("+LS+LS+")V"](u,l){startEl(this,null,l,u,true);},["writeEmptyElement("+LS+LS+LS+")V"](p,l,u){startEl(this,p,l,u,true);},
+"writeEndElement()V"(){endEl(this);},"writeEndDocument()V"(){closeTag(this);while(this._stack.length)endEl(this);},"close()V"(){if(!this._closed){this._closed=true;closeTag(this);iv(this._w,"flush","()V");}},"flush()V"(){iv(this._w,"flush","()V");},
+["writeAttribute("+LS+LS+")V"](l,v){xmlAttr(this,"",null,l,v);},["writeAttribute("+LS+LS+LS+LS+")V"](p,u,l,v){xmlAttr(this,p,u,l,v);},["writeAttribute("+LS+LS+LS+")V"](u,l,v){xmlAttr(this,null,u,l,v);},["writeNamespace("+LS+LS+")V"](p,u){if(!this._open)throw ex(XSE,"Invalid state: start tag is not opened at writeNamespace("+show(p)+", "+show(u)+")");if(p==null||str(p)===""||str(p)==="xmlns"){iv(this,"writeDefaultNamespace","("+LS+")V",[u]);return;}this._binds.set(str(u),str(p));xput(this," xmlns:"+str(p)+"=\""+esc(str(u),0xFFFFFF,true)+"\"");},
+["writeDefaultNamespace("+LS+")V"](u){if(!this._open)throw ex(JL+"IllegalStateException","Namespace Attribute not associated with any element");this._binds.set(str(u||""),"");xput(this," xmlns=\""+esc(str(u||""),0xFFFFFF,true)+"\"");},["writeComment("+LS+")V"](s){closeTag(this);xput(this,"\x3c!--"+(s==null?"":str(s))+"-->");},["writeProcessingInstruction("+LS+")V"](t){closeTag(this);xput(this,"<?"+str(t)+"?>");},["writeProcessingInstruction("+LS+LS+")V"](t,d){closeTag(this);xput(this,"<?"+str(t)+" "+str(d)+"?>");},
+["writeCData("+LS+")V"](s){if(s==null)throw ex(XSE,"cdata cannot be null");closeTag(this);xput(this,"<![CDATA["+str(s)+"]]\x3e");},["writeDTD("+LS+")V"](s){closeTag(this);xput(this,str(s));},["writeEntityRef("+LS+")V"](n){closeTag(this);xput(this,"&"+str(n)+";");},"writeStartDocument()V"(){xput(this,"<?xml version=\"1.0\" ?>");},["writeStartDocument("+LS+")V"](v){xput(this,"<?xml version=\""+str(v)+"\"?>");},["writeStartDocument("+LS+LS+")V"](e,v){xput(this,"<?xml version=\""+str(v)+"\" encoding=\""+str(e)+"\"?>");},
+["writeCharacters("+LS+")V"](s){closeTag(this);if(s!=null)xput(this,esc(str(s),0xFFFFFF,false).replace(/&#13;/g,"\r"));},["writeCharacters([CII)V"](c,f,n){closeTag(this);xput(this,esc(String.fromCharCode(...Array.prototype.slice.call(c,f,f+n)),0xFFFFFF,false));},["getPrefix("+LS+")"+LS](u){const p=this._binds.get(str(u));return p===undefined?null:p;},["setPrefix("+LS+LS+")V"](p,u){this._binds.set(str(u),str(p));},["setDefaultNamespace("+LS+")V"](u){this._binds.set(str(u),"");},
+["setNamespaceContext(L"+JX+"namespace/NamespaceContext;)V"](){},["getNamespaceContext()L"+JX+"namespace/NamespaceContext;"](){return null;},["getProperty("+LS+")"+LO](){return null;}};
+iface(XSW,abs(xswM));own("com/sun/xml/internal/stream/writers/XMLStreamWriterImpl",{interfaces:[XSW],methods:xswM});
+const newW=w=>({__cls:"com/sun/xml/internal/stream/writers/XMLStreamWriterImpl",_w:w,_stack:[],_binds:new Map(),_open:false,_empty:false}),utfW=(s,e)=>make(JI+"OutputStreamWriter","(Ljava/io/OutputStream;"+LS+")V",[s,e||"UTF-8"]);
+own(OF,{methods:{"<init>()V"(){},["createXMLStreamWriter(Ljava/io/Writer;)L"+XSW+";"](w){return newW(need(w));},["createXMLStreamWriter(Ljava/io/OutputStream;)L"+XSW+";"](s){return newW(utfW(need(s)));},["createXMLStreamWriter(Ljava/io/OutputStream;"+LS+")L"+XSW+";"](s,e){return newW(utfW(need(s),str(e)));},["createXMLStreamWriter(L"+RSL+";)L"+XSW+";"](r){return newW(r._w!=null?r._w:utfW(need(r._out)));},["setProperty("+LS+LO+")V"](n,v){if(!/^(?:javax\.xml\.stream\.|http:\/\/java\.sun\.com\/|escapeCharacters$|reuse-instance$)/.test(str(n)))throw iae("Property "+str(n)+" is not supported");},["isPropertySupported("+LS+")Z"](n){return B(str(n)==="javax.xml.stream.isRepairingNamespaces");},["getProperty("+LS+")"+LO](){return null;}},
+staticMethods:Object.fromEntries(["newInstance()L"+OF+";","newFactory()L"+OF+";","newDefaultFactory()L"+OF+";"].map(k=>[k,()=>({__cls:OF})]))});
+own(JX+"XMLConstants",{staticFields:{NULL_NS_URI:"",DEFAULT_NS_PREFIX:"",XML_NS_URI:XML_NS,XML_NS_PREFIX:"xml",XMLNS_ATTRIBUTE_NS_URI:XMLNS,XMLNS_ATTRIBUTE:"xmlns",W3C_XML_SCHEMA_NS_URI:"http://www.w3.org/2001/XMLSchema",W3C_XML_SCHEMA_INSTANCE_NS_URI:"http://www.w3.org/2001/XMLSchema-instance",FEATURE_SECURE_PROCESSING:SECURE,ACCESS_EXTERNAL_DTD:"http://javax.xml.XMLConstants/property/accessExternalDTD",ACCESS_EXTERNAL_SCHEMA:"http://javax.xml.XMLConstants/property/accessExternalSchema",ACCESS_EXTERNAL_STYLESHEET:"http://javax.xml.XMLConstants/property/accessExternalStylesheet"}});
+});
+// ---- java.security: certificates, signatures, digest streams, derived keys
+const SC="java/security/",CT=SC+"cert/",SS="javax/net/ssl/",CX="javax/crypto/",X5="javax/security/auth/x500/X500Principal",CTE=CT+"CertificateException",SIGE=SC+"SignatureException";
+// ASN.1: {tag, from: start of the contents, end, at: start of the whole, b}
+const der=(b,at,end=b.length)=>{
+let p=at+2,n=b[at+1];
+if(at+2>end)throw ex(IOE,"Too short");
+if(n>127){let k=n&127;if(k===0||k>4)throw ex(IOE,"Invalid lengthTag");n=0;while(k--)n=n*256+b[p++];}
+if(!(p+n<=end))throw ex(IOE,"Too short");
+return{tag:b[at],from:p,end:p+n,at,b};};
+const parts=d=>{const l=[];for(let p=d.from;p<d.end;){const x=der(d.b,p,d.end);l.push(x);p=x.end;}return l;};
+const body=d=>d.b.subarray(d.from,d.end),whole=d=>d.b.subarray(d.at,d.end),hexOf=u=>Array.from(u,x=>x.toString(16).padStart(2,"0")).join("");
+const oid=d=>{const b=body(d),o=[];let v=0;for(let i=0;i<b.length;i++){v=v*128+(b[i]&127);if(b[i]<128){o.push(v);v=0;}}const a=Math.min(Math.floor(o[0]/40),2);return[a,o[0]-a*40,...o.slice(1)].join(".");};
+const uint=u=>u.length?BigInt("0x"+hexOf(u)):0n,bigInt=v=>make("java/math/BigInteger","("+LS+")V",[v.toString()]);
+const signedInt=u=>u.length&&u[0]>127?uint(u)-(1n<<BigInt(8*u.length)):uint(u);
+const power=(x,e,m)=>{let r=1n;for(x%=m;e>0n;e>>=1n){if(e&1n)r=r*x%m;x=x*x%m;}return r;};
+const SIGS={"1.2.840.113549.1.1.4":"MD5withRSA","1.2.840.113549.1.1.5":"SHA1withRSA","1.2.840.113549.1.1.11":"SHA256withRSA","1.2.840.113549.1.1.12":"SHA384withRSA","1.2.840.113549.1.1.13":"SHA512withRSA","1.2.840.10045.4.3.2":"SHA256withECDSA","1.2.840.10045.4.3.3":"SHA384withECDSA","1.3.101.112":"Ed25519"},
+KEYS={"1.2.840.113549.1.1.1":"RSA","1.2.840.10045.2.1":"EC","1.2.840.10040.4.1":"DSA","1.3.101.112":"EdDSA","1.3.101.110":"XDH"},
+HASHES={MD5:["MD5","3020300c06082a864886f70d020505000410"],SHA1:["SHA-1","3021300906052b0e03021a05000414"],SHA256:["SHA-256","3031300d060960864801650304020105000420"],SHA384:["SHA-384","3041300d060960864801650304020205000430"],SHA512:["SHA-512","3051300d060960864801650304020305000440"]};
+const digestOf=(alg,b)=>u8(iv(is(SC+"MessageDigest","getInstance","("+LS+")Ljava/security/MessageDigest;",[alg]),"digest","([B)[B",[b]));
+/** The numbers of an RSA key in its encoded form: {n, e} of a public one, {n, e, d} of a private one. */
+const rsa=key=>{
+const b=u8(ii(key,SC+"Key","getEncoded","()[B")),secret=rt.isInstance(key,SC+"PrivateKey")===1||rt.isInstance(key,SC+"PrivateKey")===true;
+try{
+const top=parts(der(b,0));
+if(secret){const k=parts(der(body(top[2]),0)).map(x=>uint(body(x)));return{n:k[1],e:k[2],d:k[3]};}
+const k=parts(der(body(top[1]).subarray(1),0)).map(x=>uint(body(x)));
+return{n:k[0],e:k[1]};
+}catch(x){throw ex(SC+"InvalidKeyException","Invalid RSA "+(secret?"private":"public")+" key");}};
+const padded=(hash,data,size)=>{
+const t=HASHES[hash],tail=t[1]+hexOf(digestOf(t[0],data)),fill=size-tail.length/2-3;
+if(fill<8)throw ex(SC+"InvalidKeyException","Key is too short for this signature algorithm");
+return BigInt("0x01"+"ff".repeat(fill)+"00"+tail);};
+const sizeOf=n=>Math.ceil(n.toString(16).length/2);
+const signs=(key,hash,data,sig)=>{const k=rsa(key),s=uint(sig);if(sig.length!==sizeOf(k.n))throw ex(SIGE,"Bad signature length: got "+sig.length+" but was expecting "+sizeOf(k.n));return s<k.n&&power(s,k.e,k.n)===padded(hash,data,sig.length);};
+// Signature: RSA with the usual digests; elliptic curves are not here
+const noAlg=(a,w)=>ex(SC+"NoSuchAlgorithmException",a+" "+w+" not available"),SIG=SC+"Signature",newSig=a=>{const n=str(need(a,"null algorithm name")),m=/^(MD5|SHA-?1|SHA-?256|SHA-?384|SHA-?512)withRSA$/i.exec(n);if(!m)throw noAlg(n,"Signature");return{__cls:SIG,_alg:n,_hash:m[1].toUpperCase().replace("-",""),_state:0,_data:[]};};
+const sigReady=(s,v)=>{if(s._state!==v)throw ex(SIGE,"object not initialized for "+(v===2?"signing":"verification"));},taken=s=>{const d=jb(Uint8Array.from(s._data));s._data=[];return d;},sigAdd=(s,b,o,n)=>{if(!s._state)throw ex(SIGE,"object not initialized for signature or verification");for(let i=0;i<n;i++)s._data.push(b[o+i]&255);};
+own(SIG,{superName:SC+"SignatureSpi",staticMethods:{["getInstance("+LS+")L"+SIG+";"]:newSig,["getInstance("+LS+LS+")L"+SIG+";"]:newSig,["getInstance("+LS+"Ljava/security/Provider;)L"+SIG+";"]:newSig},methods:{
+"initSign(Ljava/security/PrivateKey;)V"(k){if(k==null)throw ex(SC+"InvalidKeyException","Key must not be null");rsa(k);this._key=k;this._state=2;this._data=[];},"initSign(Ljava/security/PrivateKey;Ljava/security/SecureRandom;)V"(k){iv(this,"initSign","(Ljava/security/PrivateKey;)V",[k]);},
+"initVerify(Ljava/security/PublicKey;)V"(k){if(k==null)throw ex(SC+"InvalidKeyException","Key must not be null");rsa(k);this._key=k;this._state=3;this._data=[];},"initVerify(Ljava/security/cert/Certificate;)V"(c){iv(this,"initVerify","(Ljava/security/PublicKey;)V",[iv(c,"getPublicKey","()Ljava/security/PublicKey;")]);},
+"update(B)V"(b){sigAdd(this,[b],0,1);},"update([B)V"(b){sigAdd(this,b,0,b.length);},"update([BII)V"(b,o,n){if(b==null||o<0||n<0||o+n>b.length)throw iae("Bad arguments");sigAdd(this,b,o,n);},"update(Ljava/nio/ByteBuffer;)V"(b){const n=iv(b,"remaining","()I"),a=newB(n);iv(b,"get","([B)Ljava/nio/ByteBuffer;",[a]);sigAdd(this,a,0,n);},
+"sign()[B"(){sigReady(this,2);const k=rsa(this._key),size=sizeOf(k.n),h=power(padded(this._hash,taken(this),size),k.d,k.n).toString(16).padStart(size*2,"0");return jb(Uint8Array.from({length:size},(_,i)=>parseInt(h.slice(i*2,i*2+2),16)));},
+"verify([B)Z"(s){sigReady(this,3);return B(signs(this._key,this._hash,taken(this),u8(s)));},"getAlgorithm()Ljava/lang/String;"(){return this._alg;},"toString()Ljava/lang/String;"(){return"Signature object: "+this._alg+(this._state?this._state===2?"<initialized for signing>":"<initialized for verifying>":"<not initialized>");}}});
+own(SC+"SignatureSpi",{});
+// names of people and issuers
+iface(SC+"Principal",{["getName()"+LS]:null,"equals(Ljava/lang/Object;)Z":null,"hashCode()I":null,["toString()"+LS]:null,"implies(Ljavax/security/auth/Subject;)Z"(){return 0;}});
+const RDNS={"2.5.4.3":"CN","2.5.4.6":"C","2.5.4.7":"L","2.5.4.8":"ST","2.5.4.10":"O","2.5.4.11":"OU","2.5.4.9":"STREET","0.9.2342.19200300.100.1.25":"DC","0.9.2342.19200300.100.1.1":"UID"},MORE={"1.2.840.113549.1.9.1":"EMAILADDRESS","2.5.4.5":"SERIALNUMBER","2.5.4.12":"T","2.5.4.4":"SURNAME","2.5.4.42":"GIVENNAME","2.5.4.43":"INITIALS","2.5.4.44":"GENERATION","2.5.4.46":"DNQ"};
+const decoded=d=>d.tag===30?String.fromCharCode(...Array.from({length:(d.end-d.from)/2},(_,i)=>d.b[d.from+2*i]<<8|d.b[d.from+2*i+1])):new TextDecoder(d.tag===12?"utf-8":"iso-8859-1").decode(body(d));
+const rdns=d=>parts(d).map(s=>parts(s).map(a=>{const[o,v]=parts(a);return{o:oid(o),v,s:decoded(v)};}));
+const plainName=(d,sep)=>rdns(d).reverse().map(r=>r.map(a=>{const k=RDNS[a.o]||MORE[a.o];if(!k)return"OID."+a.o+"="+(/^[\x20-\x7E]*$/.test(a.s)?quote(a.s):"#"+hexOf(whole(a.v)));return k+"="+quote(a.s);}).join(" + ")).join(sep);
+const quote=s=>/[,+=<>#;\\"\n]|^ | $| {2}/.test(s)?"\""+s.replace(/[\\"]/g,"\\$&")+"\"":s;
+const name2253=(d,low)=>rdns(d).reverse().map(r=>r.map(a=>{const k=RDNS[a.o],t=k&&(!low||a.v.tag===12||a.v.tag===19);let v=t?a.s.replace(/[,+"\\<>;=]/g,"\\$&").replace(/^#/,"\\#"):"#"+hexOf(whole(a.v));if(t)v=low?v.trim().replace(/ +/g," ").toLowerCase():v.replace(/^ | $/g,"\\ ");return(k?low?k.toLowerCase():k:a.o)+"="+v;}).join("+")).join(",");
+const sameName=(a,b)=>name2253(a._d,true)===name2253(b._d,true),principal=d=>({__cls:X5,_d:d}),x500=d=>({__cls:"sun/security/x509/X500Name",_d:d});
+// "CN=a, O=b" to its encoded form
+const derOf=(t,b)=>{const n=b.length,h=n<128?[n]:n<256?[129,n]:[130,n>>8,n&255];return Uint8Array.from([t,...h,...b]);};
+const oidBytes=o=>{const p=o.split(".").map(Number),b=[];for(const v of[p[0]*40+p[1],...p.slice(2)]){const l=[v%128];for(let r=Math.floor(v/128);r;r=Math.floor(r/128))l.unshift(r%128|128);b.push(...l);}return b;};
+const readName=s=>{
+const out=[],re=/\s*([A-Za-z][\w.]*|[\d.]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|((?:[^,+;"\\]|\\.)*))\s*([,+;]|$)/y,by={S:"2.5.4.8",EMAIL:"1.2.840.113549.1.9.1",TITLE:"2.5.4.12",DNQUALIFIER:"2.5.4.46"};
+for(const[o,k]of[...Object.entries(RDNS),...Object.entries(MORE)])by[k]=o;
+let plus=false;
+for(let at=0;at<s.length;at=re.lastIndex){
+re.lastIndex=at;
+const m=re.exec(s),key=m&&m[1].toUpperCase().replace(/^OID\./,""),o=m&&(by[key]||(/^\d+(?:\.\d+)+$/.test(key)?key:null));
+if(!o)throw iae("improperly specified input name: "+s);
+const v=(m[2]!==undefined?m[2]:m[3].trim()).replace(/\\(.)/g,"$1"),ascii=/^[A-Za-z0-9 '()+,./:=?-]*$/.test(v),a=derOf(48,[...derOf(6,oidBytes(o)),...derOf(/1\.9\.1$|\.25$/.test(o)?22:ascii?19:12,new TextEncoder().encode(v))]);
+if(plus)out[out.length-1].push(...a);else out.push([...a]);
+plus=m[4]==="+";}
+return der(derOf(48,out.reverse().flatMap(r=>[...derOf(49,r)])),0);};
+const nameM={"hashCode()I"(){return javaStringHashCode(name2253(this._d,true));},"toString()Ljava/lang/String;"(){return plainName(this._d,", ");},"getEncoded()[B"(){return jb(whole(this._d));}};
+own("sun/security/x509/X500Name",{interfaces:[SC+"Principal"],methods:{...nameM,"getName()Ljava/lang/String;"(){return plainName(this._d,", ");},"equals(Ljava/lang/Object;)Z"(o){return B(o===this||o!=null&&o.__cls===this.__cls&&sameName(this,o));}}});
+own(X5,{interfaces:[SC+"Principal",JI+"Serializable"],staticFields:{RFC1779:"RFC1779",RFC2253:"RFC2253",CANONICAL:"CANONICAL"},methods:{...nameM,
+"<init>(Ljava/lang/String;)V"(n){this._d=readName(str(need(n,"provided null name")));},"<init>([B)V"(b){try{this._d=der(u8(b),0);rdns(this._d);}catch(x){throw iae("improperly specified input name");}},
+"getName()Ljava/lang/String;"(){return name2253(this._d,false);},"getName(Ljava/lang/String;)Ljava/lang/String;"(f){const k=str(f);if(k!=null){const u=k.toUpperCase();if(u==="RFC2253")return name2253(this._d,false);if(u==="CANONICAL")return name2253(this._d,true);if(u==="RFC1779")return plainName(this._d,", ").replace(/(^|, )EMAILADDRESS=/g,"$1OID.1.2.840.113549.1.9.1=");}throw iae("invalid format specified");},
+"equals(Ljava/lang/Object;)Z"(o){return B(o===this||o!=null&&o.__cls===X5&&sameName(this,o));}}});
+// certificates
+const IMPL509="sun/security/x509/X509CertImpl",X509=CT+"X509Certificate",PK="Ljava/security/PublicKey;",DATE="Ljava/util/Date;",time=d=>{const s=new TextDecoder().decode(body(d)),y=d.tag===23?(+s.slice(0,2)<50?"20":"19")+s:s;return Date.UTC(+y.slice(0,4),+y.slice(4,6)-1,+y.slice(6,8),+y.slice(8,10),+y.slice(10,12),+y.slice(12,14)||0);};
+const date=ms=>make(JU+"Date","(J)V",[BigInt(ms)]);
+const readCert=b=>{
+const top=der(b,0);
+if(top.tag!==48)throw ex(IOE,"Duplicate or invalid encoding");
+const[tbs,alg,sig]=parts(top),f=parts(tbs),v3=f[0].tag===160,x=v3?f.slice(1):f,[from,to]=parts(x[3]),ext=new Map();
+const more=x.slice(6).find(d=>d.tag===163);
+if(more)for(const e of parts(parts(more)[0])){const p=parts(e);ext.set(oid(p[0]),{critical:p.length>2&&p[1].tag===1&&body(p[1])[0]!==0,value:p[p.length-1]});}
+return{__cls:IMPL509,_type:"X.509",_raw:Uint8Array.from(whole(top)),_tbs:whole(tbs),_version:v3?body(parts(f[0])[0])[0]+1:1,_serial:signedInt(body(x[0])),_sigOid:oid(parts(alg)[0]),_sig:body(sig).slice(1),_issuer:x[2],_from:time(from),_to:time(to),_subject:x[4],_spki:x[5],_ext:ext};};
+const keyOf=c=>{if(!c._key){const o=oid(parts(parts(c._spki)[0])[0]);c._key={__cls:"java/security/PublicKey",__interfaces:["java/security/PublicKey","java/security/Key"],_alg:KEYS[o]||o,_format:"X.509",_encoded:jb(whole(c._spki))};}return c._key;};
+const flagsOf=d=>{const b=body(d),n=(b.length-1)*8-b[0];return Array.from({length:n},(_,i)=>b[1+(i>>3)]>>7-(i&7)&1);};
+const bools=(l,n)=>{const a=rt._newPrimitiveArray(4,Math.max(l.length,n));l.forEach((v,i)=>{a[i]=v;});return a;};
+const altNames=(c,o)=>{const e=c._ext.get(o);if(!e)return null;const out=parts(der(body(e.value),0)).map(d=>{const t=d.tag&31,b=body(d),v=t===1||t===2||t===6?new TextDecoder().decode(b):t===7?b.length===4?b.join("."):Array.from({length:8},(_,i)=>(b[2*i]<<8|b[2*i+1]).toString(16)).join(":"):t===4?name2253(parts(d)[0],false):t===8?oid(d):jb(whole(d));return fixed(listOf([is(JL+"Integer","valueOf","(I)Ljava/lang/Integer;",[t]),v]));});return is(JU+"Collections","unmodifiableCollection","(Ljava/util/Collection;)Ljava/util/Collection;",[listOf(out)]);};
+const oids=(c,crit)=>{if(!c._ext.size)return null;const s=make(JU+"TreeSet");for(const[o,e]of c._ext)if(e.critical===crit)iv(s,"add","("+LO+")Z",[o]);return s;};
+const certBytes=c=>u8(iv(c,"getEncoded","()[B")),sameBytes=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
+own(CT+"Certificate",{interfaces:[JI+"Serializable"],methods:{"<init>(Ljava/lang/String;)V"(t){this._type=t;},"getType()Ljava/lang/String;"(){return this._type;},"equals(Ljava/lang/Object;)Z"(o){return B(o===this||o!=null&&isA(o,CT+"Certificate")&&sameBytes(certBytes(this),certBytes(o)));},"hashCode()I"(){let h=1;for(const v of certBytes(this))h=31*h+((v<<24)>>24)|0;return h;},"getEncoded()[B":null,["verify("+PK+")V"]:null,["verify("+PK+LS+")V"]:null,["toString()"+LS]:null,["getPublicKey()"+PK]:null}});
+iface(CT+"X509Extension");
+own(X509,{superName:CT+"Certificate",interfaces:[CT+"X509Extension"],methods:{"<init>()V"(){this._type="X.509";}}});
+const validAt=(c,ms)=>{const say=m=>show(date(m));if(ms<c._from)throw ex(CT+"CertificateNotYetValidException","NotBefore: "+say(c._from));if(ms>c._to)throw ex(CT+"CertificateExpiredException","NotAfter: "+say(c._to));};
+own(IMPL509,{superName:X509,methods:{"getEncoded()[B"(){return jb(this._raw);},"getVersion()I"(){return this._version;},"getSerialNumber()Ljava/math/BigInteger;"(){return bigInt(this._serial);},
+"getIssuerDN()Ljava/security/Principal;"(){return x500(this._issuer);},"getSubjectDN()Ljava/security/Principal;"(){return x500(this._subject);},["getIssuerX500Principal()L"+X5+";"](){return principal(this._issuer);},["getSubjectX500Principal()L"+X5+";"](){return principal(this._subject);},
+["getNotBefore()"+DATE](){return date(this._from);},["getNotAfter()"+DATE](){return date(this._to);},"checkValidity()V"(){validAt(this,Number(is(JL+"System","currentTimeMillis","()J")));},["checkValidity("+DATE+")V"](d){validAt(this,Number(iv(d,"getTime","()J")));},
+"getTBSCertificate()[B"(){return jb(this._tbs);},"getSignature()[B"(){return jb(this._sig);},"getSigAlgName()Ljava/lang/String;"(){return SIGS[this._sigOid]||this._sigOid;},"getSigAlgOID()Ljava/lang/String;"(){return this._sigOid;},"getSigAlgParams()[B"(){return null;},["getPublicKey()"+PK](){return keyOf(this);},
+"getBasicConstraints()I"(){const e=this._ext.get("2.5.29.19");if(!e)return-1;const p=parts(der(body(e.value),0));return p.length&&p[0].tag===1&&body(p[0])[0]?p[1]?Number(uint(body(p[1]))):2147483647:-1;},"getKeyUsage()[Z"(){const e=this._ext.get("2.5.29.15");return e?bools(flagsOf(der(body(e.value),0)),9):null;},
+"getExtendedKeyUsage()Ljava/util/List;"(){const e=this._ext.get("2.5.29.37");return e?fixed(listOf(parts(der(body(e.value),0)).map(oid))):null;},"getSubjectAlternativeNames()Ljava/util/Collection;"(){return altNames(this,"2.5.29.17");},"getIssuerAlternativeNames()Ljava/util/Collection;"(){return altNames(this,"2.5.29.18");},
+"getExtensionValue(Ljava/lang/String;)[B"(o){const e=this._ext.get(str(o));return e?jb(whole(e.value)):null;},"getCriticalExtensionOIDs()Ljava/util/Set;"(){return oids(this,true);},"getNonCriticalExtensionOIDs()Ljava/util/Set;"(){return oids(this,false);},"hasUnsupportedCriticalExtension()Z"(){return 0;},
+["verify("+PK+")V"](k){const a=SIGS[this._sigOid]||this._sigOid,m=/^(\w+)withRSA$/.exec(a);if(!m)throw noAlg(a,"Signature");if(show(ii(need(k),SC+"Key","getAlgorithm","()"+LS))!=="RSA")throw ex(SC+"InvalidKeyException","Supplied key ("+k.__cls.replace(/\//g,".")+") is not a RSAPublicKey instance");if(!signs(k,m[1],jb(this._tbs),this._sig))throw ex(SIGE,"Signature does not match.");},["verify("+PK+LS+")V"](k){iv(this,"verify","("+PK+")V",[k]);},
+"toString()Ljava/lang/String;"(){return"[\n[\n  Version: V"+this._version+"\n  Subject: "+plainName(this._subject,", ")+"\n  Signature Algorithm: "+(SIGS[this._sigOid]||this._sigOid)+", OID = "+this._sigOid+"\n\n  Validity: [From: "+show(date(this._from))+",\n               To: "+show(date(this._to))+"]\n  Issuer: "+plainName(this._issuer,", ")+"\n  SerialNumber: "+this._serial.toString(16)+"\n]\n]";}}});
+const CF=CT+"CertificateFactory",CERT="L"+CT+"Certificate;",badCert=x=>{const m=x&&x.__cls?str(iv(x,"getMessage","()"+LS)):"Too short",c=x&&x.__cls?x:ex(IOE,m),e=make(CTE,"("+LS+")V",["Could not parse certificate: "+show(c)]);e.cause=c;return e;};
+// One certificate, binary or as text between BEGIN and END; the stream stays behind it.
+const nextCert=st=>{
+const r=()=>iv(st,"read","()I");
+let c=r();
+while(c===10||c===13||c===32||c===9)c=r();
+if(c<0)return null;
+if(c===48){
+const b=[c];let n=r();b.push(n);
+if(n>127){let k=n&127;n=0;while(k-->0){const v=r();b.push(v);n=n*256+v;}}
+for(;n>0;n--){const v=r();if(v<0)throw ex(IOE,"Incomplete BER/DER data");b.push(v);}
+return Uint8Array.from(b);}
+let line="",on=false,text="";
+for(;;c=r()){
+if(c>=0&&c!==10&&c!==13){line+=String.fromCharCode(c);continue;}
+if(/^-+BEGIN/.test(line))on=true;
+else if(/^-+END/.test(line))break;
+else if(on)text+=line;
+if(c<0){if(on)throw ex(IOE,"Incomplete data");return null;}
+line="";}
+const s=atob(text.replace(/\s/g,""));
+return Uint8Array.from(s,x=>x.charCodeAt(0));};
+const newCF=t=>{const k=str(need(t,"null type name"));if(!/^X\.?509$/i.test(k)){const e=ex(CTE,k+" not found");e.cause=noAlg(k,"CertificateFactory");throw e;}return{__cls:CF,_type:k};};
+own(CF,{staticMethods:{["getInstance("+LS+")L"+CF+";"]:newCF,["getInstance("+LS+LS+")L"+CF+";"]:newCF,["getInstance("+LS+"Ljava/security/Provider;)L"+CF+";"]:newCF},methods:{"getType()Ljava/lang/String;"(){return this._type;},
+["generateCertificate(Ljava/io/InputStream;)"+CERT](s){if(s==null)throw ex(CTE,"Missing input stream");try{const b=nextCert(s);if(!b)throw ex(IOE,"Empty input");return readCert(b);}catch(x){throw badCert(x);}},
+"generateCertificates(Ljava/io/InputStream;)Ljava/util/Collection;"(s){if(s==null)throw ex(CTE,"Missing input stream");const l=[];try{for(let b;(b=nextCert(s));)l.push(readCert(b));}catch(x){const c=x&&x.__cls?x:ex(IOE,"Too short"),e=make(CTE,"("+LS+")V",[str(iv(c,"getMessage","()"+LS))]);e.cause=c;throw e;}return listOf(l);}}});
+own(CT+"TrustAnchor",{methods:{["<init>(L"+X509+";[B)V"](c){if(c==null)throw npe("the trustedCert parameter must be non-null");this._c=c;},["getTrustedCert()L"+X509+";"](){return this._c||null;},"getNameConstraints()[B"(){return null;}}});
+// streams that hash what goes through
+for(const[n,sup,S,ops]of[["DigestInputStream",JI+"FilterInputStream","Ljava/io/InputStream;",{"read()I"(){const v=iv(this._in,"read","()I");if(this._on&&v>=0)iv(this._md,"update","(B)V",[v<<24>>24]);return v;},"read([BII)I"(b,o,n){const r=iv(this._in,"read","([BII)I",[b,o,n]);if(this._on&&r>0)iv(this._md,"update","([BII)V",[b,o,r]);return r;}}],
+["DigestOutputStream",JI+"FilterOutputStream","Ljava/io/OutputStream;",{"write(I)V"(v){iv(this.out,"write","(I)V",[v]);if(this._on)iv(this._md,"update","(B)V",[v<<24>>24]);},"write([BII)V"(b,o,n){iv(this.out,"write","([BII)V",[b,o,n]);if(this._on)iv(this._md,"update","([BII)V",[b,o,n]);}}]])
+own(SC+n,{superName:sup,methods:{["<init>("+S+"Ljava/security/MessageDigest;)V"](s,d){rt.invokeSpecial(this,sup,"<init>","("+S+")V",[s]);this._md=d;this._on=true;},...ops,"getMessageDigest()Ljava/security/MessageDigest;"(){return this._md;},"setMessageDigest(Ljava/security/MessageDigest;)V"(d){this._md=d;},"on(Z)V"(v){this._on=!!v;},"toString()Ljava/lang/String;"(){return"[Digest "+(n==="DigestInputStream"?"Input":"Output")+" Stream] "+show(this._md);}}});
+// keys from passwords
+own(CX+"spec/PBEKeySpec",{interfaces:[SC+"spec/KeySpec"],methods:{"<init>([C)V"(p){this._p=p?Array.from(p):[];this._n=this._len=0;},"<init>([C[BI)V"(p,s,n){pbe(this,p,s,n,null);},"<init>([C[BII)V"(p,s,n,l){pbe(this,p,s,n,l);},"clearPassword()V"(){this._p=null;},"getPassword()[C"(){if(!this._p)throw ise("password has been cleared");const a=rt._newPrimitiveArray(5,this._p.length);this._p.forEach((c,i)=>{a[i]=c;});return a;},"getSalt()[B"(){return this._s?jb(this._s):null;},"getIterationCount()I"(){return this._n;},"getKeyLength()I"(){return this._len;}}});
+function pbe(t,p,s,n,l){t._p=p?Array.from(p):[];if(s==null)throw npe("the salt parameter must be non-null");if(!s.length)throw iae("the salt parameter must not be empty");if(n<=0)throw iae("invalid iterationCount value");if(l!==null&&l<=0)throw iae("invalid keyLength value");t._s=u8(s);t._n=n;t._len=l||0;}
+const SKF=CX+"SecretKeyFactory",newSKF=a=>{const n=str(need(a,"null algorithm name")),m=/^PBKDF2WithHmacSHA(1|256|384|512)$/i.exec(n);if(!m)throw noAlg(n,"SecretKeyFactory");return{__cls:SKF,_alg:n,_h:m[1]};};
+own(SKF,{staticMethods:{["getInstance("+LS+")L"+SKF+";"]:newSKF,["getInstance("+LS+LS+")L"+SKF+";"]:newSKF},methods:{"getAlgorithm()Ljava/lang/String;"(){return this._alg;},"generateSecret(Ljava/security/spec/KeySpec;)Ljavax/crypto/SecretKey;"(k){
+if(k==null||!isA(k,CX+"spec/PBEKeySpec"))throw ex(SC+"spec/InvalidKeySpecException","Only PBEKeySpec is accepted");
+if(!k._s)throw ex(SC+"spec/InvalidKeySpecException","Salt not found");
+if(!k._len)throw ex(SC+"spec/InvalidKeySpecException","Key length not found");
+const f=HMAC[this._h],size={1:20,256:32,384:48,512:64}[this._h],pass=new TextEncoder().encode(String.fromCharCode(...k._p)),out=new Uint8Array(Math.ceil(k._len/8)),mac=f(pass);
+for(let b=1,at=0;at<out.length;b++,at+=size){const first=new Uint8Array(k._s.length+4);first.set(k._s);first.set([b>>>24,b>>>16&255,b>>>8&255,b&255],k._s.length);let u=mac(first);const t=Uint8Array.from(u);for(let i=1;i<k._n;i++){u=mac(u);for(let j=0;j<t.length;j++)t[j]^=u[j];}out.set(t.subarray(0,Math.min(size,out.length-at)),at);}
+return make(CX+"spec/SecretKeySpec","([B"+LS+")V",[jb(out),this._alg]);}}});
+// HMAC over the digests of MessageDigest, for the many rounds a password takes
+const hmac=(alg,block)=>key=>{
+const k=new Uint8Array(block),d=is(SC+"MessageDigest","getInstance","("+LS+")Ljava/security/MessageDigest;",[alg]);
+k.set(key.length>block?digestOf(alg,jb(key)):key);
+const a=jb(k.map(x=>x^0x36)),b=jb(k.map(x=>x^0x5c)),run=(h,m)=>{iv(d,"update","([B)V",[h]);return iv(d,"digest","([B)[B",[m]);};
+return m=>u8(run(b,run(a,jb(m))));};
+const HMAC={1:hmac("SHA-1",64),256:hmac("SHA-256",64),384:hmac("SHA-384",128),512:hmac("SHA-512",128)};
+// the sides of TLS that mods set up; nothing connects, so none of them is used
+iface(SS+"SSLSession",Object.fromEntries(["getCipherSuite()"+LS,"getProtocol()"+LS,"getPeerHost()"+LS,"getPeerPort()I","getPeerCertificates()[L"+CT+"Certificate;","getLocalCertificates()[L"+CT+"Certificate;","getPeerPrincipal()Ljava/security/Principal;","getLocalPrincipal()Ljava/security/Principal;","isValid()Z","invalidate()V"].map(k=>[k,null])));
+const noTls=k=>[k,null];
+own(SS+"SSLSocket",{superName:JT+"Socket",methods:{"<init>()V"(){rt.invokeSpecial(this,JT+"Socket","<init>","()V",[]);},...Object.fromEntries(["getEnabledProtocols()["+LS,"setEnabledProtocols(["+LS+")V","getSupportedProtocols()["+LS,"getEnabledCipherSuites()["+LS,"setEnabledCipherSuites(["+LS+")V","getSupportedCipherSuites()["+LS,"getSession()L"+SS+"SSLSession;","startHandshake()V"].map(noTls))}});
+own(SS+"SSLServerSocket",{superName:JT+"ServerSocket",methods:{"<init>()V"(){rt.invokeSpecial(this,JT+"ServerSocket","<init>","()V",[]);}}});
+const SSF="javax/net/ServerSocketFactory",SVS="Ljava/net/ServerSocket;";
+own(SSF,{staticMethods:{["getDefault()L"+SSF+";"](){return{__cls:"javax/net/DefaultServerSocketFactory"};}},methods:{"<init>()V"(){},["createServerSocket()"+SVS](){throw ex(JT+"SocketException","Unbound server sockets not implemented");},["createServerSocket(I)"+SVS]:null,["createServerSocket(II)"+SVS]:null,["createServerSocket(IILjava/net/InetAddress;)"+SVS]:null}});
+own("javax/net/DefaultServerSocketFactory",{superName:SSF,methods:Object.fromEntries(["()","(I)","(II)","(IILjava/net/InetAddress;)"].map(d=>["createServerSocket"+d+SVS,(...a)=>make(JT+"ServerSocket",d+"V",a)]))});
+const EKM=SS+"X509ExtendedKeyManager",CHAIN="[L"+X509+";",PRS="[Ljava/security/Principal;",PRIV="Ljava/security/PrivateKey;",KMF=SS+"KeyManagerFactory";
+iface(SS+"X509KeyManager",Object.fromEntries(["getClientAliases("+LS+PRS+")["+LS,"chooseClientAlias(["+LS+PRS+"Ljava/net/Socket;)"+LS,"getServerAliases("+LS+PRS+")["+LS,"chooseServerAlias("+LS+PRS+"Ljava/net/Socket;)"+LS,"getCertificateChain("+LS+")"+CHAIN,"getPrivateKey("+LS+")"+PRIV].map(noTls)),[SS+"KeyManager"]);
+own(EKM,{interfaces:[SS+"X509KeyManager"],methods:{"<init>()V"(){},["chooseEngineClientAlias(["+LS+PRS+"Ljavax/net/ssl/SSLEngine;)"+LS](){return null;},["chooseEngineServerAlias("+LS+PRS+"Ljavax/net/ssl/SSLEngine;)"+LS](){return null;}}});
+const KS="Ljava/security/KeyStore;",ksAliases=(k,t)=>{const l=[];if(k)for(const e=iv(k,"aliases","()Ljava/util/Enumeration;");ii(e,JU+"Enumeration","hasMoreElements","()Z");){const a=str(ii(e,JU+"Enumeration","nextElement","()"+LO)),key=iv(k,"isKeyEntry","("+LS+")Z",[a])?iv(k,"getKey","("+LS+"[C)Ljava/security/Key;",[a,null]):null;if(key&&(t==null||show(ii(key,SC+"Key","getAlgorithm","()"+LS))===str(t)))l.push(a);}return l;},names=l=>l.length?objs(STR,l):null;
+own("sun/security/ssl/SunX509KeyManagerImpl",{superName:EKM,methods:{["getClientAliases("+LS+PRS+")["+LS](t){return names(ksAliases(this._ks,t));},["getServerAliases("+LS+PRS+")["+LS](t){return names(ksAliases(this._ks,t));},["chooseClientAlias(["+LS+PRS+"Ljava/net/Socket;)"+LS](t){for(const x of t||[]){const l=ksAliases(this._ks,x);if(l.length)return l[0];}return null;},["chooseServerAlias("+LS+PRS+"Ljava/net/Socket;)"+LS](t){return ksAliases(this._ks,t)[0]||null;},
+["getCertificateChain("+LS+")"+CHAIN](a){const c=a==null||!this._ks?null:iv(this._ks,"getCertificateChain","("+LS+")[L"+CT+"Certificate;",[a]);return c?objs(X509,Array.from(c)):null;},["getPrivateKey("+LS+")"+PRIV](a){return a==null||!this._ks?null:iv(this._ks,"getKey","("+LS+"[C)Ljava/security/Key;",[a,null]);}}});
+const newKMF=a=>{const n=str(need(a,"algorithm"));if(!/^(?:SunX509|NewSunX509|PKIX)$/i.test(n))throw noAlg(n,"KeyManagerFactory");return{__cls:KMF,_alg:n};};
+own(KMF,{staticMethods:{["getDefaultAlgorithm()"+LS](){return"SunX509";},["getInstance("+LS+")L"+KMF+";"]:newKMF,["getInstance("+LS+LS+")L"+KMF+";"]:newKMF,["getInstance("+LS+"Ljava/security/Provider;)L"+KMF+";"]:newKMF},methods:{["getAlgorithm()"+LS](){return this._alg;},["init("+KS+"[C)V"](k){this._m={__cls:"sun/security/ssl/SunX509KeyManagerImpl",_ks:k};},["getKeyManagers()[L"+SS+"KeyManager;"](){if(!this._m)throw ise("KeyManagerFactoryImpl is not initialized");return objs(SS+"KeyManager",[this._m]);}}});
 }
 /*jdk-rest-end*/
 /*jvm-buffers-v1*/
@@ -84574,6 +85838,19 @@ rdv.setUint16(6+(subOff-infoStart),keptSub.length);
 let ro=6+(subOff-infoStart)+2;
 for(let si=0;si<keptSub.length;si++){rep.set(keptSub[si],ro);ro+=keptSub[si].length;}
 pushPatch(attrStart,attrEnd,rep);}}}
+else if(newDesc&&(aName==="MethodParameters"||aName==="RuntimeVisibleParameterAnnotations"||aName==="RuntimeInvisibleParameterAnnotations")&&buf[infoStart]>1){
+// One entry per parameter: only the last parameter, the callback info, is left.
+const n=buf[infoStart];
+let at=infoStart+1;
+for(let pi=0;pi<n-1&&at>0;pi++){
+if(aName==="MethodParameters"){at+=4;continue;}
+const c=u2(at);at+=2;
+for(let j=0;j<c&&at>0;j++)at=skipAnn(at);}
+if(at>0){
+const rep=new Uint8Array(7+attrEnd-at),rdv=new DataView(rep.buffer);
+rdv.setUint16(0,aNameIdx);rdv.setUint32(2,1+attrEnd-at);
+rep[6]=1;rep.set(buf.subarray(at,attrEnd),7);
+pushPatch(attrStart,attrEnd,rep);}}
 else if(dropSet&&aName==="RuntimeVisibleAnnotations"&&aLen>=2){
 const annCount=u2(infoStart);
 let ap=infoStart+2;
@@ -85734,7 +87011,7 @@ const tn=itgts[ti];
 if(!EM.isTable(tn)&&targets.has(tn)&&!rt.isAuthProtectedClass(tn)&&rt._classExists(tn)){
 try{rt._resolveClassNoInit(tn);}catch(_eT){}}}}
 if(_IA(itgts)&&itgts.length>0&&itgts.every(function(tn){return early.has(tn)||failedTargets.has(tn);}))continue;
-if(!cachedMap.has(icn))transform(icn,iraw);}
+if(!cachedMap.has(icn))transform(icn,iraw,true);}
 if(fullCacheable&&liveReady){
 for(const n of targets){
 if(cachedMap.has(n)||EM.isTable(n)||rt.isAuthProtectedClass(n)||early.has(n)||failedTargets.has(n))continue;
@@ -85786,8 +87063,8 @@ function wants(n){
 if(targets.has(n))return true;
 for(let i=0;i<owned.length;i++)if(n.startsWith(owned[i]))return true;
 return false;}
-/** The class file after all mixins, or the same one. */
-function transform(n,raw){
+/** The class file after all mixins, or the same one. ahead: nobody asked for the class yet. */
+function transform(n,raw,ahead){
 if(!ready||!wants(n))return raw;
 if(!targets.has(n)&&!bytesHasAscii(raw,MIXIN_ANNO_BYTES))return raw;
 if(busy.length!==0){
@@ -85821,6 +87098,9 @@ if(!inArm)scheduleSaveCache(false);}
 applied++;
 return outU8;
 }catch(x){
+// Mixin refuses an accessor that it applied to nothing: its target is absent (another mod, a part of the game that is not
+// here) or the mod's plugin turned it down. A JVM sees that only when code runs that names the class.
+if(ahead===true&&x&&x.__cls==="org/spongepowered/asm/mixin/transformer/throwables/IllegalClassLoadError")return raw;
 if(targets.has(n))failedTargets.add(n);
 dropped.push({target:n.replace(/\//g,"."),mixin:null,config:null,modId:null,reason:reasonOf(x)});
 o.say("Mixins of "+n+" failed",x);

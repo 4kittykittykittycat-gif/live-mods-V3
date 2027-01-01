@@ -3,7 +3,7 @@
     "start": 4225,
     "delete": 0,
     "insert": [
-      "private static final boolean WEB263_LAZY = \"true\".equals(System.getProperty(\"web263.lazyModels\"));\n   public static boolean web263SkipBlobShadows;\n   private @Nullable ResourceManager web263DeferredManager;\n\n   public void web263EnsureLoaded() {\n      ResourceManager manager = this.web263DeferredManager;\n      if (manager != null) {\n         this.web263DeferredManager = null;\n         this.web263LoadRenderers(manager);\n      }\n   }\n\n   public void web263Cancel() {\n      this.web263DeferredManager = null;\n   }\n   public static java.util.function.@Nullable BiConsumer<Context, Map<",
+      "private static final boolean WEB263_LAZY = \"true\".equals(System.getProperty(\"web263.lazyModels\"));\n   public static boolean web263SkipBlobShadows;\n   private @Nullable ResourceManager web263DeferredManager;\n\n   public void web263EnsureLoaded() {\n      ResourceManager manager = this.web263DeferredManager;\n      if (manager != null) {\n         // Still set, so that this loads; and through the method mods change.\n         this.onResourceManagerReload(manager);\n      }\n   }\n\n   public void web263Cancel() {\n      this.web263DeferredManager = null;\n   }\n   public static java.util.function.@Nullable BiConsumer<Context, Map<",
       {
         "copy": 1858,
         "length": 37
@@ -122,14 +122,7 @@
   {
     "start": 9419,
     "delete": 0,
-    "insert": [
-      "      if (WEB263_LAZY && this.renderers.isEmpty() && this.web263DeferredManager == null) {\n         this.web263DeferredManager = resourceManager;\n         return;\n      }\n      this.web263DeferredManager = null;\n      this.web263LoadRenderers(resourceManager);\n   }\n\n   private void web263LoadRenderers",
-      {
-        "copy": 9377,
-        "length": 41
-      },
-      "\n"
-    ]
+    "insert": "      if (WEB263_LAZY && this.renderers.isEmpty() && this.web263DeferredManager == null) {\n         this.web263DeferredManager = resourceManager;\n         return;\n      }\n      this.web263DeferredManager = null;\n"
   },
   {
     "start": 9787,
