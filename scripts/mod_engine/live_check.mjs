@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, copyFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
-import {eventEvidence, isDataOnly, loaderEvidence, logEvidence, stoppedSession, workerReady} from "./loader_evidence.mjs";
+import {dataPack, eventEvidence, isDataOnly, loaderEvidence, logEvidence, stoppedSession, workerReady} from "./loader_evidence.mjs";
 import {observeRuntime,runtimeMessage} from "./runtime_events.mjs";
 import {testPlacement} from "./placement.mjs";
 import {generatedWorld} from "./world_evidence.mjs";
@@ -949,7 +949,7 @@ try {
 			return !(result.server && Array.isArray(result.server.runs) && result.server.runs.includes(name));
 		}
 		if (report && (!report[0] || report[1] !== "active")) return true;
-		if (result.dataOnly[name]) return !result.serverPacks.includes(result.dataOnly[name]);
+		if (result.dataOnly[name]) return !result.serverPacks.some(p => p === result.dataOnly[name] || p === dataPack(name));
 		return !report;
 	});
 	Object.assign(result,logEvidence(log));

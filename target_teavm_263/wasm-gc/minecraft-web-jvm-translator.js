@@ -7342,8 +7342,14 @@ return{__cls:clsName,_val:val!==undefined?val:null,_err:err,_done:true};}
 // Use the symbolic owner even when the receiver is a subclass. A private
 // declaration is selected directly, including a call from a nestmate.
 // Keep the caller for the access check on both cache hits and misses.
+// An interface may overload a name of Object's: PreparationBarrier.wait(Object) is no Object.wait(), which an object of
+// the engine without a class of its own here would answer with nothing.
+const OBJECT_OVERLOADS=/^(?:wait(?!\((?:JI?)?\)V$)|equals(?!\(Ljava\/lang\/Object;\)Z$)|(?:notify|notifyAll|finalize)(?!\(\)V$)|clone(?!\(\)Ljava\/lang\/Object;$)|(?:hashCode|toString|getClass)\([^)])/;
 function lookupVirtualTarget(rt,cls,owner,name,desc,rName,iface,caller,key){
 const k=rName===name?key:null;
+if(iface&&cls._engSample!==undefined&&rt._engine!==null&&OBJECT_OVERLOADS.test(rName+desc)){
+const own=rt._engine.portAsks(owner,rName+desc);
+if(own!==null)return own;}
 return rt._lookupMethodHierarchy(cls,rName,desc,true,k,owner,false,iface,caller)
 ||(rName!==name&&rt._lookupMethodHierarchy(cls,name,desc,true,key,owner,false,iface,caller))
 ||(iface?rt._lookupMethodHierarchy(rt._resolveClassNoInit(owner),rName,desc,true,k,owner,false,true,caller):null)
