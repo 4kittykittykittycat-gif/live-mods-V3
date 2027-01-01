@@ -85073,7 +85073,8 @@ const wraps=new Array(nClasses);
 /** The JavaScript object for an engine object seen for the first time. */
 function wrap(ci,e){
 let f=wraps[ci];
-if(f===undefined&&rt.isAuthProtectedClass(ST[CL[ci][0]]))return guardedIn(e,ST[CL[ci][0]]);
+// Resolve gives a closed class only when it has nothing of its own, like the profile screen: a Screen to mods, no more.
+if(f===undefined&&rt.isAuthProtectedClass(ST[CL[ci][0]])&&resolve(ST[CL[ci][0]])===null)return guardedIn(e,ST[CL[ci][0]]);
 if(f===undefined){
 const c=classDef(ci);
 f=ctorOf(c);
