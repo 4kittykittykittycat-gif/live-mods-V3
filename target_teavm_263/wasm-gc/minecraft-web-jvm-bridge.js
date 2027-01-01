@@ -5046,6 +5046,7 @@ var desc=inferMethodHandleDesc(target);
 if(desc===next)return target;
 if(exact)throw rt.makeException(_JL+"invoke/WrongMethodTypeException","Expected "+desc+" got "+next);
 if(target._lastAdapter&&target._lastAdapter._descriptor===next)return target._lastAdapter;
+if(rt._varargsHandle){var spread=rt._varargsHandle(target,next);if(spread!==target)return target._lastAdapter=convertHandleType(spread,next,false);}
 var a=parseInvokeDesc(desc),b=parseInvokeDesc(next),n=a.params.length;
 if(n!==b.params.length||!handleConversion(a.ret,b.ret)||
 !a.params.every(function(d,i){return handleConversion(b.params[i],d);}))
@@ -12148,16 +12149,21 @@ if(exec&&exec._maxWorkers>0&&exec._bgFibers&&exec._bgFibers.length>=exec._maxWor
 execEnqueueBridgeTask(exec,r);
 return;}
 var d=ctx._execDepth|0;
-if(d>=4){queueScheduledTask(r,1,0,"MILLISECONDS",false);return;}
+// a pool class with beforeExecute, afterExecute or terminated of its own hears of its tasks
+var hooked=!!rt._poolHook&&rt._poolHook(exec),inFiber=false,failed=null;
+if(d>=4){queueScheduledTask(hooked?function(){execRunBridgeTask(exec,r,true);}:r,1,0,"MILLISECONDS",false);return;}
 ctx._execDepth=d+1;
 try{
+if(hooked){rt._poolHook(exec,"beforeExecute","(Ljava/lang/Thread;Ljava/lang/Runnable;)V",[rt.invokeStatic(_JL+"Thread","currentThread","()Ljava/lang/Thread;",[]),r]);}
 var bgFrame=(typeof r==="object"&&!rt.isInstanceOf(r,_JUC+"FutureTask")&&!rt.isInstanceOf(r,_JUC+"ForkJoinTask")&&typeof rt._resolveBgEntryFrame==="function")?rt._resolveBgEntryFrame(r):null;
 if(bgFrame&&typeof rt._runBgRunnable==="function"){
 if(exec&&!exec._runQueuedTask){exec._runQueuedTask=function(nr,fq){execRunBridgeTask(exec,nr,fq);};}
+inFiber=true;
 rt._runBgRunnable(r,bgFrame,exec);}
 else{invokeJavaCallback(rt,r,"run","()V",[]);}
-}catch(e){logHookErrorOnce(ctx,"Executor.execute","",e);}
-finally{ctx._execDepth=d;}}
+}catch(e){failed=e&&e.__cls?e:null;logHookErrorOnce(ctx,"Executor.execute","",e);}
+finally{ctx._execDepth=d;}
+if(hooked&&!inFiber){rt._poolAfter(exec,r,failed);}}
 var execMethods={
 execute(r){execRunBridgeTask(this,r,false);},
 submit(task,res){
