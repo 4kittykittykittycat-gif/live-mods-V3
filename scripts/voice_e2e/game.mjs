@@ -137,7 +137,7 @@ try {
 	udp = createRelay({ allow: ["127.0.0.1", "localhost"], allowPrivate: true }); await new Promise((ok) => udp.server.listen(8090, "127.0.0.1", ok));
 	if (args.includes("--check-server")) {
 		// The game reaches the server through a Wisp stream: packet = type u8, stream u32, payload; connect = TCP u8, port u16, host.
-		const ws = new WebSocket("ws://127.0.0.1:8080/socket/"); ws.binaryType = "arraybuffer"; const got = [];
+		const ws = new WebSocket("ws://127.0.0.1:8080/socket/", "socket-v1"); ws.binaryType = "arraybuffer"; const got = [];
 		await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(new Error("The relay refused the connection")); }); ws.onmessage = (m) => got.push(Buffer.from(m.data));
 		const send = (type, body) => { const b = Buffer.alloc(5 + body.length); b[0] = type; b.writeUInt32LE(1, 1); body.copy(b, 5); ws.send(b); };
 		send(1, Buffer.concat([Buffer.from([1, 25565 & 255, 25565 >> 8]), Buffer.from("127.0.0.1")]));

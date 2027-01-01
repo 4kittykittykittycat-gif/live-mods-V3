@@ -5,7 +5,7 @@
 //   node scripts/mod_engine/real_run.mjs --packs build/mod-engine-packs --ranks 1-25 --jobs 4 --out build/real
 // The stack must fit --stack-size: ulimit -s 18000 (the second form sees to it).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"; import { join, resolve } from "node:path";
-import { spawn } from "node:child_process"; import { fileURLToPath } from "node:url"; import vm from "node:vm";
+import { spawn } from "node:child_process"; import { fileURLToPath } from "node:url"; import vm from "node:vm"; import { loadData, packFiles } from "./data_load.mjs";
 
 const args = process.argv.slice(2), opt = (n, d) => { const i = args.indexOf("--" + n); return i < 0 ? d : args[i + 1]; };
 const repo = fileURLToPath(new URL("../../", import.meta.url));
@@ -76,8 +76,16 @@ function one() {
 	step("bootstrap", () => rt.invokeStatic("net/minecraft/server/Bootstrap", "bootStrap", "()V", []));
 	if (side === "client") step("client", () => client(rt));
 	let entrypoints = 0;
-	step("start", () => { entrypoints = l.start(); });
-	const r = { slug: slugs.join(","), side, entrypoints, times, ms: Math.round(performance.now() - began), failed, problems: (l && l.problems || []).map((x) => String(x).slice(0, 2000)).filter((x) => !/^Mixin: Folded side-effect-free callback/.test(x)), // that one is a note
+	const ran = () => l.mods.reduce((n, m) => n + m.ran.length, 0);
+	step("start", () => { const before = ran(); rt._engine.options.onStart(side === "server" ? 1 : 0); entrypoints = ran() - before; });
+	// What a world loads before it exists: packs, tags, registries, loot tables, recipes, advancements.
+	let data = null; const mark = logs.length;
+	if (side === "server" && !failed.length) step("data", () => {
+		data = loadData(rt, packFiles(readFileSync(join(packs, "engine-classes.zip"))));
+		if (!data.ok) throw new Error("World data: " + data.error);
+	});
+	const dataErrors = logs.slice(mark).filter((s) => /^error/.test(s) || /Couldn't (parse|load)|Failed to (parse|load)|Parsing error/.test(s)).slice(0, 60);
+	const r = { slug: slugs.join(","), side, entrypoints, data: data && { packs: data.packs, counts: Object.fromEntries(Object.entries(data.counts || {}).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).filter(([n]) => n !== "total" && n !== "minecraft"))]).filter(([, v]) => Object.keys(v).length)) }, dataErrors, times, ms: Math.round(performance.now() - began), failed, problems: (l && l.problems || []).map((x) => String(x).slice(0, 2000)).filter((x) => !/^Mixin: Folded side-effect-free callback/.test(x)), // that one is a note
 		mods: (l && l.mods || []).map((m) => ({ id: m.id, errors: m.errors.map((e) => String(e).slice(0, 3000)) })), records: (engine.records || []).map((x) => ({ id: x.id, status: x.status, reason: x.reason, needs: x.needs })),
 		mixins: mixins ? { targets: mixins.targets.size, applied: mixins.applied } : null, dropped: mixins ? JSON.parse(JSON.stringify(mixins.dropped)) : [] };
 	r.ok = !!l && !failed.length && !r.problems.length && !r.dropped.length && r.mods.every((m) => !m.errors.length);
