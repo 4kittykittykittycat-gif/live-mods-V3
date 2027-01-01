@@ -33,6 +33,7 @@ const JDK25_SYS_PROPS={
 "user.home":"/",
 "user.name":"Player",
 "joml.nounsafe":"true",
+"io.netty.noUnsafe":"true",
 "polycompose.hud.textDilate":"0",
 "java.version.date":"2025-09-16",
 "java.vendor.url":"",
@@ -597,6 +598,10 @@ const _RET0N=function(){return 0n;};
 const _RETNULL=function(){return null;};
 const _RETSTR=function(){return"";};
 const _RETTHIS=function(){return this;};
+/** Whether an error comes from a native library that is not there, as no library has its native part here. */
+function lacksNative(err){
+for(let n=0;err&&n<8;n++,err=err.cause)if(err.__cls===_JL+"UnsatisfiedLinkError")return true;
+return false;}
 function withBare(m){
 const keys=_OK(m);
 const handBare=new Set();
@@ -6316,7 +6321,7 @@ return(typeof performance!=="undefined"&&typeof performance.now==="function")?pe
 // new String(char[]), (byte[], ...), (int[], int, int) and (StringBuilder) compile to one call that returns
 // a plain string: the value is then the same kind as a literal and takes the same fast paths everywhere.
 // new String() and new String(String) still make a distinct object, since code uses them as unique markers.
-const STRING_NEW_DESCS=new Set(["([C)V","([CII)V","([III)V","([B)V","([BI)V","([BII)V","([BLjava/nio/charset/Charset;)V","([BLjava/lang/String;)V",
+const STRING_NEW_DESCS=new Set(["([C)V","([CII)V","([III)V","([B)V","([BI)V","([BII)V","([BIII)V","([BLjava/nio/charset/Charset;)V","([BLjava/lang/String;)V",
 "([BIILjava/nio/charset/Charset;)V","([BIILjava/lang/String;)V","(Ljava/lang/StringBuilder;)V","(Ljava/lang/StringBuffer;)V"]);
 function rewriteStringNews(insns,cp){
 if(!cp)return;
@@ -16576,6 +16581,32 @@ const end=_iv(d,"getTime","()J",_EA);
 return awaitCondition(this,true,Number(end-_is(_JL+"System","currentTimeMillis","()J",_EA)));}),
 "signal()V"(){signalCondition(this,false);},
 "signalAll()V"(){signalCondition(this,true);}}});
+/** Waits for a latch: 1 when it is open, 0 when the time is up. */
+const awaitLatch=function(l,ms){
+const f=lockFiber();
+if(l._count<=0){if(f)f._latchWait=null;return 1;}
+interrupted();
+const end=ms===undefined?Infinity:rt._bgVirtualNowMs+ms;
+if(f&&rt._bgNativeDepth===0){
+// The call is made again when the latch opens or the time is up.
+const w=f._latchWait&&f._latchWait.l===l?f._latchWait:(f._latchWait={l,end}),left=w.end-rt._bgVirtualNowMs;
+if(left<=0){f._latchWait=null;return 0;}
+suspendLock(f,l,Number.isFinite(left)?left:0);}
+if(!f&&!rt._bgSteppingFromMain){
+const stop=bgNowMs()+(IS_HEADLESS_JS?5000:200);
+rt._bgSteppingFromMain=true;
+try{while(l._count>0&&rt._bgVirtualNowMs<end&&bgNowMs()<stop&&rt.hasBackgroundWork())rt.stepBackgroundThreads(Math.min(25,Math.max(1,end-rt._bgVirtualNowMs)));}
+finally{rt._bgSteppingFromMain=false;}}
+if(l._count<=0)return 1;
+if(ms!==undefined&&rt._bgVirtualNowMs<end)rt._advanceSleepClock(end-rt._bgVirtualNowMs);
+return 0;};
+_reg(_JUC+"CountDownLatch",{methods:{
+"<init>(I)V"(n){if(n<0)throw _mEx(_IAE,"count < 0");this._count=n;},
+"countDown()V"(){if(this._count>0&&--this._count===0)rt._bgNotifyObject(this,true);},
+"await()V":waiting(function(){awaitLatch(this);}),
+"await(JLjava/util/concurrent/TimeUnit;)Z":waiting(function(n,u){return awaitLatch(this,lockTimeout(n,u));}),
+"getCount()J"(){return BigInt(this._count|0);},
+"toString()Ljava/lang/String;"(){return"java.util.concurrent.CountDownLatch@"+(_iv(this,"hashCode","()I",_EA)>>>0).toString(16)+"[Count = "+(this._count|0)+"]";}}});
 _reg(_JUC+"locks/Lock",{isInterface:true,methods:lockMethods});
 _reg(_JUC+"locks/ReentrantLock",{interfaces:[_JUC+"locks/Lock",_SER],methods:lockMethods});
 _reg(_JUC+"locks/ReadWriteLock",{isInterface:true,methods:{}});
@@ -18358,6 +18389,7 @@ fields:def.fields||{},
 staticFields:def.staticFields||{},
 methods,
 staticMethods:statics,
+fallbackOnly:def.fallbackOnly,
 ctor:def.ctor});};
 const regAugment=function(name,def,forceOverwrite,respectBareOverride){
 const existing=rt.nativeClasses.get(name);
@@ -21939,9 +21971,9 @@ if(this._host){const s=String(this._host);if(s.toLowerCase()==="localhost")retur
 return null;}}},false,true);
 // JNA's platform test. Mods ask it which native library to load; a page is none of the systems it knows.
 {const no=function(){return 0;},m={"is64Bit()Z"(){return 1;},"getOSType()I"(){return -1;}};
-for(const n of["Mac","Android","Linux","AIX","WindowsCE","Windows","Solaris","FreeBSD","OpenBSD","NetBSD","GNU","ARM","Intel","PPC","SPARC","MIPS","LoongArch"])m["is"+n+"()Z"]=no;
+for(const n of["Mac","Android","Linux","AIX","WindowsCE","Windows","Solaris","DragonFlyBSD","FreeBSD","OpenBSD","NetBSD","GNU","ARM","Intel","PPC","SPARC","MIPS","LoongArch"])m["is"+n+"()Z"]=no;
 for(const n of["iskFreeBSD","isX11","hasRuntimeExec"])m[n+"()Z"]=no;
-regNew("com/sun/jna/Platform",{staticMethods:m,staticFields:{RESOURCE_PREFIX:"browser",ARCH:"wasm",HAS_BUFFERS:1,HAS_AWT:0,HAS_JAWT:0,RO_FIELDS:1}});}
+regNew("com/sun/jna/Platform",{staticMethods:m,staticFields:{RESOURCE_PREFIX:"browser",ARCH:"wasm",HAS_BUFFERS:1,HAS_AWT:0,HAS_JAWT:0,RO_FIELDS:1,HAS_DLL_CALLBACKS:0,C_LIBRARY_NAME:"c",MATH_LIBRARY_NAME:"m"}});}
 /*sockets-v1*/
 // java.net / java.nio.channels sockets. A page cannot open TCP, UDP or Unix-domain sockets, so these
 // behave like a JVM whose peers refuse every connection and whose binds are denied: connect/bind throw
@@ -28709,6 +28741,7 @@ regAugment("javax/management/JMX",{staticMethods:withBare({
 "newMBeanProxy(Ljavax/management/MBeanServerConnection;Ljavax/management/ObjectName;Ljava/lang/Class;)Ljava/lang/Object;":_makeMxBeanProxy,
 "newMBeanProxy(Ljavax/management/MBeanServerConnection;Ljavax/management/ObjectName;Ljava/lang/Class;Z)Ljava/lang/Object;":_makeMxBeanProxy})},true);
 regNew("io/netty/util/internal/PlatformDependent",{
+fallbackOnly:true,
 staticMethods:withBare({
 "hasUnsafe()Z":_RET0,
 "isWindows()Z":_RET0,
@@ -28758,6 +28791,56 @@ ms["equals(Ljava/lang/Object;)Z"]=eqFn;ms.equals=eqFn;
 ms["hashCode()I"]=hcFn;ms.hashCode=hcFn;
 ms["toString()Ljava/lang/String;"]=tsFn;ms.toString=tsFn;
 _reg(nm,{fallbackOnly:true,methods:ms});}}
+/*oshi-v1*/
+// OSHI asks the system through native libraries. A page answers what the JVM itself knows, processors and memory;
+// for the rest it says what OSHI says where the system keeps something to itself: "unknown", 0 or an empty list.
+{const os="oshi/",hw=os+"hardware/",cpu=hw+"CentralProcessor",pe=os+"PlatformEnum",peD="L"+pe+";",LIST="()Ljava/util/List;",peF={},LONG="()J";
+const peArr=[["MACOS","macOS"],["LINUX","Linux"],["WINDOWS","Windows"],["SOLARIS","Solaris"],["FREEBSD","FreeBSD"],["OPENBSD","OpenBSD"],["WINDOWSCE","Windows CE"],["AIX","AIX"],["ANDROID","Android"],["GNU","GNU"],["KFREEBSD","kFreeBSD"],["NETBSD","NetBSD"],["UNKNOWN","Unknown"]]
+.map(([n,title],i)=>peF[n]={__cls:pe,_enumName:n,_ordinal:i,_title:title});
+const peOf=function(i){return i>=0&&i<12?peArr[i]:peF.UNKNOWN;};
+_reg(pe,{fallbackOnly:true,superName:_JL+"Enum",staticFields:peF,staticMethods:{
+["values()["+peD](){const r=_oa(pe,13);peArr.forEach((p,i)=>r[i]=p);return r;},
+["valueOf("+_LS+")"+peD](s){if(s==null)throw _mEx(_NPE,"Name is null");const p=peArr.find(x=>x._enumName===_js(s));if(!p)throw _mEx(_IAE,"No enum constant oshi.PlatformEnum."+_js(s));return p;},
+["getValue(I)"+peD]:peOf,["getName(I)"+_LS](i){return peOf(i)._title;}},
+methods:{["getName()"+_LS](){return this._title;}}});
+const ask=(n,d)=>_iv(_is(_JL+"Runtime","getRuntime","()Ljava/lang/Runtime;",_EA),n,d,_EA);
+const list=items=>{const l=_ni(_JU+"ArrayList",_EA);for(const x of items)_ii(l,_COL,"add",_DOZ,[x]);return l;};
+const cores=()=>Math.max(1,ask("availableProcessors","()I")|0),unknown=()=>"unknown",total=()=>BigInt(ask("maxMemory",LONG));
+const idM={};
+for(const n of["getVendor","getName","getFamily","getModel","getStepping","getProcessorID","getIdentifier","getMicroarchitecture"])idM[n+"()"+_LS]=unknown;
+_reg(cpu+"$ProcessorIdentifier",{fallbackOnly:true,methods:_OA(idM,{"isCpu64bit()Z":_RET1,"getVendorFreq()J"(){return -1n;}})});
+_reg(cpu+"$PhysicalProcessor",{fallbackOnly:true,methods:{"getPhysicalPackageNumber()I":_RET0,"getPhysicalProcessorNumber()I"(){return this._n;},"getEfficiency()I":_RET0,["getIdString()"+_LS](){return"";}}});
+_reg(cpu+"$LogicalProcessor",{fallbackOnly:true,methods:{"getProcessorNumber()I"(){return this._n;},"getPhysicalProcessorNumber()I"(){return this._n;},"getPhysicalPackageNumber()I":_RET0,"getNumaNode()I":_RET0,"getProcessorGroup()I":_RET0}});
+const each=c=>()=>list(Array.from({length:cores()},(_x,n)=>({__cls:cpu+"$"+c,_n:n})));
+_reg(cpu,{fallbackOnly:true,isInterface:true,methods:{["getProcessorIdentifier()L"+cpu+"$ProcessorIdentifier;"](){return{__cls:cpu+"$ProcessorIdentifier"};},
+"getLogicalProcessorCount()I":cores,"getPhysicalProcessorCount()I":cores,"getPhysicalPackageCount()I":_RET1,"getMaxFreq()J"(){return -1n;},
+["getPhysicalProcessors"+LIST]:each("PhysicalProcessor"),["getLogicalProcessors"+LIST]:each("LogicalProcessor")}});
+_reg(hw+"GlobalMemory",{fallbackOnly:true,isInterface:true,methods:{"getTotal()J":total,"getPageSize()J"(){return 65536n;},
+"getAvailable()J"(){return total()-BigInt(ask("totalMemory",LONG))+BigInt(ask("freeMemory",LONG));},["getPhysicalMemory"+LIST](){return list([]);}}});
+_reg(hw+"GraphicsCard",{fallbackOnly:true,isInterface:true});
+_reg(hw+"PhysicalMemory",{fallbackOnly:true});
+const halM={["getProcessor()L"+cpu+";"](){return{__cls:cpu};},["getMemory()L"+hw+"GlobalMemory;"](){return{__cls:hw+"GlobalMemory"};}};
+for(const n of["GraphicsCards","DiskStores","LogicalVolumeGroups","PowerSources","NetworkIFs","Displays","SoundCards"])halM["get"+n+LIST]=function(){return list([]);};
+_reg(hw+"HardwareAbstractionLayer",{fallbackOnly:true,isInterface:true,methods:halM});
+_reg(os+"SystemInfo",{fallbackOnly:true,methods:{"<init>()V":_NOOP,["getHardware()L"+hw+"HardwareAbstractionLayer;"](){return{__cls:hw+"HardwareAbstractionLayer"};}},
+staticMethods:{["getCurrentPlatform()"+peD](){return peF.UNKNOWN;}}});
+const KI=[1024n,1048576n,1073741824n,1099511627776n,1125899906842624n,1152921504606846976n],K=[1000n,1000000n,1000000000n,1000000000000n,1000000000000000n,1000000000000000000n];
+const units=(v,by,names,exact)=>{let i=by.length-1;while(v<by[i])i--;return(exact&&v%by[i]===0n?String(v/by[i]):(Number(v)/Number(by[i])).toFixed(1))+" "+names[i];};
+const bytesText=(v,by,names,exact)=>v===1n?"1 byte":v<by[0]?v+" bytes":units(v,by,names,exact);
+_reg(os+"util/FormatUtil",{fallbackOnly:true,staticMethods:{
+["formatBytes(J)"+_LS](v){return bytesText(BigInt(v),KI,["KiB","MiB","GiB","TiB","PiB","EiB"],true);},
+["formatBytesDecimal(J)"+_LS](v){return bytesText(BigInt(v),K,["KB","MB","GB","TB","PB","EB"],false);},
+["formatHertz(J)"+_LS](v){v=BigInt(v);return v<K[0]?v+" Hz":units(v,K,["KHz","MHz","GHz","THz","PHz","EHz"],true);}}});
+const SUP="L"+_JUF+"Supplier;",memo=function(s,ttl){
+if(s==null)throw _mEx(_NPE,null);
+let at=null,v=null;
+return{__cls:os+"util/Memoizer$Kept",__interfaces:[_JUF+"Supplier"],_get:get};
+function get(){
+const now=BigInt(_is(_JL+"System","nanoTime",LONG,_EA));
+if(at===null||ttl>=0n&&now-at>=ttl){v=_ii(s,_JUF+"Supplier","get",_DO,_EA);at=now;}
+return v;}};
+_reg(os+"util/Memoizer$Kept",{fallbackOnly:true,interfaces:[_JUF+"Supplier"],methods:{["get"+_DO](){return this._get();}}});
+_reg(os+"util/Memoizer",{fallbackOnly:true,staticMethods:{["memoize("+SUP+")"+SUP](s){return memo(s,-1n);},["memoize("+SUP+"J)"+SUP](s,ttl){return memo(s,BigInt(ttl));},"defaultExpiration()J"(){return 300000000n;}}});}
 // org/slf4j/helpers/{FormattingTuple,MessageFormatter} (fallbackOnly, SLF4J 1.7/2.0 contract)
 {const _ftCls="org/slf4j/helpers/FormattingTuple",_mfCls="org/slf4j/helpers/MessageFormatter";
 const _mkFt=function(msg,args,thr){return{__cls:_ftCls,_message:msg==null?null:_js(msg),_argArray:args||null,_throwable:thr||null};};
@@ -30091,10 +30174,267 @@ regNew("org/lwjgl/system/MathUtil",{
 staticMethods:withBare({
 "mathHasZeroByte(I)Z"(v){const u=v>>>0;return(((u-0x01010101)&(~u)&0x80808080)!==0)?1:0;},
 "mathHasZeroByte(J)Z"(v){const u=BigInt.asUintN(64,v);return(((u-0x0101010101010101n)&(~u)&0x8080808080808080n)!==0n)?1:0;},
+"mathIsPoT(I)Z"(v){return v!==0&&(v&(v-1))===0?1:0;},
+"mathRoundPoT(I)I"(v){return 1<<32-Math.clz32(v-1|0);},
+"mathHasZeroShort(I)Z"(v){const u=v>>>0;return((u-0x00010001)&~u&0x80008000)!==0?1:0;},
+"mathHasZeroShort(J)Z"(v){const u=BigInt.asUintN(64,v);return((u-0x0001000100010001n)&~u&0x8000800080008000n)!==0n?1:0;},
 "mathMultiplyHighU64(JJ)J"(x,y){return _I64((BigInt.asUintN(64,x)*BigInt.asUintN(64,y))>>64n);},
 "mathMultiplyHighS64(JJ)J"(x,y){return _I64((_I64(x)*_I64(y))>>64n);},
 "mathDivideUnsigned(JJ)J"(a,b){const bd=BigInt.asUintN(64,b);if(bd===0n)throw _mEx(_JL+"ArithmeticException","/ by zero");return _I64(BigInt.asUintN(64,a)/bd);},
 "mathRemainderUnsigned(JJ)J"(a,b){const bd=BigInt.asUintN(64,b);if(bd===0n)throw _mEx(_JL+"ArithmeticException","/ by zero");return _I64(BigInt.asUintN(64,a)%bd);}})});
+/*icu-few-v1*/
+// The few of ICU's formatters mods call, over the browser's own ICU: Intl has the same locale data.
+{const icu="com/ibm/icu/text/",LOC="Ljava/util/Locale;";
+const tag=l=>{const t=_js(_iv(l||_is(_JU+"Locale","getDefault","()"+LOC,_EA),"toLanguageTag","()"+_LS,_EA));try{return Intl.getCanonicalLocales(t)[0]||"en-US";}catch(_e){return"en-US";}};
+const NF=icu+"NumberFormat",nfMake=l=>({__cls:NF,_loc:tag(l),_min:0,_max:3,_group:true});
+const nfText=(o,v)=>{
+if(typeof v==="number"&&!Number.isFinite(v))return Number.isNaN(v)?"NaN":v<0?"-\u221e":"\u221e";
+return new Intl.NumberFormat(o._loc,{minimumFractionDigits:o._min,maximumFractionDigits:o._max,useGrouping:o._group,roundingMode:"halfEven"}).format(v);};
+const here=function(){return nfMake(null);};
+regNew(NF,{superName:"java/text/Format",methods:{
+"setMaximumFractionDigits(I)V"(n){this._max=Math.max(0,n);this._min=Math.min(this._min,this._max);},
+"setMinimumFractionDigits(I)V"(n){this._min=Math.max(0,n);this._max=Math.max(this._min,this._max);},
+"getMaximumFractionDigits()I"(){return this._max;},"getMinimumFractionDigits()I"(){return this._min;},
+"setGroupingUsed(Z)V"(v){this._group=!!v;},"isGroupingUsed()Z"(){return this._group?1:0;},
+["format(D)"+_LS](v){return nfText(this,v);},["format(J)"+_LS](v){return nfText(this,v);}},
+staticMethods:{["getInstance()L"+NF+";"]:here,["getNumberInstance()L"+NF+";"]:here,["getInstance("+LOC+")L"+NF+";"]:nfMake,["getNumberInstance("+LOC+")L"+NF+";"]:nfMake}});
+const CO=icu+"Collator",RCO=icu+"RuleBasedCollator",coMake=l=>({__cls:RCO,_loc:tag(l),_str:2,_num:false});
+const coCmp=(o,a,b)=>{
+if(!o._f)o._f=new Intl.Collator(o._loc,{numeric:o._num,sensitivity:["base","accent","variant"][Math.min(2,o._str)]});
+return Math.sign(o._f.compare(a,b));};
+regNew(CO,{interfaces:[_JU+"Comparator",_JL+"Cloneable"],staticFields:{PRIMARY:0,SECONDARY:1,TERTIARY:2,QUATERNARY:3,IDENTICAL:15},methods:{
+"setStrength(I)V"(n){if(![0,1,2,3,15].includes(n))throw _mEx(_IAE,"Incorrect comparison level.");this._str=n;this._f=null;},"getStrength()I"(){return this._str;},
+["compare("+_LS+_LS+")I"](a,b){return coCmp(this,_js(a),_js(b));},["compare("+_LO+_LO+")I"](a,b){return coCmp(this,_jts(a,_LO),_jts(b,_LO));},
+["equals("+_LS+_LS+")Z"](a,b){return coCmp(this,_js(a),_js(b))===0?1:0;}},
+staticMethods:{["getInstance()L"+CO+";"](){return coMake(null);},["getInstance("+LOC+")L"+CO+";"]:coMake}});
+regNew(RCO,{superName:CO,methods:{"setNumericCollation(Z)V"(v){this._num=!!v;this._f=null;},"getNumericCollation()Z"(){return this._num?1:0;}}});
+const DG=icu+"DateTimePatternGenerator",dgMake=l=>({__cls:DG,_loc:tag(l)});
+// "j" is the hour as the locale writes it, the one skeleton that says 12 or 24 hours. Words some put behind it are left out.
+const hour=(l,wide)=>{
+const c=new Intl.DateTimeFormat(l,{hour:"numeric"}).resolvedOptions().hourCycle,k={h23:"H",h12:"h",h24:"k",h11:"K"}[c]||"H",n=wide||k==="H"&&/^\d\d/.test(new Intl.DateTimeFormat(l,{hour:"numeric"}).format(new Date(2020,0,1,1)))?k+k:k;
+return k==="h"||k==="K"?n+"\u202fa":n;};
+regNew(DG,{methods:{["getBestPattern("+_LS+")"+_LS](s){
+const k=_js(s);
+if(k!=="j"&&k!=="jj")throw _mEx(_UOE,"No date patterns in the browser for "+k);
+return hour(this._loc,k==="jj");}},
+staticMethods:{["getInstance()L"+DG+";"](){return dgMake(null);},["getInstance("+LOC+")L"+DG+";"]:dgMake}});
+const IB="com/ibm/icu/math/BigDecimal",JB="java/math/BigDecimal",ibOf=b=>({__cls:IB,_b:b}),ROUNDS=["UP","DOWN","CEILING","FLOOR","HALF_UP","HALF_DOWN","HALF_EVEN","UNNECESSARY"],ibF={};
+ROUNDS.forEach((n,i)=>ibF["ROUND_"+n]=i);
+const ibM={
+["<init>("+_LS+")V"](t){this._b=rt.newInstance(JB,"("+_LS+")V",[t]);},"<init>(D)V"(v){this._b=rt.newInstance(JB,"(D)V",[v]);},"<init>(I)V"(v){this._b=rt.newInstance(JB,"(I)V",[v]);},"<init>(J)V"(v){this._b=rt.newInstance(JB,"(J)V",[v]);},["<init>(L"+JB+";)V"](v){this._b=v;},
+["setScale(II)L"+IB+";"](n,r){
+if(r<0||r>7)throw _mEx(_IAE,"Bad round value "+r);
+return ibOf(_iv(this._b,"setScale","(ILjava/math/RoundingMode;)L"+JB+";",[n,rt.getStatic("java/math/RoundingMode",ROUNDS[r],"Ljava/math/RoundingMode;")]));},
+["setScale(I)L"+IB+";"](n){return ibM["setScale(II)L"+IB+";"].call(this,n,7);},
+["toBigDecimal()L"+JB+";"](){return this._b;},
+["compareTo(L"+IB+";)I"](o){return _iv(this._b,"compareTo","(L"+JB+";)I",[o._b]);},
+["equals"+_DOZ](o){return o&&o.__cls===IB&&_iv(this._b,"equals",_DOZ,[o._b])?1:0;}};
+for(const[n,d]of[["floatValue","()F"],["doubleValue","()D"],["intValue","()I"],["longValue","()J"],["scale","()I"],["signum","()I"],["hashCode","()I"],["toString","()"+_LS]])ibM[n+d]=function(){return _iv(this._b,n,d,_EA);};
+for(const n of["add","subtract","multiply"])ibM[n+"(L"+IB+";)L"+IB+";"]=function(o){return ibOf(_iv(this._b,n,"(L"+JB+";)L"+JB+";",[o._b]));};
+regNew(IB,{superName:_JL+"Number",interfaces:[_CMP,_SER],staticFields:ibF,methods:ibM});
+/** A message pattern as ICU reads it: text, {0}, {name}, number, plural, selectordinal, select and choice. An apostrophe
+    quotes only in front of a brace (or of # and | where these mean something); two are one. */
+const mfParse=(p,at,deep,mark)=>{
+const out=[];let t="",i=at;
+const text=()=>{if(t)out.push(t);t="";};
+for(;i<p.length;i++){
+const c=p[i];
+if(c==="'"){
+if(p[i+1]==="'"){t+="'";i++;continue;}
+if(i+1<p.length&&("{}"+mark).includes(p[i+1])){
+for(i++;i<p.length;i++){if(p[i]!=="'"){t+=p[i];continue;}if(p[i+1]==="'"){t+="'";i++;continue;}break;}
+continue;}
+t+=c;
+}else if(c==="{"){text();const r=mfArg(p,i+1);out.push(r.part);i=r.end;}
+else if(c==="}"&&deep)break;
+else if(c==="|"&&mark==="|")break;
+else if(c==="#"&&mark==="#"){text();out.push({hash:true});}
+else t+=c;}
+text();
+return{parts:out,end:i};};
+const bad=m=>_mEx(_IAE,m);
+const mfArg=(p,at)=>{
+const end=p.slice(at).search(/[,}]/);
+if(end<0)throw bad("Unmatched '{' braces in message \""+p+"\"");
+const name=p.slice(at,at+end).trim();
+let i=at+end;
+if(!/^[^\s{}',#|]+$/.test(name))throw bad("Bad argument syntax: [at pattern index "+at+"] \""+p.slice(at,at+20)+"\"");
+if(p[i]==="}")return{part:{name,src:p.slice(at-1,i+1)},end:i};
+const m=/^\s*([A-Za-z]+)\s*/.exec(p.slice(i+1));
+if(!m)throw bad("Bad argument syntax: [at pattern index "+at+"] \""+p.slice(at,at+20)+"\"");
+const type=m[1].toLowerCase(),part={name,type,style:"",cases:[],offset:0};
+i+=1+m[0].length;
+if(type==="choice"){
+i++;
+for(;;){
+const q=/^\s*(-?\u221e|[-+]?[\d.]+(?:[eE][-+]?\d+)?)\s*([#<\u2264])/.exec(p.slice(i));
+if(!q)throw bad("Bad choice pattern syntax: [at pattern index "+i+"]");
+const r=mfParse(p,i+q[0].length,true,"|");
+part.cases.push({from:q[1].endsWith("\u221e")?(q[1][0]==="-"?-Infinity:Infinity):Number(q[1]),open:q[2]==="<",parts:r.parts});
+i=r.end;
+if(p[i]==="|"){i++;continue;}
+break;}
+}else if(type==="plural"||type==="select"||type==="selectordinal"){
+i++;
+const off=/^\s*offset:\s*(\d+)/.exec(p.slice(i));
+if(off&&type!=="select"){part.offset=Number(off[1]);i+=off[0].length;}
+for(let q;(q=/^\s*([^\s{}]+)\s*\{/.exec(p.slice(i)));){const r=mfParse(p,i+q[0].length,true,type==="select"?"":"#");if(p[r.end]!=="}")throw bad("Unmatched '{' braces in message \""+p+"\"");part.cases.push({key:q[1],parts:r.parts});i=r.end+1;}
+if(!part.cases.some(c=>c.key==="other"))throw bad("Missing 'other' keyword in plural/select pattern in \""+p+"\"");
+i+=/^\s*/.exec(p.slice(i))[0].length;
+}else if(p[i]===","){let d=0,from=i+1;for(i++;i<p.length&&(d||p[i]!=="}");i++)d+=p[i]==="{"?1:p[i]==="}"?-1:0;part.style=p.slice(from,i).trim();}
+if(p[i]!=="}")throw bad("Unmatched '{' braces in message \""+p+"\"");
+return{part,end:i};};
+const isNum=v=>typeof v==="number"||typeof v==="bigint"||v!=null&&v.__cls&&_iio(v,_JL+"Number");
+const numOf=v=>typeof v==="number"||typeof v==="bigint"?v:/^java\/lang\/(Long|Integer|Short|Byte)$/.test(v.__cls)?_iv(v,"longValue","()J",_EA):_iv(v,"doubleValue","()D",_EA);
+const mfRun=(parts,arg,loc,hash)=>{
+let out="";
+const num=(v,o)=>nfText({_loc:loc,_min:0,_max:3,_group:true,...o},v);
+for(const p of parts){
+if(typeof p==="string"){out+=p;continue;}
+if(p.hash){out+=num(hash);continue;}
+const a=arg(p.name);
+if(a===undefined){out+="{"+p.name+"}";continue;}
+if(a===null){out+="null";continue;}
+if(!p.type){out+=isNum(a)?num(numOf(a)):_jts(a,_LO);continue;}
+if(p.type==="select"){const k=_jts(a,_LO);out+=mfRun((p.cases.find(c=>c.key===k)||p.cases.find(c=>c.key==="other")).parts,arg,loc,hash);continue;}
+if(p.type==="number"||p.type==="choice"||p.type.startsWith("plural")||p.type==="selectordinal"){
+if(!isNum(a))throw bad("'"+_jts(a,_LO)+"' is not a Number");
+const v=numOf(a),n=Number(v);
+if(p.type==="choice"){let c=p.cases[0];for(const o of p.cases)if(o.open?n>o.from:n>=o.from)c=o;else break;out+=mfRun(c.parts,arg,loc,hash);}
+else if(p.type==="number"){
+if(!p.style)out+=num(v);else if(p.style==="integer")out+=num(v,{_max:0});else if(p.style==="percent")out+=num(n*100,{_max:0})+"%";
+else out+=_js(_iv(rt.newInstance("java/text/DecimalFormat","("+_LS+")V",[p.style]),"format","(D)"+_LS,[n]));}
+else{const r=n-p.offset,rule=new Intl.PluralRules(loc,{type:p.type==="plural"?"cardinal":"ordinal"}).select(r);
+out+=mfRun((p.cases.find(c=>c.key[0]==="="&&Number(c.key.slice(1))===n)||p.cases.find(c=>c.key===rule)||p.cases.find(c=>c.key==="other")).parts,arg,loc,r);}
+continue;}
+throw _mEx(_UOE,"No "+p.type+" formats in the browser's messages");}
+return out;};
+regNew(icu+"MessageFormat",{superName:"java/text/Format",staticMethods:{
+["format("+_LS+"["+_LO+")"+_LS](p,args){
+const{parts}=mfParse(_js(p),0,false,"");
+return mfRun(parts,n=>/^\d+$/.test(n)&&args&&Number(n)<args.length?(args[Number(n)]===undefined?null:args[Number(n)]):undefined,tag(null),0);}}});}
+/*sdl-few-v1*/
+// What mods ask SDL about beside the window: its version, and gamepads, of which a page's SDL sees none.
+{const sdl="org/lwjgl/sdl/",num=(a,b,c)=>a*1000000+b*1000+c,ver=num(3,4,14),none=function(){return null;},p0=function(){return 0n;};
+regNew(sdl+"SDLVersion",{staticFields:{SDL_MAJOR_VERSION:3,SDL_MINOR_VERSION:4,SDL_MICRO_VERSION:14,SDL_VERSION:ver},staticMethods:withBare({
+"SDL_GetVersion()I"(){return ver;},"SDL_VERSIONNUM(III)I":num,["SDL_GetRevision()"+_LS](){return"";},
+"SDL_VERSIONNUM_MAJOR(I)I"(v){return v/1000000|0;},"SDL_VERSIONNUM_MINOR(I)I"(v){return(v/1000|0)%1000;},"SDL_VERSIONNUM_MICRO(I)I"(v){return v%1000;},
+"SDL_VERSION_ATLEAST(III)Z"(a,b,c){return ver>=num(a,b,c)?1:0;}})});
+regNew(sdl+"SDLGamepad",{staticMethods:withBare({
+"SDL_HasGamepad()Z":_RET0,"SDL_GetGamepads()Ljava/nio/IntBuffer;"(){return _is("org/lwjgl/BufferUtils","createIntBuffer","(I)Ljava/nio/IntBuffer;",[0]);},
+"SDL_OpenGamepad(I)J":p0,"SDL_CloseGamepad(J)V":_NOOP,["SDL_GetGamepadName(J)"+_LS]:none,["SDL_GetGamepadNameForID(I)"+_LS]:none,
+"SDL_GetGamepadTypeForID(I)I":_RET0,"SDL_GetGamepadType(J)I":_RET0,"SDL_GetGamepadAxis(JI)S":_RET0,"SDL_GetGamepadButton(JI)Z":_RET0,"SDL_GetGamepadButtonLabel(JI)I":_RET0,"SDL_GamepadConnected(J)Z":_RET0})});}
+/*stb-image-write-v1*/
+// stb_image_write: PNG, BMP, TGA and JPEG files of 1 to 4 channels, to a path or in pieces to a callback.
+{const STB="org/lwjgl/stb/",MEM="org/lwjgl/system/MemoryUtil",BB="Ljava/nio/ByteBuffer;",CS="Ljava/lang/CharSequence;",CB=STB+"STBIWriteCallback",CBI=CB+"I";
+let flip=false,nextCb=0x5b1c0000n;
+const callbacks=new Map(),at=b=>rt._buffers.bytesOf(b,b._pos,b._limit-b._pos);
+const raw=(p,n)=>at(_is(MEM,"memByteBuffer","(JI)"+BB,[p,n]));
+const join=parts=>{let n=0;for(const p of parts)n+=p.length;const o=new Uint8Array(n);n=0;for(const p of parts){o.set(p,n);n+=p.length;}return o;};
+const be=v=>[v>>>24,v>>>16&255,v>>>8&255,v&255],le=v=>[v&255,v>>>8&255,v>>>16&255,v>>>24],le2=v=>[v&255,v>>>8&255];
+const rowsOf=(d,w,h,c,stride)=>Array.from({length:h},(_x,y)=>{const o=(flip?h-1-y:y)*stride;return d.subarray(o,o+w*c);});
+const deflate=u8=>{
+const D=_JU+"zip/Deflater",z=_ni(D,_EA),arr=rt._newPrimitiveArray(8,u8.length),out=rt._newPrimitiveArray(8,65536),parts=[];
+arr.set(u8);
+_iv(z,"setInput","([B)V",[arr]);_iv(z,"finish","()V",_EA);
+while(!_iv(z,"finished","()Z",_EA)){const n=_iv(z,"deflate","([B)I",[out]);parts.push(Uint8Array.from(out.subarray(0,n)));}
+_iv(z,"end","()V",_EA);
+return join(parts);};
+const crc=(a)=>{const c=_ni(_JU+"zip/CRC32",_EA),b=rt._newPrimitiveArray(8,a.length);b.set(a);_iv(c,"update","([B)V",[b]);return Number(BigInt.asUintN(32,BigInt(_iv(c,"getValue","()J",_EA))));};
+const chunk=(type,data)=>{const body=join([Uint8Array.from(type,x=>x.charCodeAt(0)),data]);return join([be(data.length),body,be(crc(body))]);};
+const png=(w,h,c,d,stride)=>{
+const px=new Uint8Array((w*c+1)*h);
+// Every row takes the filter with the smallest sum, as stb picks it.
+rowsOf(d,w,h,c,stride||w*c).forEach((row,y,rows)=>{
+const up=y?rows[y-1]:null,o=y*(w*c+1);
+let best=Infinity,line=null,kind=0;
+for(let f=0;f<5;f++){
+const t=new Uint8Array(w*c);let sum=0;
+for(let i=0;i<t.length;i++){
+const a=i>=c?row[i-c]:0,b=up?up[i]:0,q=i>=c&&up?up[i-c]:0;
+let p=0;
+if(f===1)p=a;else if(f===2)p=b;else if(f===3)p=a+b>>1;else if(f===4){const e=a+b-q,pa=Math.abs(e-a),pb=Math.abs(e-b),pc=Math.abs(e-q);p=pa<=pb&&pa<=pc?a:pb<=pc?b:q;}
+t[i]=row[i]-p;sum+=Math.abs(t[i]<<24>>24);}
+if(sum<best){best=sum;line=t;kind=f;}}
+px[o]=kind;px.set(line,o+1);});
+return join([[137,80,78,71,13,10,26,10],chunk("IHDR",Uint8Array.from([...be(w),...be(h),8,[0,0,4,2,6][c],0,0,0])),chunk("IDAT",deflate(px)),chunk("IEND",new Uint8Array(0))]);};
+/** Blue first, rows from the bottom; grey as it is or spread over three. */
+const bgr=(rows,w,c,out,gray)=>rows.map(row=>{const o=new Uint8Array(w*out);for(let x=0;x<w;x++){const i=x*c,k=x*out,g=c<3;
+if(gray){o[k]=row[i];if(c===2)o[k+1]=row[i+1];}else{o[k]=row[g?i:i+2];o[k+1]=row[g?i:i+1];o[k+2]=row[i];if(out===4)o[k+3]=row[i+3];}}return o;});
+const bmp=(w,h,c,d)=>{
+const rows=rowsOf(d,w,h,c,w*c).reverse(),pad=-w*3&3;
+if(c!==4)return join([[66,77],le(54+(w*3+pad)*h),le(0),le(54),le(40),le(w),le(h),le2(1),le2(24),new Uint8Array(24),...bgr(rows,w,c,3,false).flatMap(r=>[r,new Uint8Array(pad)])]);
+return join([[66,77],le(122+w*h*4),le(0),le(122),le(108),le(w),le(h),le2(1),le2(32),le(3),new Uint8Array(20),le(0xff0000),le(0xff00),le(0xff),le(0xff000000),new Uint8Array(52),...bgr(rows,w,c,4,false)]);};
+const tga=(w,h,c,d)=>{const gray=c<3,alpha=c===2||c===4,out=(gray?1:3)+(alpha?1:0);
+return join([[0,0,gray?3:2,0,0,0,0,0,0,0,0,0],le2(w),le2(h),[out*8,alpha?8:0],...bgr(rowsOf(d,w,h,c,w*c).reverse(),w,c,out,gray)]);};
+// Baseline JPEG with the tables of the standard's annex K, scaled by the quality.
+const ZZ=[0,1,8,16,9,2,3,10,17,24,32,25,18,11,4,5,12,19,26,33,40,48,41,34,27,20,13,6,7,14,21,28,35,42,49,56,57,50,43,36,29,22,15,23,30,37,44,51,58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63];
+const QY=[16,11,10,16,24,40,51,61,12,12,14,19,26,58,60,55,14,13,16,24,40,57,69,56,14,17,22,29,51,87,80,62,18,22,37,56,68,109,103,77,24,35,55,64,81,104,113,92,49,64,78,87,103,121,120,101,72,92,95,98,112,100,103,99];
+const QC=[17,18,24,47,99,99,99,99,18,21,26,66,99,99,99,99,24,26,56,99,99,99,99,99,47,66,99,99,99,99,99,99,...new Array(32).fill(99)];
+const hx=s=>Uint8Array.from(s.match(/../g),x=>parseInt(x,16)),dcV=[0,1,2,3,4,5,6,7,8,9,10,11];
+const HT=[[[0,1,5,1,1,1,1,1,1,0,0,0,0,0,0,0],dcV],[[0,2,1,3,3,2,4,3,5,5,4,4,0,0,1,125],hx("01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9fa")],
+[[0,3,1,1,1,1,1,1,1,1,1,0,0,0,0,0],dcV],[[0,2,1,2,4,4,3,4,7,5,4,4,0,1,2,119],hx("000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9fa")]];
+const codes=([bits,vals])=>{const m=[];let code=0,k=0;for(let l=1;l<=16;l++){for(let i=0;i<bits[l-1];i++)m[vals[k++]]=[code++,l];code<<=1;}return m;};
+const cos=Array.from({length:64},(_x,i)=>Math.cos(((i&7)*2+1)*(i>>3)*Math.PI/16)*((i>>3)===0?Math.SQRT1_2:1)/2);
+const jpg=(w,h,c,d,quality)=>{
+const q=Math.min(100,Math.max(1,quality||90)),sc=q<50?5000/q|0:200-q*2,qt=[QY,QC].map(t=>t.map(v=>Math.min(255,Math.max(1,(v*sc+50)/100|0)))),huff=HT.map(codes),body=[];
+let acc=0,have=0;
+const put=(v,n)=>{for(let i=n-1;i>=0;i--){acc=acc<<1|v>>i&1;if(++have===8){body.push(acc);if(acc===255)body.push(0);acc=have=0;}}};
+const value=v=>{const a=Math.abs(v),n=32-Math.clz32(a);return[v<0?v+(1<<n)-1:v,n];};
+const rows=rowsOf(d,w,h,c,w*c),last=[0,0,0],block=new Float64Array(64),tmp=new Float64Array(64),g=c<3;
+for(let by=0;by<h;by+=8)for(let bx=0;bx<w;bx+=8)for(let k=0;k<3;k++){
+for(let i=0;i<64;i++){
+const row=rows[Math.min(h-1,by+(i>>3))],p=Math.min(w-1,bx+(i&7))*c,R=row[p],G=row[g?p:p+1],B=row[g?p:p+2];
+block[i]=k===0?.299*R+.587*G+.114*B-128:k===1?-.168736*R-.331264*G+.5*B:.5*R-.418688*G-.081312*B;}
+for(let y=0;y<8;y++)for(let u=0;u<8;u++){let s=0;for(let x=0;x<8;x++)s+=block[y*8+x]*cos[u*8+x];tmp[y*8+u]=s;}
+const z=ZZ.map(i=>{let s=0;for(let y=0;y<8;y++)s+=tmp[y*8+(i&7)]*cos[(i>>3)*8+y];return Math.round(s/qt[k?1:0][i]);});
+const t=k?2:0,[dv,dn]=value(z[0]-last[k]);
+last[k]=z[0];
+put(...huff[t][dn]);put(dv,dn);
+let end=63,run=0;
+while(end>0&&z[end]===0)end--;
+for(let i=1;i<=end;i++){
+if(z[i]===0){run++;continue;}
+for(;run>15;run-=16)put(...huff[t+1][0xf0]);
+const[v,n]=value(z[i]);
+put(...huff[t+1][run<<4|n]);put(v,n);run=0;}
+if(end<63)put(...huff[t+1][0]);}
+if(have)put((1<<8-have)-1,8-have);
+const seg=(m,...p)=>{const b=join(p);return[[255,m,b.length+2>>8,b.length+2&255],b];};
+return join([[255,216],...seg(0xe0,[74,70,73,70,0,1,1,0,0,1,0,1,0,0]),...seg(0xdb,[0],ZZ.map(i=>qt[0][i]),[1],ZZ.map(i=>qt[1][i])),
+...seg(0xc0,[8,h>>8,h&255,w>>8,w&255,3,1,0x11,0,2,0x11,1,3,0x11,1]),...seg(0xc4,...HT.flatMap(([b,v],i)=>[[[0,0x10,1,0x11][i]],b,v])),...seg(0xda,[3,1,0,2,0x11,3,0x11,0,63,0]),body,[255,217]]);};
+const KINDS={png,bmp,tga,jpg},args={png:"I",bmp:"",tga:"",jpg:"I"};
+const made=(kind,w,h,c,bytes,x)=>w<1||h<1||c<1||c>4?null:KINDS[kind](w,h,c,bytes,x);
+const size=(kind,w,h,c,x)=>kind==="png"&&x?x*(h-1)+w*c:w*h*c;
+const save=(path,out)=>{
+if(!out)return 0;
+const a=rt._newPrimitiveArray(8,out.length);a.set(out);
+try{_is("java/nio/file/Files","write","(Ljava/nio/file/Path;[B[Ljava/nio/file/OpenOption;)Ljava/nio/file/Path;",[_is("java/nio/file/Path","of","("+_LS+"["+_LS+")Ljava/nio/file/Path;",[path,_oa(_STR,0)]),a,_oa("java/nio/file/OpenOption",0)]);return 1;}
+catch(e){if(e&&e.__cls&&_iio(e,_JI+"IOException"))return 0;throw e;}};
+const call=(f,user,out)=>{
+if(!out||!f)return 0;
+const b=_is(MEM,"memAlloc","(I)"+BB,[out.length]);
+rt._buffers.putBytes(b,0,out);
+try{_ii(f,CBI,"invoke","(JJI)V",[user,_is(MEM,"memAddress","("+BB+")J",[b]),out.length]);}
+finally{_is(MEM,"memFree","("+BB+")V",[b]);}
+return 1;};
+const utf=b=>_is(MEM,"memUTF8","("+BB+")"+_LS,[b]),st={
+"stbi_flip_vertically_on_write(Z)V"(v){flip=!!v;},"nstbi_flip_vertically_on_write(I)V"(v){flip=v!==0;}};
+for(const k of Object.keys(KINDS)){
+const X=args[k],n="stbi_write_"+k;
+st[n+"("+CS+"III"+BB+X+")Z"]=function(p,w,h,c,d,x){return save(_jts(p,_LO),made(k,w,h,c,at(d),x));};
+st[n+"("+BB+"III"+BB+X+")Z"]=function(p,w,h,c,d,x){return save(utf(p),made(k,w,h,c,at(d),x));};
+st["n"+n+"(JIIIJ"+X+")I"]=function(p,w,h,c,d,x){return save(_is(MEM,"memUTF8","(J)"+_LS,[p]),made(k,w,h,c,raw(d,size(k,w,h,c,x)),x));};
+st[n+"_to_func(L"+CBI+";JIII"+BB+X+")"+(k==="jpg"?"I":"Z")]=function(f,u,w,h,c,d,x){return call(f,u,made(k,w,h,c,at(d),x));};
+st["n"+n+"_to_func(JJIIIJ"+X+")I"]=function(f,u,w,h,c,d,x){return call(callbacks.get(BigInt(f)),u,made(k,w,h,c,raw(d,size(k,w,h,c,x)),x));};}
+regNew(STB+"STBImageWrite",{staticMethods:st});
+regNew(CBI,{isInterface:true});
+const mkCb=function(f){if(_iio(f,CB))return f;const o=_ni(CB,_EA);o._f=f;return o;},data=function(p,n){return _is(MEM,"memByteBuffer","(JI)"+BB,[p,n]);},byAddr=function(p){return callbacks.get(BigInt(p))||null;};
+regNew(CB,{interfaces:[CBI,_JL+"AutoCloseable"],methods:{
+"<init>()V"(){this._addr=nextCb;nextCb+=16n;callbacks.set(this._addr,this);},
+"address()J"(){return this._addr;},"free()V"(){callbacks.delete(this._addr);},"close()V"(){callbacks.delete(this._addr);},
+"invoke(JJI)V"(u,d,n){_ii(this._f,CBI,"invoke","(JJI)V",[u,d,n]);}},
+staticMethods:{["create(J)L"+CB+";"]:byAddr,["createSafe(J)L"+CB+";"]:byAddr,["create(L"+CBI+";)L"+CB+";"]:mkCb,["getData(JI)"+BB]:data}});}
 {
 let _stbiLastErr=null,_stbiFlip=false;
 const _stbiSetInt=function(buf,val){if(buf!=null)_iv(buf,"put","(II)Ljava/nio/IntBuffer;",[0,val|0]);};
@@ -30131,6 +30471,13 @@ if(img!=null){try{_iv(img,"close","()V",_EA);}catch(_c){}}}};
 regNew("org/lwjgl/stb/STBImage",{
 staticMethods:withBare({
 "stbi_load_from_memory(Ljava/nio/ByteBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;I)Ljava/nio/ByteBuffer;"(buf,x,y,comp,req){return _stbiLoad(buf,x,y,comp,req);},
+"stbi_load(Ljava/lang/CharSequence;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;I)Ljava/nio/ByteBuffer;"(path,x,y,comp,req){
+let file;
+try{file=_is("java/nio/file/Files","readAllBytes","(Ljava/nio/file/Path;)[B",[_is("java/nio/file/Path","of","("+_LS+"["+_LS+")Ljava/nio/file/Path;",[_jts(path,_LO),_oa(_STR,0)])]);}
+catch(e){if(!(e&&e.__cls&&_iio(e,_JI+"IOException")))throw e;_stbiLastErr="can't fopen";return null;}
+const b=_is("org/lwjgl/system/MemoryUtil","memAlloc","(I)Ljava/nio/ByteBuffer;",[file.length]);
+rt._buffers.putBytes(b,0,file);
+try{return _stbiLoad(b,x,y,comp,req);}finally{_is("org/lwjgl/system/MemoryUtil","memFree","(Ljava/nio/ByteBuffer;)V",[b]);}},
 "stbi_info_from_memory(Ljava/nio/ByteBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;)Z"(buf,x,y,comp){
 if(buf==null){_stbiLastErr="null buffer";return 0;}
 let img=null;
@@ -31348,40 +31695,104 @@ if(lvl==null)return;
 const n=String(rt.invokeVirtual(lvl,"name",_DS,_EA)).toLowerCase();
 if(n!=="off")_iv(this,/^(trace|debug|warn|error|fatal)$/.test(n)?n:"info",d,a);};};
 const log4jExtraMethods=withBare({
-"getName()Ljava/lang/String;"(){return this._logName||"mod";},
-"getLevel()Lorg/apache/logging/log4j/Level;"(){return this._level||log4jInfoLvl;},
+"getName()Ljava/lang/String;"(){return this._logFull||this._logName||"";},
+"getLevel()Lorg/apache/logging/log4j/Level;"(){const l=_logCfgOf(this);return l._level||log4jInfoLvl;},
 "isEnabled(Lorg/apache/logging/log4j/Level;)Z":_RET1,
 ...Object.fromEntries(["Ljava/lang/String;","Ljava/lang/Object;","Ljava/lang/String;Ljava/lang/Object;","Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;","Ljava/lang/String;[Ljava/lang/Object;","Ljava/lang/String;Ljava/lang/Throwable;"]
-.map(function(d){return["log(Lorg/apache/logging/log4j/Level;"+d+")V",logAt("("+d+")V")];}))});
+.map(function(d){return["log(Lorg/apache/logging/log4j/Level;"+d+")V",logAt("("+d+")V")];})),
+"isEnabled(Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/Marker;)Z":_RET1});
 if(log4jIfaceCls){
 _reg(_OL+"Logger",{methods:log4jExtraMethods});}
+/*log4j-core-v1*/
+// The part of log4j's core that mods reach into: logger configurations by name with a level, filters and appenders
+// of their own, as log4j 2.26 walks them. The console stands for the root logger's appenders. Until a mod changes
+// something a line goes straight to it.
+const _flt=_OL+"core/Filter",_fres=_flt+"$Result",_aflt=_OL+"core/filter/AbstractFilter",_mflt=_OL+"core/filter/MarkerFilter",_app=_OL+"core/Appender",_lev="Lorg/apache/logging/log4j/Level;",_mrk="Lorg/apache/logging/log4j/Marker;";
+const _slc=_OL+"spi/LoggerContext",_clc=_OL+"core/LoggerContext",_cfg=_OL+"core/config/Configuration",_lcfg=_OL+"core/config/LoggerConfig",_clog=_OL+"core/Logger",_lev0=_OL+"core/LogEvent",_msgI=_OL+"message/Message";
+const _mkLCfg=function(nm,parent){return{__cls:_lcfg,_name:nm,_level:null,_filters:[],_appenders:[],_additive:true,_parent:parent||null};};
+const _rootLCfg=_mkLCfg("",null),_logCfgs=new Map([["",_rootLCfg]]);
+_rootLCfg._level=log4jInfoLvl;
+const _sharedLogCfg={__cls:_cfg,_name:"Default",_filters:[]};
+const _sharedLogCtx={__cls:_clc,_name:"Default",_config:_sharedLogCfg};
+let _logChanged=false;
+/** The configuration that counts for a logger: its own, or the one of the nearest name above. */
+const _logCfgFor=function(name){
+for(let n=name;n;n=n.slice(0,Math.max(0,n.lastIndexOf("."))))if(_logCfgs.has(n))return _logCfgs.get(n);
+return _rootLCfg;};
+const _logNameOf=function(l){const n=l&&(l._logFull||l._logName)||"";return n;};
+const _logCfgOf=function(l){return _logCfgFor(_logNameOf(l));};
+const _ownLogCfg=function(name){
+let c=_logCfgs.get(name);
+if(!c){
+c=_mkLCfg(name,_logCfgFor(name));
+_logCfgs.set(name,c);
+for(const o of _logCfgs.values())if(o!==c&&o._parent===c._parent&&o._name.startsWith(name+"."))o._parent=c;}
+return c;};
+const _setLogLevel=function(name,l){if(l){_logChanged=true;_ownLogCfg(name)._level=l;}};
+const _filterList={
+"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(f){_logChanged=true;this._filters.push(f);}},
+"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){const i=this._filters.indexOf(f);if(i>=0)this._filters.splice(i,1);}};
+const _appMap=function(list){const m=_ni(_LHM,_EA);for(const a of list)_ii(m,_MAP,"put",_DOOO,[_appName(a),a]);return m;};
+const _appName=function(a){return _ii(a,_app,"getName","()"+_LS,_EA);};
+const _denies=function(r){return r!=null&&r._enumName==="DENY";};
+const _eventDenied=function(list,ev){for(const f of list.slice()){const r=_ii(f,_flt,"filter","(L"+_lev0+";)L"+_fres+";",[ev]);if(_denies(r))return true;if(r&&r._enumName==="ACCEPT")return false;}return false;};
+const _l4jLevel=function(nm){return _is(_OL+"Level","toLevel","("+_LS+_lev+")"+_lev,[nm,log4jInfoLvl]);};
+/** Whether the console gets a line, after the filters, the levels and the appenders mods have put in. */
+rt._logGate=function(level,logger,msg,rest,marker){
+if(!_logChanged)return true;
+try{
+const name=_logNameOf(logger),lvl=_l4jLevel(level),cfg=_logCfgFor(name);
+const mk=marker&&!_iio(marker,_OL+"Marker")?_is(_OL+"MarkerManager","getMarker","("+_LS+")"+_mrk,[_ii(marker,"org/slf4j/Marker","getName","()"+_LS,_EA)]):marker;
+const message=rt._logMessage?rt._logMessage(msg,rest):null;
+for(const f of _sharedLogCfg._filters.slice()){
+const r=_ii(f,_flt,"filter","(L"+_clog+";"+_lev+_mrk+"L"+_msgI+";Ljava/lang/Throwable;)L"+_fres+";",[logger,lvl,mk,message,null]);
+if(_denies(r))return false;
+if(r&&r._enumName==="ACCEPT")break;}
+let own=cfg;
+while(own._parent&&!own._level)own=own._parent;
+// Without a level a mod set, the page's console shows everything.
+if(own!==_rootLCfg&&own._level&&lvl._intLevel>own._level._intLevel)return false;
+const th=message&&_ii(message,_msgI,"getThrowable","()Ljava/lang/Throwable;",_EA)||null;
+const ev={__cls:_OL+"core/impl/Log4jLogEvent",_loggerName:name,_marker:mk||null,_level:lvl,_message:message,_thrown:th,_timeMillis:Date.now(),
+_thread:_iv(_is(_JL+"Thread","currentThread","()Ljava/lang/Thread;",_EA),"getName","()"+_LS,_EA)};
+for(let c=cfg;c;c=c._parent){
+if(_eventDenied(c._filters,ev))return false;
+for(const a of c._appenders.slice()){
+if(a.level&&lvl._intLevel>a.level._intLevel||a.filter&&_eventDenied([a.filter],ev))continue;
+_ii(a.app,_app,"append","(L"+_lev0+";)V",[ev]);}
+if(!c._additive)return false;}
+}catch(e){
+if(e&&(e.__bgYield||e.__jvmStepLimit))throw e;
+// log4j reports what a filter or an appender throws and goes on.
+if(typeof console!=="undefined")console.warn("[log4j] "+(e&&e.__cls?rt._formatThrowable(e):e&&e.stack||e));}
+return true;};
 const coreLoggerMethods=_OA(
 {},
 (log4jIfaceCls&&log4jIfaceCls.methods)?log4jIfaceCls.methods:{},
 log4jExtraMethods,
 withBare({
-"setLevel(Lorg/apache/logging/log4j/Level;)V"(lvl){if(lvl)this._level=lvl;},
-"addAppender(Lorg/apache/logging/log4j/core/Appender;)V":_noopLog,
-"removeAppender(Lorg/apache/logging/log4j/core/Appender;)V":_noopLog,
-"getAppenders()Ljava/util/Map;"(){return _ni(_LHM,_EA);},
-"isAdditive()Z":_RET1,
-"setAdditive(Z)V":_noopLog}));
-_reg(_OL+"core/Logger",{
-interfaces:[_OL+"Logger"],
+"setLevel(Lorg/apache/logging/log4j/Level;)V"(l){_setLogLevel(_logNameOf(this),l);},
+"addAppender(Lorg/apache/logging/log4j/core/Appender;)V"(a){_logChanged=true;_ownLogCfg(_logNameOf(this))._appenders.push({app:a,level:null,filter:null});},
+"removeAppender(Lorg/apache/logging/log4j/core/Appender;)V"(a){const c=_logCfgOf(this);c._appenders=c._appenders.filter(x=>x.app!==a);},
+"getAppenders()Ljava/util/Map;"(){return _appMap(_logCfgOf(this)._appenders.map(x=>x.app));},
+"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(f){_logChanged=true;_ownLogCfg(_logNameOf(this))._filters.push(f);}},
+"getContext()Lorg/apache/logging/log4j/core/LoggerContext;"(){return _sharedLogCtx;},
+"get()Lorg/apache/logging/log4j/core/config/LoggerConfig;"(){return _logCfgOf(this);},
+"isAdditive()Z"(){return _logCfgOf(this)._additive?1:0;},
+"setAdditive(Z)V"(v){_logChanged=true;_ownLogCfg(_logNameOf(this))._additive=!!v;}}));
+_reg(_clog,{
+interfaces:[_OL+"spi/ExtendedLogger",_OL+"Logger"],
 methods:coreLoggerMethods});
-const makeCoreLogger=function(arg){
-let n="mod";
+const makeCoreLogger=function(arg,factory){
+if(arg&&typeof arg==="object"&&arg.__cls&&_iio(arg,_OL+"message/MessageFactory")){factory=arg;arg=null;}
+const l={__cls:_clog,_logName:"mod"};
+if(factory&&typeof factory==="object")l._msgFactory=factory;
 if(arg!=null){
-if(typeof arg==="string")n=arg;
-else if(arg._internalName||arg._name)n=String(arg._internalName||arg._name).split("/").pop();
-else n=String(arg);}
-return{__cls:_OL+"core/Logger",_logName:n,_level:log4jInfoLvl};};
-// Log4j2 Filter$Result, MarkerFilter, LoggerContext, Configuration (fallbackOnly: true)
-{const _flt=_OL+"core/Filter",_fres=_flt+"$Result",_aflt=_OL+"core/filter/AbstractFilter",_mflt=_OL+"core/filter/MarkerFilter";
-const _slc=_OL+"spi/LoggerContext",_clc=_OL+"core/LoggerContext",_cfg=_OL+"core/config/Configuration",_lcfg=_OL+"core/config/LoggerConfig";
-const _frSf={},_frNm=["ACCEPT","NEUTRAL","DENY"];
-const _frArr=_frNm.map(function(nm,i){return(_frSf[nm]={__cls:_fres,_enumName:nm,_ordinal:i});});
-if(!rt.nativeClasses.has(_fres)){
+if(typeof arg==="string")l._logName=arg;
+else if(arg._internalName||arg._name){const n=String(arg._internalName||arg._name);l._logName=n.split("/").pop();l._logFull=n.replace(/[/$]/g,".");}
+else l._logName=_jts(arg,_LO);}
+return l;};
+const _frSf={},_frArr=["ACCEPT","NEUTRAL","DENY"].map(function(nm,i){return(_frSf[nm]={__cls:_fres,_enumName:nm,_ordinal:i});});
 const _frTo1=function(n){return n==null?null:(_frSf[_js(n).toUpperCase()]||null);};
 const _frTo2=function(n,d){const r=_frTo1(n);return r||d;};
 const _frSt={
@@ -31390,59 +31801,106 @@ const _frSt={
 "toResult(Ljava/lang/String;)Lorg/apache/logging/log4j/core/Filter$Result;":_frTo1,
 "toResult(Ljava/lang/String;Lorg/apache/logging/log4j/core/Filter$Result;)Lorg/apache/logging/log4j/core/Filter$Result;":_frTo2,
 toResult(n,d){return arguments.length>=2?_frTo2(n,d):_frTo1(n);}};
-_reg(_fres,{fallbackOnly:true,superName:_JL+"Enum",interfaces:[_CMP,_SER],staticFields:_frSf,staticMethods:_frSt,methods:_frSt});}
-if(!rt.nativeClasses.has(_flt)){
-_reg(_flt,{fallbackOnly:true,isInterface:true,methods:withBare({
+_reg(_fres,{fallbackOnly:true,superName:_JL+"Enum",interfaces:[_CMP,_SER],staticFields:_frSf,staticMethods:_frSt,methods:_frSt});
+_reg(_flt,{fallbackOnly:true,isInterface:true});
+const _flGet=withBare({
 "getOnMatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMatch||_frSf.NEUTRAL;},
-"getOnMismatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMismatch||_frSf.DENY;}})});}
-if(!rt.nativeClasses.has(_aflt)){
-_reg(_aflt,{fallbackOnly:true,interfaces:[_flt],methods:withBare({
+"getOnMismatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMismatch||_frSf.DENY;},
+"start()V":_NOOP,"stop()V":_NOOP,"initialize()V":_NOOP,"isStarted()Z":_RET1,"isStopped()Z":_RET0});
+_reg(_aflt,{fallbackOnly:true,interfaces:[_flt],methods:_OA({
 "<init>()V"(){this._onMatch=_frSf.NEUTRAL;this._onMismatch=_frSf.DENY;},
 "<init>(Lorg/apache/logging/log4j/core/Filter$Result;Lorg/apache/logging/log4j/core/Filter$Result;)V"(m,mm){this._onMatch=m||_frSf.NEUTRAL;this._onMismatch=mm||_frSf.DENY;},
-"getOnMatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMatch||_frSf.NEUTRAL;},
-"getOnMismatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMismatch||_frSf.DENY;}})});}
-if(!rt.nativeClasses.has(_mflt)){
-const _mkMf=function(marker,onM,onMm){return{__cls:_mflt,_marker:marker==null?"":_js(marker),_onMatch:onM||_frSf.NEUTRAL,_onMismatch:onMm||_frSf.DENY};};
-const _mfSt=withBare({"createFilter(Ljava/lang/String;Lorg/apache/logging/log4j/core/Filter$Result;Lorg/apache/logging/log4j/core/Filter$Result;)Lorg/apache/logging/log4j/core/filter/MarkerFilter;":_mkMf});
-_reg(_mflt,{fallbackOnly:true,superName:_aflt,interfaces:[_flt],staticMethods:_mfSt,methods:_mfSt});}
-const _mkLCfg=function(nm){return{__cls:_lcfg,_name:nm||"",_level:log4jInfoLvl,_filters:[]};};
-if(!rt.nativeClasses.has(_lcfg)){
-_reg(_lcfg,{fallbackOnly:true,methods:withBare({
-"getName()Ljava/lang/String;"(){return this._name||"";},
-"getLevel()Lorg/apache/logging/log4j/Level;"(){return this._level||log4jInfoLvl;},
-"setLevel(Lorg/apache/logging/log4j/Level;)V"(l){if(l)this._level=l;},
-"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(f){if(!this._filters)this._filters=[];this._filters.push(f);}},
-"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(this._filters){const i=this._filters.indexOf(f);if(i>=0)this._filters.splice(i,1);}},
-"addAppender(Lorg/apache/logging/log4j/core/Appender;Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/core/Filter;)V":_noopLog,
-"removeAppender(Ljava/lang/String;)V":_noopLog})});}
-const _rootLCfg=_mkLCfg("");
-const _sharedLogCfg={__cls:_cfg,_name:"default",_filters:[],_root:_rootLCfg};
-if(!rt.nativeClasses.has(_cfg)){
-_reg(_cfg,{fallbackOnly:true,isInterface:true,methods:withBare({
-"getName()Ljava/lang/String;"(){return this._name||"default";},
-"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(f){if(!this._filters)this._filters=[];this._filters.push(f);}},
-"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(this._filters){const i=this._filters.indexOf(f);if(i>=0)this._filters.splice(i,1);}},
-"getRootLogger()Lorg/apache/logging/log4j/core/config/LoggerConfig;"(){return this._root||_rootLCfg;},
-"getLoggerConfig(Ljava/lang/String;)Lorg/apache/logging/log4j/core/config/LoggerConfig;"(nm){return nm?_mkLCfg(_js(nm)):_rootLCfg;},
-"getLoggers()Ljava/util/Map;"(){return _ni(_LHM,_EA);},
-"getAppenders()Ljava/util/Map;"(){return _ni(_LHM,_EA);}})});}
-if(!rt.nativeClasses.has(_slc)){
+filter(){return _frSf.NEUTRAL;}},_flGet)});
+const _mfSt=withBare({"createFilter(Ljava/lang/String;Lorg/apache/logging/log4j/core/Filter$Result;Lorg/apache/logging/log4j/core/Filter$Result;)Lorg/apache/logging/log4j/core/filter/MarkerFilter;"(nm,onM,onMm){
+return{__cls:_mflt,_marker:nm==null?"":_js(nm),_onMatch:onM||_frSf.NEUTRAL,_onMismatch:onMm||_frSf.DENY};}});
+_reg(_mflt,{fallbackOnly:true,superName:_aflt,staticMethods:_mfSt,methods:{
+filter(a,_l,m){
+const mk=arguments.length===1?_ii(a,_lev0,"getMarker","()"+_mrk,_EA):m;
+return mk&&_ii(mk,_OL+"Marker","isInstanceOf","("+_LS+")Z",[this._marker])?this._onMatch:this._onMismatch;}}});
+_reg(_app,{fallbackOnly:true,isInterface:true});
+_reg(_OL+"core/config/AppenderRef",{fallbackOnly:true,methods:withBare({"getRef()Ljava/lang/String;"(){return this._ref;}})});
+_reg(_lcfg,{fallbackOnly:true,methods:withBare(_OA({
+"getName()Ljava/lang/String;"(){return this._name;},
+"getLevel()Lorg/apache/logging/log4j/Level;"(){for(let c=this;c;c=c._parent)if(c._level)return c._level;return log4jInfoLvl;},
+"setLevel(Lorg/apache/logging/log4j/Level;)V"(l){_logChanged=true;this._level=l;},
+"getParent()Lorg/apache/logging/log4j/core/config/LoggerConfig;"(){return this._parent;},
+"isAdditive()Z"(){return this._additive?1:0;},
+"setAdditive(Z)V"(v){_logChanged=true;this._additive=!!v;},
+"getAppenders()Ljava/util/Map;"(){return _appMap(this._appenders.map(x=>x.app));},
+"getAppenderRefs()Ljava/util/List;"(){const l=_ni(_JU+"ArrayList",_EA);for(const x of this._appenders)_ii(l,_COL,"add",_DOZ,[{__cls:_OL+"core/config/AppenderRef",_ref:_appName(x.app)}]);return l;},
+"addAppender(Lorg/apache/logging/log4j/core/Appender;Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/core/Filter;)V"(app,level,filter){_logChanged=true;this._appenders.push({app,level,filter});},
+"removeAppender(Ljava/lang/String;)V"(n){this._appenders=this._appenders.filter(x=>_appName(x.app)!==n);}},_filterList))});
+const _cfgM=withBare(_OA({
+"getName()Ljava/lang/String;"(){return this._name;},
+"getRootLogger()Lorg/apache/logging/log4j/core/config/LoggerConfig;"(){return _rootLCfg;},
+"getLoggerConfig(Ljava/lang/String;)Lorg/apache/logging/log4j/core/config/LoggerConfig;"(nm){return _logCfgFor(nm==null?"":_js(nm));},
+"getLoggers()Ljava/util/Map;"(){const m=_ni(_LHM,_EA);for(const[n,c]of _logCfgs)_ii(m,_MAP,"put",_DOOO,[n,c]);return m;},
+"addLogger(Ljava/lang/String;Lorg/apache/logging/log4j/core/config/LoggerConfig;)V"(n,c){_logChanged=true;const own=_ownLogCfg(_js(n));c._parent=own._parent;_logCfgs.set(own._name,c);},
+"getAppenders()Ljava/util/Map;"(){const all=[];for(const c of _logCfgs.values())for(const a of c._appenders)if(!all.includes(a.app))all.push(a.app);return _appMap(all);},
+"getStrSubstitutor()Lorg/apache/logging/log4j/core/lookup/StrSubstitutor;"(){return this._sub||(this._sub=_ni(_OL+"core/lookup/StrSubstitutor",_EA));}},_filterList));
+_reg(_cfg,{fallbackOnly:true,isInterface:true,methods:_cfgM});
 _reg(_slc,{fallbackOnly:true,isInterface:true,methods:withBare({
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/spi/ExtendedLogger;"(n){return makeCoreLogger(n);},
-"hasLogger(Ljava/lang/String;)Z":_RET1})});}
-const _sharedLogCtx={__cls:_clc,_name:"Default",_config:_sharedLogCfg};
-if(!rt.nativeClasses.has(_clc)){
-_reg(_clc,{fallbackOnly:true,interfaces:[_slc],methods:withBare({
-"getName()Ljava/lang/String;"(){return this._name||"Default";},
+"hasLogger(Ljava/lang/String;)Z":_RET1})});
+const _clcM=withBare({
+"getName()Ljava/lang/String;"(){return this._name;},
+"start()V":_NOOP,"stop()V":_NOOP,"close()V":_NOOP,"reconfigure()V":_NOOP,
 "isStarted()Z":_RET1,
-"getConfiguration()Lorg/apache/logging/log4j/core/config/Configuration;"(){return this._config||_sharedLogCfg;},
-"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){const c=this._config||_sharedLogCfg;if(c)_ii(c,_cfg,"addFilter","(Lorg/apache/logging/log4j/core/Filter;)V",[f]);},
-"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){const c=this._config||_sharedLogCfg;if(c)_ii(c,_cfg,"removeFilter","(Lorg/apache/logging/log4j/core/Filter;)V",[f]);},
-"updateLoggers()V":_noopLog,
-"updateLoggers(Lorg/apache/logging/log4j/core/config/Configuration;)V"(c){if(c)this._config=c;},
+"getConfiguration()Lorg/apache/logging/log4j/core/config/Configuration;"(){return _sharedLogCfg;},
+"getRootLogger()Lorg/apache/logging/log4j/core/Logger;"(){return makeCoreLogger("");},
+"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){_filterList["addFilter(Lorg/apache/logging/log4j/core/Filter;)V"].call(_sharedLogCfg,f);},
+"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){_filterList["removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"].call(_sharedLogCfg,f);},
+"updateLoggers()V":_NOOP,
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/core/Logger;"(n){return makeCoreLogger(n);},
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/spi/ExtendedLogger;"(n){return makeCoreLogger(n);},
-"hasLogger(Ljava/lang/String;)Z":_RET1})});}
+"hasLogger(Ljava/lang/String;)Z":_RET1});
+_reg(_clc,{fallbackOnly:true,interfaces:[_slc],methods:_clcM});
+const _cfgrLevel=function(l,lv){
+_setLogLevel(typeof l==="string"?l:_logNameOf(l),lv);return typeof l==="string"?undefined:l;};
+_reg(_OL+"core/config/Configurator",{fallbackOnly:true,staticMethods:{
+initialize(){return _sharedLogCtx;},reconfigure:_NOOP,shutdown:_NOOP,
+setLevel(a,b){
+if(a&&a.__cls&&_iio(a,_MAP)){const it=_ii(_ii(a,_MAP,"entrySet","()Ljava/util/Set;",_EA),_ITB,"iterator",_DIT,_EA);
+while(_ii(it,_ITR,"hasNext","()Z",_EA)){const e=_ii(it,_ITR,"next",_DO,_EA);_cfgrLevel(_js(_ii(e,_JU+"Map$Entry","getKey",_DO,_EA)),_ii(e,_JU+"Map$Entry","getValue",_DO,_EA));}
+return;}
+if(a&&a._internalName)a=String(a._internalName).replace(/[/$]/g,".");
+return _cfgrLevel(a,typeof b==="string"?_l4jLevel(b):b);},
+setAllLevels(n,l){n=_js(n);_setLogLevel(n,l);for(const[k,c]of _logCfgs)if(k.startsWith(n))c._level=l;},
+setRootLevel(l){if(l)_rootLCfg._level=l;}}});
+/** ${name} and ${name:-default} from a lookup, as log4j's StrSubstitutor fills them in; "$${" stays a plain "${". */
+const _l4jSubst=function(sub,text){
+let out="",i=0;
+for(;;){
+const at=text.indexOf("${",i);
+if(at<0)return out+text.slice(i);
+if(at>0&&text[at-1]==="$"){out+=text.slice(i,at-1)+"${";i=at+2;continue;}
+let depth=1,end=at+2;
+for(;end<text.length&&depth;end++)if(text[end]==="}")depth--;else if(text.startsWith("${",end)){depth++;end++;}
+if(depth)return out+text.slice(i);
+const body=_l4jSubst(sub,text.slice(at+2,end-1)),cut=body.indexOf(":-"),name=cut<0?body:body.slice(0,cut);
+let v=sub._resolver?_ii(sub._resolver,_OL+"core/lookup/StrLookup","lookup","("+_LS+")"+_LS,[name]):null;
+if(v==null&&cut>=0)v=body.slice(cut+2);
+out+=text.slice(i,at)+(v==null?text.slice(at,end):_js(v));
+i=end;}};
+const _slu=_OL+"core/lookup/StrLookup",_ssb=_OL+"core/lookup/StrSubstitutor",_mlu=_OL+"core/lookup/MapLookup";
+_reg(_slu,{fallbackOnly:true,isInterface:true});
+_reg(_mlu,{fallbackOnly:true,interfaces:[_slu],methods:{
+"<init>()V"(){this._m=null;},
+"<init>(Ljava/util/Map;)V"(m){this._m=m;},
+"lookup(Ljava/lang/String;)Ljava/lang/String;"(k){return k==null||!this._m?null:_ii(this._m,_MAP,"get",_DOO,[k]);},
+"lookup(Lorg/apache/logging/log4j/core/LogEvent;Ljava/lang/String;)Ljava/lang/String;"(_e,k){return k==null||!this._m?null:_ii(this._m,_MAP,"get",_DOO,[k]);}}});
+const _ssbRep=function(s){return s==null?null:_l4jSubst(this,_js(s));};
+_reg(_ssb,{fallbackOnly:true,methods:{
+"<init>()V"(){this._resolver=null;},
+"<init>(Ljava/util/Map;)V"(m){this._resolver=rt.newInstance(_mlu,"(Ljava/util/Map;)V",[m]);},
+"<init>(Lorg/apache/logging/log4j/core/lookup/StrLookup;)V"(r){this._resolver=r;},
+getVariableResolver(){return this._resolver;},
+setVariableResolver(r){this._resolver=r;},
+"replace(Ljava/lang/String;)Ljava/lang/String;":_ssbRep,
+"replace(Lorg/apache/logging/log4j/core/LogEvent;Ljava/lang/String;)Ljava/lang/String;"(_e,s){return _ssbRep.call(this,s);}}});
+_reg(_OL+"core/util/Integers",{fallbackOnly:true,staticMethods:withBare({
+"parseInt(Ljava/lang/String;I)I"(s,d){return s==null||!_js(s).trim()?d:_is(_JL+"Integer","parseInt","("+_LS+")I",[_js(s).trim()]);},
+"parseInt(Ljava/lang/String;)I"(s){return s==null||!_js(s).trim()?0:_is(_JL+"Integer","parseInt","("+_LS+")I",[_js(s).trim()]);}})});
 if(!rt.nativeClasses.has(_OL+"spi/ExtendedLogger")){
 _reg(_OL+"spi/ExtendedLogger",{fallbackOnly:true,isInterface:true,interfaces:[_OL+"Logger"]});}
 if(!rt.nativeClasses.has(_OL+"spi/LoggerContextFactory")){
@@ -31450,7 +31908,7 @@ _reg(_OL+"spi/LoggerContextFactory",{fallbackOnly:true,isInterface:true,methods:
 "isClassLoaderDependent()Z":_RET0,
 "getContext(Ljava/lang/String;Ljava/lang/ClassLoader;Ljava/lang/Object;Z)Lorg/apache/logging/log4j/spi/LoggerContext;"(){return _sharedLogCtx;},
 "getContext(Ljava/lang/String;Ljava/lang/ClassLoader;Ljava/lang/Object;ZLjava/net/URI;Ljava/lang/String;)Lorg/apache/logging/log4j/spi/LoggerContext;"(){return _sharedLogCtx;},
-"removeContext(Lorg/apache/logging/log4j/spi/LoggerContext;)V":_noopLog})});}
+"removeContext(Lorg/apache/logging/log4j/spi/LoggerContext;)V":_NOOP})});}
 const _sharedLogFactory={__cls:_OL+"spi/LoggerContextFactory",__interfaces:[_OL+"spi/LoggerContextFactory"]};
 if(!rt.nativeClasses.has(_OL+"spi/LoggerAdapter")){
 _reg(_OL+"spi/LoggerAdapter",{fallbackOnly:true,isInterface:true,interfaces:[_JI+"Closeable"]});}
@@ -31480,7 +31938,7 @@ const lmStatics={
 "getLogger()Lorg/apache/logging/log4j/Logger;"(){return makeCoreLogger("mod");},
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/Logger;"(n){return makeCoreLogger(n);},
 "getLogger(Ljava/lang/Class;)Lorg/apache/logging/log4j/Logger;"(c){return makeCoreLogger(c);},
-"getRootLogger()Lorg/apache/logging/log4j/Logger;"(){return makeCoreLogger("root");},
+"getRootLogger()Lorg/apache/logging/log4j/Logger;"(){return makeCoreLogger("");},
 "getFormatterLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/Logger;"(n){return makeCoreLogger(n);},
 "getFormatterLogger(Ljava/lang/Class;)Lorg/apache/logging/log4j/Logger;"(c){return makeCoreLogger(c);},
 "getFactory()Lorg/apache/logging/log4j/spi/LoggerContextFactory;"(){return _sharedLogFactory;},
@@ -31488,10 +31946,11 @@ const lmStatics={
 "getContext":_getCtx,
 "getContext()Lorg/apache/logging/log4j/spi/LoggerContext;":_getCtx,
 "getContext(Z)Lorg/apache/logging/log4j/spi/LoggerContext;":_getCtx,
-"getContext(Ljava/lang/ClassLoader;Z)Lorg/apache/logging/log4j/spi/LoggerContext;":_getCtx};
+"getContext(Ljava/lang/ClassLoader;Z)Lorg/apache/logging/log4j/spi/LoggerContext;":_getCtx,
+"shutdown()V":_NOOP,"shutdown(Z)V":_NOOP};
 _reg(_OL+"LogManager",{
 staticMethods:lmStatics,
-methods:lmStatics});}}
+methods:lmStatics});}
 if(!rt.nativeClasses.has(_OL+"util/Strings")){
 const log4jStringsStatics={
 "isEmpty(Ljava/lang/CharSequence;)Z"(cs){return(cs==null||String(cs).length===0)?1:0;},
@@ -31503,16 +31962,36 @@ staticFields:{EMPTY:""},
 staticMethods:log4jStringsStatics,
 methods:log4jStringsStatics});}
 if(!rt.nativeClasses.has(_OL+"MarkerManager")){
+const mkI=_OL+"Marker",markers=new Map();
 const makeMarker=function(name){
-return{__cls:_OL+"Marker",_name:name!=null?String(name):""};};
-_reg(_OL+"Marker",{
+if(name==null)throw _mEx(_IAE,"Marker name cannot be null.");
+const n=_js(name);
+if(!markers.has(n))markers.set(n,{__cls:mkI,_name:n,_up:[]});
+return markers.get(n);};
+const isMarker=function(m,n){return m._name===n||m._up.some(p=>isMarker(p,n));};
+_reg(mkI,{
 isInterface:true,
+interfaces:[_SER],
 methods:{
 "getName()Ljava/lang/String;"(){return this._name||"";},
-"toString()Ljava/lang/String;"(){return this._name||"";}}});
+"addParents([Lorg/apache/logging/log4j/Marker;)Lorg/apache/logging/log4j/Marker;"(ps){
+if(ps==null)throw _mEx(_IAE,"A parent marker must be specified");
+for(const p of Array.from(ps))if(!this._up.includes(p)&&!isMarker(p,this._name))this._up.push(p);
+return this;},
+"setParents([Lorg/apache/logging/log4j/Marker;)Lorg/apache/logging/log4j/Marker;"(ps){this._up=ps==null?[]:Array.from(ps);return this;},
+"getParents()[Lorg/apache/logging/log4j/Marker;"(){if(!this._up.length)return null;const a=_oa(mkI,this._up.length);this._up.forEach((p,i)=>a[i]=p);return a;},
+"hasParents()Z"(){return this._up.length?1:0;},
+"remove(Lorg/apache/logging/log4j/Marker;)Z"(p){const i=this._up.indexOf(p);if(i<0)return 0;this._up.splice(i,1);return 1;},
+"isInstanceOf(Lorg/apache/logging/log4j/Marker;)Z"(m){if(m==null)throw _mEx(_IAE,"A marker parameter is required");return isMarker(this,m._name)?1:0;},
+"isInstanceOf(Ljava/lang/String;)Z"(n){if(n==null)throw _mEx(_IAE,"A marker name is required");return isMarker(this,_js(n))?1:0;},
+"equals(Ljava/lang/Object;)Z"(o){return o!=null&&o.__cls===mkI&&o._name===this._name?1:0;},
+"hashCode()I"(){return javaStringHashCode(this._name);},
+"toString()Ljava/lang/String;"(){return this._up.length?this._name+"[ "+this._up.map(p=>_jts(p,_LO)).join(", ")+" ]":this._name;}}});
 const mmStatics={
 "getMarker(Ljava/lang/String;)Lorg/apache/logging/log4j/Marker;":makeMarker,
-"getMarker":makeMarker};
+"getMarker":makeMarker,
+"exists(Ljava/lang/String;)Z"(n){return n!=null&&markers.has(_js(n))?1:0;},
+"clear()V"(){markers.clear();}};
 _reg(_OL+"MarkerManager",{
 staticMethods:mmStatics,
 methods:mmStatics});}
@@ -41009,18 +41488,18 @@ _reg(_JU+"StringJoiner",{
 methods:withBare({
 "<init>(Ljava/lang/CharSequence;)V"(delim){
 if(delim==null)throw _mEx(_NPE,"The delimiter must not be null");
-this._delim=_js(delim);this._prefix="";this._suffix="";this._parts=[];this._emptyVal=null;},
+this._delim=_jts(delim,_LO);this._prefix="";this._suffix="";this._parts=[];this._emptyVal=null;},
 "<init>(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;)V"(delim,pfx,sfx){
 if(pfx==null)throw _mEx(_NPE,"The prefix must not be null");
 if(delim==null)throw _mEx(_NPE,"The delimiter must not be null");
 if(sfx==null)throw _mEx(_NPE,"The suffix must not be null");
-this._delim=_js(delim);this._prefix=_js(pfx);this._suffix=_js(sfx);this._parts=[];this._emptyVal=null;},
+this._delim=_jts(delim,_LO);this._prefix=_jts(pfx,_LO);this._suffix=_jts(sfx,_LO);this._parts=[];this._emptyVal=null;},
 "setEmptyValue(Ljava/lang/CharSequence;)Ljava/util/StringJoiner;"(ev){
 if(ev==null)throw _mEx(_NPE,"The empty value must not be null");
-this._emptyVal=_js(ev);return this;},
+this._emptyVal=_jts(ev,_LO);return this;},
 "add(Ljava/lang/CharSequence;)Ljava/util/StringJoiner;"(el){
 if(!this._parts)this._parts=[];
-this._parts.push(el==null?"null":_js(el));return this;},
+this._parts.push(el==null?"null":_jts(el,_LO));return this;},
 "merge(Ljava/util/StringJoiner;)Ljava/util/StringJoiner;"(other){
 if(other==null)throw _mEx(_NPE,null);
 if(other._parts&&other._parts.length>0){
@@ -54812,7 +55291,7 @@ delete cls.methodDefs["<clinit>()V"];}
 cls.initState=2;
 }catch(err){
 _CH.sd=savedSd;
-if(cls._fromMcPack&&!cls._restoredInit&&!(err&&(err.__jvmStepLimit||err.__bgYield))){
+if(cls._fromMcPack&&!cls._restoredInit&&!(err&&(err.__jvmStepLimit||err.__bgYield))&&!lacksNative(err)){
 // A vanilla static initializer that trips over a missing facade member keeps whatever it set;
 // failing the class would break every mod that touches it, which the stub it replaces never did.
 cls.initState=2;
@@ -76561,6 +77040,26 @@ fresh(SQV,AMVC,[SQCOL,COL,ITB],bare(sqvM));
 fresh(TS,AST,[...SQALL,CLN,SER],withBare(Object.assign(kTS,tsM)));
 fresh(SLM,AM,[CNMAP,CMAP,NMAP,SMAP,SQMAP,MAP,CLN,SER],withBare(Object.assign(kSLM,slM)));
 fresh(SLSM,AM,[CNMAP,CMAP,NMAP,SMAP,SQMAP,MAP,SER],bare(smM));
+// The ends of a SequencedMap that has no answer of its own, as LinkedHashMap: from its entrySet, as the interface's
+// default methods do. The entry is a copy that takes no value.
+const KVH="jdk/internal/util/NullableKeyValueHolder";
+rt.registerNativeClass(KVH,{interfaces:[ENT],methods:withBare({
+["getKey"+DO](){return this._k;},["getValue"+DO](){return this._v;},
+["setValue"+DOO](){throw ex(JL+"UnsupportedOperationException","not supported");},
+["equals"+DOZ](o){return isEnt(o)&&oeq(this._k,entK(o))&&oeq(this._v,entV(o))?1:0;},
+["hashCode"+DI](){return hashOf(this._k)^hashOf(this._v);},
+["toString()L"+STR+";"](){return sOf(this._k)+"="+sOf(this._v);}})});
+const mapEnd=(m,last,poll)=>{
+const es=ii(iv(m,"entrySet",DSET,[]),ITB,"iterator",DIT);
+if(!hasNx(es))return null;
+let e=nextOf(es);
+while(last&&hasNx(es))e=nextOf(es);
+const r={__cls:KVH,_k:entK(e),_v:entV(e)};
+if(poll)ii(es,ITER,"remove",DV);
+return r;};
+rt.registerNativeClass(SQMAP,{isInterface:true,methods:{
+["firstEntry"+DENT](){return mapEnd(this,false,false);},["lastEntry"+DENT](){return mapEnd(this,true,false);},
+["pollFirstEntry"+DENT](){return mapEnd(this,false,true);},["pollLastEntry"+DENT](){return mapEnd(this,true,true);}}});
 fresh(SLKS,AST,SQALL,bare(slKsM));
 fresh(SLVS,AC,[COL,ITB],bare(slValsM));
 fresh(SLES,AST,[SET,COL,ITB],bare(slEsM));
@@ -79880,7 +80379,10 @@ return name.startsWith("net/minecraft/")||name.startsWith("com/mojang/")&&!name.
 /** Takes out the stand-ins that went in for classes the pack's own files serve. */
 function dropStandIns(){
 const names=[];
-for(const name of int.nativeClasses.keys())if(ownFile(name)&&int.nativeClasses.get(name).engine!==true)names.push(name);
+for(const name of int.nativeClasses.keys()){
+const c=int.nativeClasses.get(name);
+// Netty outside the engine is the library's own, but for the classes the bridge has to replace.
+if(c.engine!==true&&(ownFile(name)||c.fallbackOnly&&opts.keepStandIns!==true&&name.startsWith("io/netty/")&&hasFile(name)))names.push(name);}
 for(const name of names)int.nativeClasses.delete(name);
 if(names.length&&typeof rt._invalidateCaches==="function")rt._invalidateCaches();
 return names.length;}
@@ -81124,7 +81626,11 @@ c._engInit=c.methodDefs["<clinit>()V"]||null;
 delete c.methodDefs["<clinit>()V"];
 // What a JDK class above does is done by the engine's own copy of it.
 const up=c.superName;
-if(up&&up.startsWith(ENGINE_PORT)&&!classNo.has(up)){
+if(up==="io/netty/buffer/AbstractByteBufAllocator"){
+// The port's allocators have no pools: what makes a buffer is a default method of its interface.
+c.superName=_OBJ;
+if(!c.interfaces.includes("io/netty/buffer/ByteBufAllocator"))c.interfaces.push("io/netty/buffer/ByteBufAllocator");
+}else if(up&&up.startsWith(ENGINE_PORT)&&!classNo.has(up)){
 // A class of the port nobody here knows: the engine answers what its objects are.
 c.superName=_OBJ;
 c._engSample=null;
@@ -81151,6 +81657,17 @@ else if((ms[i+3]&5)===1&&(access&(ACC_STATIC|ACC_PRIVATE))===0&&(CL[ci][2]&0x200
 // inEventLoop()): the engine's objects answer it themselves; a mod's class keeps the default it was made with.
 c.methodDefs[k]={name:ST[ms[i]],descriptor:ST[ms[i+1]],accessFlags:access,code:null};
 (c._engAsked||(c._engAsked=new Set())).add(k);}}
+// The port's buffers are in one piece. Composite ones are the library's own class, over parts that may be the port's.
+if(c.name==="io/netty/buffer/ByteBufAllocator"){
+const T="Lio/netty/buffer/CompositeByteBuf;",D="(Lio/netty/buffer/ByteBufAllocator;ZI)V";
+for(const n of["compositeBuffer","compositeHeapBuffer","compositeDirectBuffer"])for(const d of["()","(I)"]){
+c.methodDefs[n+d+T]={name:n,descriptor:d+T,accessFlags:ACC_PUBLIC,code:null};
+answer(c.name,n+d+T,function(r,self,max){return r.newInstance("io/netty/buffer/CompositeByteBuf",D,[self,0,max===undefined?16:max]);});}}
+// The port's clipboard takes a string, the raw call the address of one.
+if(c.name==="org/lwjgl/sdl/SDLClipboard"){
+const k="nSDL_SetClipboardText(J)Z";
+if(!c.methodDefs[k])c.methodDefs[k]={name:"nSDL_SetClipboardText",descriptor:"(J)Z",accessFlags:ACC_PUBLIC|ACC_STATIC,code:null};
+answer(c.name,k,function(r,p){return r.invokeStatic(c.name,"SDL_SetClipboardText","(Ljava/lang/CharSequence;)Z",[r.invokeStatic("org/lwjgl/system/MemoryUtil","memUTF8","(J)Ljava/lang/String;",[p])]);});}
 // The engine owns SDL's mouse and surface classes. Keep their real input,
 // memory and window methods, and route image cursors to the browser encoder.
 if(c.name==="org/lwjgl/sdl/SDLMouse"&&rt.__bridgeCtx){
@@ -83582,12 +84099,12 @@ n++;}
 faces(u,0);
 u=u.superName?rt._resolveClassNoInit(u.superName):null;}
 if(n>0)rt._invalidateCaches(false);}
-/** A method of an engine class that such objects reach: on them it runs here. */
-function hereOr(c,md,fn){
+/** A method of an engine class that such objects reach: on them it runs here. always: on any object but the engine's own. */
+function hereOr(c,md,fn,always){
 let local=null;
 const run=function(r,a){
 const self=a[0];
-if(self!=null&&self.__only===true){
+if(self!=null&&(self.__only===true||always===true&&(self.__e===undefined||self.__ev!==undefined))){
 if(local===null)local=compileJvmMethod(rt,c,md);
 return local(r,a);}
 return fn(r,a);};
@@ -84689,7 +85206,10 @@ const s=stub(id),far=s!==null&&md.code?farArgs(methodOf(id).params):null;
 let fn=far===null?s:eitherWay(c,md,s,far);
 if(fn!==null&&md.code){
 if(md.name==="values"&&!watched.has(id)&&!replaced.has(id))fn=copiedConstants(c,md,fn)||fn;
-if(c._engBelow===true&&(md.accessFlags&ACC_STATIC)===0)fn=hereOr(c,md,fn);
+// A default method of the library's interface that the port's leaves to its classes (netty's Channel.newPromise()):
+// a class of a mod was made without one, so it has the default.
+const asked=c.isInterface&&(md.accessFlags&ACC_ABSTRACT)===0&&(CL[c._eng][5][(id-mBase[c._eng])*4+2]&ACC_ABSTRACT)!==0;
+if((c._engBelow===true||asked)&&(md.accessFlags&ACC_STATIC)===0)fn=hereOr(c,md,fn,asked);
 if(watched.has(id))fn=readyFirst(c,md,k,id,fn);}
 return wrapPw(fn);}
 /** A method the port's version of an interface has and Mojang's class file has not (Netty's EventLoop.inEventLoop is
