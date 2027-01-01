@@ -190,8 +190,8 @@ test("a redirected call with a result inside the constructor is answered at the 
         const cp=[null,{tag:10,owner:"java/lang/Object",name:"<init>",descriptor:"()V"},{tag:10,owner:util,name:"executor",descriptor:sig},
             {tag:10,owner:host,name:"redirect$abc000$test$executor",descriptor:sig}];
         const body=middle=>({name:host,cp,methods:[{name:"<init>",descriptor:"()V",accessFlags:1,
-            code:{bytes:Uint8Array.from([0x2a,0xb7,0,1,...middle,0x57,0xb1]),exceptionTable:[],maxStack:2,maxLocals:1}}]});
-        return ctx.plan(body([0xb8,0,2]),body([0x2a,0xb6,0,3]),["<init>()V","<init>()V","=2+2-1=2"],
+            code:{bytes:Uint8Array.from([0x2a,0xb7,0,1,0x03,0x57,...middle,0x57,0xb1]),exceptionTable:[],maxStack:2,maxLocals:1}}]});
+        return ctx.plan(body([0xb8,0,2]),body([0x2a,0xb6,0,3]),["<init>()V","<init>()V","=4+2-1=2"],
             ()=>({maker:null,returns:1,partial:true,sites:{hook:"web$site0"+hookSig,keys,callee}}));
     };
     const result=plan(()=>2),sites=[...result.site[0]._callSites.values()];
