@@ -300,6 +300,14 @@ export function experimentalWorldButton(info) {
     return yes[0].point;
 }
 
+// The button that leads on from a mod's own welcome screen. Anything else,
+// such as a download or a link, is not pressed.
+export function welcomeButton(info) {
+    const on = (info?.buttons || []).filter(b => b.active &&
+        /^(?:continue|proceed|next|done|ok|okay|close|got it!?|i understand)$/i.test(String(b.label).trim()));
+    return on.length === 1 ? on[0].point : null;
+}
+
 export function transferSlots(menu, item, withdraw = false) {
     if (menu.carried) throw Error("Cursor is not empty before transfer");
     const from = menu.slots.find(s => s.player !== withdraw && s.stack?.id === item);

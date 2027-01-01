@@ -16,7 +16,8 @@ import {parseVisits, visitWorld} from "./visits.mjs";
 import {checkGeneratedBlocks,readGeneratedBlocks} from "./generated_blocks.mjs";
 import {craftRecipes,readRecipes} from "./crafting.mjs";
 import {readScenario,runScenario} from "./scenario.mjs";
-import {screenProbe,openingState,experimentalWorldButton,hoverSlot,tapSlot,pressButton,withModifiers} from "./screen_probe.mjs";
+import {screenProbe,openingState,experimentalWorldButton,welcomeButton,hoverSlot,tapSlot,pressButton,withModifiers} from "./screen_probe.mjs";
+import {playerSetup} from "./player_setup.mjs";
 import {readMenus,runMenus} from "./menus.mjs";
 import {canvasFrame,displayedFrame,frameCapture} from "./frame_capture.mjs";
 import {recordCPU} from "./recording.mjs";
@@ -271,7 +272,9 @@ function includeJar(path,sha256) {
     jars.push(resolve(path));
 }
 const jarDir = join(scratch, "named-jars", runName); mkdirSync(jarDir, { recursive: true });
-for (const s of slugs) {
+// By the slug of every jar, so that a mod's library is set up as well.
+const setup = playerSetup(slugs, slugs.flatMap(s => (bySlug.get(s)?.items || []).map(it => it.slug).filter(Boolean)));
+for (const s of [...slugs, ...setup.libraries]) {
 	if (s.endsWith(".jar")) { includeJar(s); continue; }
 	const t = bySlug.get(s);
 	if (!t) { console.error("no corpus entry: " + s); process.exit(2); }
@@ -317,6 +320,8 @@ const chrome = spawn(chromePath, [`--user-data-dir=${profile}`, inspectorPipe?"-
 	...(process.env.CHROME_FLAGS || "").split(" ").filter(Boolean), "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "about:blank"], { stdio: inspectorPipe?pipeStdio:"ignore" });
 const result = { name: runName, slugs, jars: jars.length, phases: {}, ok: false, finished: false };
 result.archives = Object.fromEntries(archives);
+if (setup.libraries.length || setup.voiceRelay || setup.titleClicks.length) result.playerSetup = setup;
+const relay = setup.voiceRelay && spawn(process.execPath, [join(repo, "scripts/voice_relay.mjs"), "--allow", "127.0.0.1", "--allow-private"], {stdio:"ignore"});
 result.check = {url, build:opt("build", ""), settle:settle / 1000, interact, play, storage, requestedItem, probe, visits, surveyDaylight:surveyDaylight||undefined, recipes,
     recipeProgress:recipes.length?true:undefined,
     wheel:wheel || undefined,faceBlock:faceBlock || undefined,faceItem,terminal,
@@ -352,7 +357,7 @@ result.check = {url, build:opt("build", ""), settle:settle / 1000, interact, pla
 // What there is so far goes to disk now and then: a run that is stopped from outside leaves its log.
 const flush = setInterval(() => { try { writeFileSync(join(outDir, runName + ".log"), log.join("\n")); writeFileSync(join(outDir, runName + ".json"), JSON.stringify(result, null, 1)); } catch { /* next time */ } }, 15000);
 let code = 1;
-let closeBrowser;
+let closeBrowser, lastModError;
 let captureFailure,readFailureThreads;
 const finishProfiles = [];
 async function finishProfiling() {
@@ -376,9 +381,13 @@ try {
 	}
 	let next = 1; const pending = new Map(); const workers = new Map();
 	const monitoring=result.inspector={workers:[]};
-	let capture;
+	let capture, onPause;
 	ws.addEventListener("message", (ev) => {
 		const m = JSON.parse(ev.data);
+		if (m.method === "Debugger.paused") {
+			onPause?.(m.params.callFrames.map(f => (f.functionName || "?") + ":" + (f.url || "").split("/").pop().split("?")[0] + ":" + f.location.lineNumber));
+			return;
+		}
 		if (m.method === "Page.screencastFrame") { capture?.frame(m.params); return; }
 		if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); if (m.error) { p.reject(new Error(m.error.message)); } else { p.resolve(m.result); } return; }
 		if (m.method === "Target.attachedToTarget" && m.params.targetInfo.type === "worker") {
@@ -442,6 +451,25 @@ try {
 		const r = await raw("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, sessionId, timeout);
 		if (r.exceptionDetails) { throw new Error("eval: " + (r.exceptionDetails.exception && r.exceptionDetails.exception.description || r.exceptionDetails.text)); }
 		return r.result.value;
+	};
+	lastModError = async () => await raw("Runtime.evaluate",{expression:"String(globalThis.__minecraftLastModError || '')",returnByValue:true},sessionId,5000)
+		.then(r => String(r.result.value || "").slice(0,3000) || undefined);
+	// When the page has not answered for a minute, where its main thread is: three stacks, five seconds apart.
+	const stuckStacks = async () => {
+		if (result.stuck) return;
+		result.stuck = [];
+		const note = text => append(`${((Date.now()-t0)/1000).toFixed(1)} [stuck] ${text}`);
+		try {
+			await send("Debugger.enable");
+			for (let i = 0; i < 3; i++) {
+				const frames = await new Promise((ok,no) => { onPause = ok; send("Debugger.pause").catch(no); setTimeout(() => no(Error("no pause")),60000); });
+				result.stuck.push(frames);
+				note(frames.join(" < ").slice(0,6000));
+				await send("Debugger.resume");
+				await sleep(5000);
+			}
+		} catch (e) { note(e.message); }
+		finally { onPause = null; await send("Debugger.disable").catch(() => {}); }
 	};
 	const screenshot = () => send("Page.captureScreenshot",{format:"jpeg",quality:80});
 	if (frames) capture = frameCapture(send,45000,1,async()=>{
@@ -520,7 +548,8 @@ try {
 					throw new Error(line.slice(0, 400));
 			}
 			let v;
-			try { v = await ev(expr,Math.max(1000,end-Date.now())); } catch (e) {
+			const stuck = setTimeout(stuckStacks,60000);
+			try { v = await ev(expr,Math.max(1000,end-Date.now())).finally(() => clearTimeout(stuck)); } catch (e) {
 				if (e.message === "Timeout in Runtime.evaluate")
 					throw new Error("timeout waiting for " + what + " during a browser evaluation (" + ms + " ms)", {cause:e});
 				if (!/Execution context was destroyed|Cannot find context with specified id/.test(e.message)) throw e;
@@ -586,6 +615,37 @@ try {
 	const SCREEN = "(() => { const s = window.EaglerMods && EaglerMods.getState ? EaglerMods.getState() : null; return s ? String(s.screenName || s.screen || '') : null; })()";
 	const phase = (n, t) => { result.phases[n] = Math.round(Date.now() - t); };
 
+	// The class of the open screen. The port reports a GUI of a mod as plain Screen.
+	const current = `(() => {
+		const r = globalThis.__minecraftEngineSite?.engine?.runtime;
+		if (!r) return null;
+		const mc = "net/minecraft/client/Minecraft", gui = "net/minecraft/client/gui/Gui";
+		const client = r.invokeStatic(mc, "getInstance", "()L"+mc+";", []);
+		const view = client && r.getField(client,mc,"gui","L"+gui+";");
+		const screen = view && r.invokeVirtual(view,"screen","()Lnet/minecraft/client/gui/screens/Screen;",[]);
+		return screen && r._getClassName(screen).split("/").pop();
+	})()`;
+	// Some mods greet the player with a screen of their own before the title. A
+	// player closes it with Escape or its one way forward, and so does this.
+	// Nothing that opens after the title, such as the page's mod error screen, is touched.
+	const answerWelcome = async (ms) => {
+		const seen = [];
+		await waitLog(/ screen=(?!GenericMessageScreen)\S*Screen overlay=- /, ms, "title screen");
+		for (let round = 0; round < 8; round++) {
+			await sleep(1000);
+			if (log.some(line => / screen=TitleScreen overlay=- /.test(line))) return;
+			const name = await ev(current);
+			if (!name || name === "TitleScreen") return;
+			const info = await ev(`(${screenProbe})("buttons")`);
+			seen.push({screen:name, title:info?.title, buttons:info?.buttons?.map(b => b.label)});
+			result.welcome = seen;
+			await shot("welcome" + (round || ""));
+			const next = welcomeButton(info);
+			if (seen.filter(s => s.screen === name).length === 1) await key("Escape", "Escape", 27);
+			else if (next) await click(...next);
+			else throw Error("No way past " + name + " before the title");
+		}
+	};
 	// The jars go straight into the page's storage, where the game keeps them.
 	let t = Date.now();
 	await send("Page.navigate", { url: new URL("webcraft-version.json", url).href });
@@ -605,6 +665,7 @@ try {
 	}
 	// What the game itself notes once Java mods are switched on: the real page starts the mod engine on it.
 	await ev(`localStorage.setItem("minecraft.webmods.hasJavaMods", "1")`);
+	for (const [name, value] of Object.entries(setup.storage)) await ev(`localStorage.setItem(${JSON.stringify(name)}, ${JSON.stringify(value)})`);
 	async function startProfile(label,session=sessionId) {
 		const base=join(outDir,runName+"-"+label);
 		// Bound each server export to roughly 10,000 samples or one minute.
@@ -643,21 +704,13 @@ try {
 		// type before sending Escape. Never blindly accept a startup dialog.
 		await waitLog(/ screen=\S+Screen overlay=- | screen=Screen overlay=- /,titleMs,"startup screen");
 		await finishProfiling();
-		const current = `(() => {
-			const r = globalThis.__minecraftEngineSite?.engine?.runtime;
-			if (!r) return null;
-			const mc = "net/minecraft/client/Minecraft", gui = "net/minecraft/client/gui/Gui";
-			const client = r.invokeStatic(mc, "getInstance", "()L"+mc+";", []);
-			const view = client && r.getField(client,mc,"gui","L"+gui+";");
-			const screen = view && r.invokeVirtual(view,"screen","()Lnet/minecraft/client/gui/screens/Screen;",[]);
-			return screen && r._getClassName(screen).split("/").pop();
-		})()`;
 		result.startup = {screen:await ev(current),state:await ev(SCREEN)};
 		await shot("startup");
 		if (result.startup.screen !== dismiss || await ev(current) !== dismiss)
 			throw Error("Expected " + dismiss + " before title, found " + result.startup.screen);
 		await key("Escape","Escape",27);
 	}
+	else await answerWelcome(titleMs);
 	await waitLog(/ screen=TitleScreen overlay=- /, titleMs, "title screen");
 	phase("boot", t);
 	await finishProfiling();
@@ -671,6 +724,7 @@ try {
 	// 4. create a world (mods are on by default for a new world)
 	t = Date.now();
 	if (profileCreate) await startProfile("create");
+	for (const point of setup.titleClicks) { await click(...point); await sleep(1000); await shot("closed"); }
 	await click(512, 366);
 	const picker = await waitEv(`(s => ["SelectWorldScreen", "CreateWorldScreen"].includes(s) && s)(${SCREEN})`,
 		titleMs, "world selection or creation");
@@ -695,9 +749,11 @@ try {
 		worldTimeout,"world entry or prompt",worldMark);
 	if (opening!==true) {
 		const view = `(${screenProbe})("buttons")`;
-		await shot(opening==="ConfirmScreen" && experimentalWorld?"experimental":"opening");
+		await shot("opening");
 		result.opening=await ev(view);
-		if (opening!=="ConfirmScreen" || !experimentalWorld)
+		// The button is only pressed on vanilla's prompt for experimental features, which
+		// every data pack mod with such features brings up. Any other prompt fails below.
+		if (opening!=="ConfirmScreen")
 			throw Error("World entry stopped at "+opening+" "+(result.opening?.title||""));
 		result.experimental=result.opening;
 		experimentalWorldButton(result.experimental);
@@ -977,9 +1033,11 @@ try {
 	if (captureFailure && !/Timeout in |Chrome connection closed/.test(result.error)) {
 		try { await captureFailure(); } catch (err) { result.captureError = String(err); }
 	}
+	try { result.lastModError = await lastModError?.(); } catch { /* the page is gone */ }
 	console.error("live_check " + runName + ": " + result.error);
 } finally {
 	try { await closeBrowser?.(); } catch { /* closing */ }
+	if (relay) relay.kill();
 	Object.assign(result,logEvidence(log));
 	try { result.conditionReplies = replies.verify(); }
 	catch (error) {

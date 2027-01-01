@@ -28,7 +28,7 @@ Task = Callable[[], list[str] | None]
 
 EXCLUDED_MOD_FIXTURES = {"run_packs": "Binds an HTTP server and writes build/."}
 MOD_FIXTURES = """
-access_widener aes animals area_tools armor async_spin atomic_fields attachments campaign canopy check_table
+access_widener aes animals area_tools armor async_spin atomic_fields attachments awt_font campaign canopy check_table
 class_guard class_pack compare_terrain compat_120 compatibility compiled_calls compressed_stack computer crafting
 crops crosshair_compat cursor decay display empty_lists engine_arrays engine_download engine_enum engine_init
 engine_streams engine_time entrypoints exhibit face_storage factories fancymenu_compat feature_checks field_slots
@@ -39,15 +39,15 @@ library_few library_logging library_stb litematica_schematic_render live_log loa
 login_mixins loop_watchdog market market_evidence menus migrations mixin_accessor_ahead mixin_arguments mixin_capture
 mixin_md_and_unsafe mod_compile_speed mod_reload_loop mod_ui_compat modpack_compile_perf movement narrowed_callback
 native_libraries netty_loops netty_stand_ins oneclient_full_pack oneconfig_compat open_dir openal_efx opus_loss orbs
-pairs pasture pipeline_capture port_interface portable portal prewarm profile_cost profile_properties recording
-recovery reflection_and_plugins registry_check registry_sync renderer_compat_and_url routes rsa runtime_events
-runtime_proof scenario screen_probe server_side_mods server_start settings_trial shader_pacing shader_pack_folder
-shaping shared_save signals slabs smithing spawn_control spin_yield_and_map_perf spr_audio_burst starter
-station_activity station_evidence station_heat station_hotbar station_service stations statue stonecutting storage
-storage_evidence superflat surface_frame template_evidence terminal thread_calculations thread_polls thread_turns
-thread_whole_methods throwable_trace translation_scan translator_data translator_text travel unsupported_mods uses
-vein virtual_paths voice_stream workbench worker_boot worker_boot_diagnostics worker_entry worker_threads workshop
-world_evidence worldedit
+pairs pasture pipeline_capture player_setup port_interface portable portal prewarm profile_cost profile_properties
+recording recovery reflection_and_plugins registry_check registry_sync renderer_compat_and_url routes rsa
+runtime_events runtime_proof scenario screen_probe server_side_mods server_start settings_trial shader_pacing
+shader_pack_folder shaping shared_save signals slabs smithing spawn_control spin_yield_and_map_perf spr_audio_burst
+starter station_activity station_evidence station_heat station_hotbar station_service stations statue stonecutting
+storage storage_evidence superflat surface_frame template_evidence terminal thread_calculations thread_polls
+thread_turns thread_whole_methods throwable_trace translation_scan translator_data translator_text travel
+unsupported_mods uses vein virtual_paths voice_stream workbench worker_boot worker_boot_diagnostics worker_entry
+worker_threads workshop world_evidence worldedit
 """.split()
 
 
