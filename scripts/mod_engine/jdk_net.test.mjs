@@ -59,3 +59,29 @@ test("connections keep their settings and say https", () => {
     assert.equal(thrown(() => call(c, `setRequestMethod(${S})V`, "PATCH")), "java/net/ProtocolException: Invalid HTTP method: PATCH");
     assert.equal(text(get("java/net/StandardProtocolFamily", "INET6")), "INET6");
 });
+
+test("without an internet connection no server answers", () => {
+    const open = () => call(make(`${URL}(${S})V`, "https://nope.invalid/x.json"), "openConnection()Ljava/net/URLConnection;");
+    const host = "java/net/UnknownHostException: nope.invalid", none = open();
+    for (const m of ["connect()V", "getResponseCode()I", "getResponseMessage()" + S, "getInputStream()Ljava/io/InputStream;"])
+        assert.equal(thrown(() => call(open(), m)), host, m);
+    assert.deepEqual(["getErrorStream()Ljava/io/InputStream;", "getContentType()" + S, "getContentLength()I"].map(m => call(none, m)), [null, null, -1]);
+    assert.equal(call(none, `getHeaderField(${S})${S}`, "ETag"), null);
+    assert.equal(text(call(none, "getHeaderFields()Ljava/util/Map;")), "{}");
+    assert.equal(thrown(() => call(none, "getOutputStream()Ljava/io/OutputStream;")),
+        "java/net/ProtocolException: cannot write to a URLConnection if doOutput=false - call setDoOutput(true)");
+    call(none, "setDoOutput(Z)V", 1);
+    assert.equal(thrown(() => call(none, "getOutputStream()Ljava/io/OutputStream;")), host);
+    const H = "java/net/http/Http", client = stat(H + "Client", `newHttpClient()L${H}Client;`);
+    const request = call(stat(H + "Request", `newBuilder(Ljava/net/URI;)L${H}Request$Builder;`, stat("java/net/URI", `create(${S})Ljava/net/URI;`, "https://nope.invalid/")), `build()L${H}Request;`);
+    const read = stat(H + "Response$BodyHandlers", `ofString()L${H}Response$BodyHandler;`), args = `(L${H}Request;L${H}Response$BodyHandler;)`;
+    const causes = fn => {
+        const out = [];
+        try { fn(); } catch (e) { for (let x = e; x; x = call(x, "getCause()Ljava/lang/Throwable;")) out.push(x.__cls.split("/").pop()); }
+        return out;
+    };
+    assert.deepEqual(causes(() => call(client, `send${args}L${H}Response;`, request, read)), ["ConnectException", "ConnectException", "UnresolvedAddressException"]);
+    const later = call(client, `sendAsync${args}Ljava/util/concurrent/CompletableFuture;`, request, read);
+    assert.deepEqual(causes(() => call(later, "get()Ljava/lang/Object;")), ["ExecutionException", "ConnectException", "UnresolvedAddressException"]);
+    assert.deepEqual(causes(() => call(later, "join()Ljava/lang/Object;")), ["CompletionException", "ConnectException", "UnresolvedAddressException"]);
+});
