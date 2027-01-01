@@ -13045,6 +13045,11 @@ const AUTH_MIXINS_NOT_NEEDED=new Map([
 ["de/kb1000/notelemetry/mixin/NewYggdrasilUserApiServiceMixin",null], // this game sends no telemetry
 ["de/kb1000/notelemetry/mixin/YggdrasilUserApiServiceMixin",null],
 ["org/embeddedt/modernfix/common/mixin/feature/remove_chat_signing/ProfileKeyPairManagerMixin",null], // off by default
+// Both only silence errors the library logs about wrong signatures and textures. Its services never run here.
+["de/hysky/skyblocker/mixins/MinecraftServicesKeyInfoMixin",null],
+["de/hysky/skyblocker/mixins/MinecraftServicesSessionServiceMixin",null],
+// Asked only before a log-in to the mod's cloud, which it gives up earlier: the id it sees is no Microsoft account's.
+["com/wildfire/fabric/client/mixins/accessors/SessionServiceAccessor",null],
 // It only reads the player's name, which any mod may ask for.
 ["dev/imb11/sounds/mixin/UserMixin",rt=>{
 rt.putStatic("dev/imb11/sounds/SoundsClient","username","Ljava/lang/String;",rt.invokeVirtual({__cls:"net/minecraft/client/User"},"getName","()Ljava/lang/String;",_EA));}]]);
@@ -28927,7 +28932,8 @@ const _atLvl=function(lv){return _isEnLvl.call(this,lv)?_ii(this,_slLog,"makeLog
 const _atFixed=function(nm,en){return function(){return _ii(this,_slLog,en,"()Z",_EA)?_ii(this,_slLog,"makeLoggingEventBuilder","(Lorg/slf4j/event/Level;)Lorg/slf4j/spi/LoggingEventBuilder;",[_getSlfLvl(nm)]):_nopLebSing;};};
 const _slfFallbackM={
 "getName()Ljava/lang/String;"(){return this._logName||"mod";},
-"isTraceEnabled()Z":_RET0,"isDebugEnabled()Z":_RET1,"isInfoEnabled()Z":_RET1,"isWarnEnabled()Z":_RET1,"isErrorEnabled()Z":_RET1,
+// The launcher's log configuration starts at INFO.
+"isTraceEnabled()Z":_RET0,"isDebugEnabled()Z":_RET0,"isInfoEnabled()Z":_RET1,"isWarnEnabled()Z":_RET1,"isErrorEnabled()Z":_RET1,
 "trace(Ljava/lang/String;)V":_NOOP,"trace(Ljava/lang/String;Ljava/lang/Throwable;)V":_NOOP,
 "debug(Ljava/lang/String;)V":_NOOP,"debug(Ljava/lang/String;Ljava/lang/Throwable;)V":_NOOP,
 "info(Ljava/lang/String;)V":_NOOP,"info(Ljava/lang/String;Ljava/lang/Throwable;)V":_NOOP,
@@ -59033,7 +59039,7 @@ const blockedMixinSet=new Set();
 let blockedNotNeeded=0;
 for(const[mClsName,mParsed]of parsedClasses.entries()){
 if(preSkipFabricInjectors.has(mClsName))continue;
-const blockedAuthTarget=findBlockedAuthMixinTarget(mParsed);
+const blockedAuthTarget=findBlockedAuthMixinTarget(mParsed)||(AUTH_MIXINS_NOT_NEEDED.has(mClsName)?"com/mojang/authlib/services":null);
 if(blockedAuthTarget){
 blockedMixinSet.add(mClsName);
 rt.definedClasses.delete(mClsName);
@@ -86463,7 +86469,13 @@ if(!_IA(arr))return arr;
 const out=[];
 for(let i=0;i<arr.length;i++){
 const mxName=arr[i];
-const rel=(pkg?(pkg.endsWith("/")?pkg:pkg+"/"):"")+String(mxName).replace(/\./g,"/")+".class";
+// Blocked and listed as no loss: Mixin never sees it, so it does not count as one that failed.
+const mxClass=(pkg?(pkg.endsWith("/")?pkg:pkg+"/"):"")+String(mxName).replace(/\./g,"/");
+if(AUTH_MIXINS_NOT_NEEDED.has(mxClass)){
+changed=true;
+if(typeof console!=="undefined"&&console.info)console.info("[mods] Login mixin "+cfgName+":"+mxName+" stays blocked; the mod does without it");
+continue;}
+const rel=mxClass+".class";
 const mbRaw=rt.getResourceBytes(rel)||(modObj&&modObj.dir&&modObj.dir.entries.has(rel)?extractZipEntry(modObj.dir,modObj.dir.entries.get(rel),false):null);
 if(mbRaw){
 const mb=remap262ClassBytes(mbRaw,INTERMEDIARY_CLASSES.size>0,SRG_METHODS.size>0);
@@ -86477,6 +86489,7 @@ out.push(mxName);}
 return out;};
 if(_IA(cfg.mixins))cfg.mixins=filterArr(cfg.mixins);
 if(_IA(cfg.client))cfg.client=filterArr(cfg.client);
+if(_IA(cfg.server))cfg.server=filterArr(cfg.server);
 return changed?encodeUtf8Bytes(JSON.stringify(cfg)):rawBytes;
 }catch(_eF){return rawBytes;}}
 const mixinConfigNames=new Map();
@@ -88987,7 +89000,14 @@ m.blocked=true;
 aside.set(m.id,m);
 return false;}
 const d=m.json.depends&&typeof m.json.depends==="object"?m.json.depends:{};
-if(engineMinecraftFits(d.minecraft,m.id))return true;
+if(engineMinecraftFits(d.minecraft,m.id)){
+// A mod for this very version may carry one part per game version: like Fabric, take only those that fit.
+const up=m.parent,ud=up&&up.json.depends;
+if(up===null||engineVersionFits(ENGINE_GAME_VERSION,d.minecraft)||!engineVersionFits(ENGINE_GAME_VERSION,ud?ud.minecraft:undefined)
+||best.some(function(o){const od=o.json.depends;return!!od&&typeof od==="object"&&od[m.id]!==undefined;}))return true;
+m.aside="Made for another Minecraft version than the one running";
+aside.set(m.id,m);
+return false;}
 const wantMc=_IA(d.minecraft)?d.minecraft.join(" or "):String(d.minecraft);
 m.aside=ENGINE_FABRIC_API_RE.test(m.id)
 ?("Built for Minecraft "+wantMc+"; Fabric API must match "+ENGINE_GAME_VERSION)
