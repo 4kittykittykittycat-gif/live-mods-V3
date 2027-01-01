@@ -86713,6 +86713,8 @@ if(counts!==null)counts.set(fullK,0);
 const direct=function(r,self,...a){
 // A native active use bypasses the translated invokestatic instruction.
 if(isStatic&&c._restoredInit&&c.initState!==2)r._ensureInitialized(c);
+// The engine may have settled when a class gets ready before mods added fields to it (Profiler, Lithium's counter).
+if(isStatic&&c._engReady!==true&&k!=="<clinit>()V"&&set.has("<clinit>()V"))makeReady(c);
 if(counts!==null)counts.set(fullK,counts.get(fullK)+1);
 if(f===null){
 const md=k==="<clinit>()V"?c._engInit:c.methodDefs[k];
