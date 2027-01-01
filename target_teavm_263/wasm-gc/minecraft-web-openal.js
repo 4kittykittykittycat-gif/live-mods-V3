@@ -224,7 +224,8 @@ const EXTEfx = {
 
 const E = EXTEfx, A = AL10, C = ALC10;
 const SENDS = 4, SLOT = "AuxiliaryEffectSlot";
-const MONO = 96, STEREO = 12;
+const STEREO = 12;
+let MONO = 96;
 const AL_SOURCE_DISTANCE_MODEL = 0x200;
 const AL_EXTENSIONS = "AL_EXT_EFX AL_EXT_source_distance_model AL_EXT_LINEAR_DISTANCE";
 const alExtensions = new Set(AL_EXTENSIONS.toLowerCase().split(" "));
@@ -998,7 +999,7 @@ function createDevice(ctx, implicit) {
 	};
 }
 
-return {constants: {AL10, AL11, ALC10, ALC11, EXTEfx}, createDevice};
+return {constants: {AL10, AL11, ALC10, ALC11, EXTEfx}, createDevice, setSources(n) { MONO = Math.max(1, n - STEREO); }};
 }
 
 let backend, allowImplicitContext = true;
@@ -1013,6 +1014,15 @@ root.WebcraftOpenAL = {
 	context: null,
 	get() { return this.active || (this.active = load().createDevice(this.context, allowImplicitContext)); },
 	current() { return this.active || allowImplicitContext ? this.get().current() : 0; },
+	// An OpenAL Soft settings file: "sources" in its [general] section is the most sources a device offers.
+	configure(text) {
+		let section = "";
+		for (const line of String(text).split(/\r?\n/)) {
+			const l = line.replace(/#.*/, "").trim(), head = /^\[(.*)\]$/.exec(l), v = /^sources\s*=\s*(\d+)$/.exec(l);
+			if (head) section = head[1].trim().toLowerCase();
+			else if (v && (section === "" || section === "general") && +v[1] > 0) load().setSources(+v[1]);
+		}
+	},
 	openDevice(name) {
 		if (name && name !== "WebAudio") return 0;
 		allowImplicitContext = false;
