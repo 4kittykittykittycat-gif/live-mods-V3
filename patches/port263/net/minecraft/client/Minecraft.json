@@ -570,34 +570,7 @@
   {
     "start": 60779,
     "delete": 0,
-    "insert": [
-      "      // web263: a frame that throws after acquiring the window surface presents it before the throw goes on;\n      // left acquired, the check in web263RenderFrame would skip every later frame (black for the session)\n      try {\n         this.web263RenderFrame",
-      {
-        "copy": 59775,
-        "length": 34
-      },
-      "RuntimeException | Error e) {",
-      {
-        "copy": 64069,
-        "length": 61
-      },
-      "try {\n               this.windowSurface.present();\n            } catch (RuntimeException | Error second) {\n               try {\n                  GpuTextureView colorTex = this.gameRenderer != null && this.gameRenderer.mainRenderTarget() != null\n                     ?",
-      {
-        "copy": 64159,
-        "length": 59
-      },
-      "\n                     : null;\n                  if (colorTex != null) {\n                     ",
-      {
-        "copy": 64392,
-        "length": 84
-      },
-      "colorTex);\n                     this.windowSurface.present();\n                  }\n               } catch (RuntimeException | Error third) {\n                  e.addSuppressed(third);\n               }\n               e.addSuppressed(second);\n            }\n         }\n\n         throw e",
-      {
-        "copy": 66242,
-        "length": 32
-      },
-      "web263RenderFrame(final boolean advanceGameTime) {\n"
-    ]
+    "insert": "      // web263: a frame that throws after acquiring the window surface presents it before the throw goes on;\n      // left acquired, the first check would skip every later frame (black for the session)\n      try {\n"
   },
   {
     "start": 63121,
@@ -637,7 +610,59 @@
   {
     "start": 66244,
     "delete": 0,
-    "insert": "         ClientPhaseProbe.end();\n"
+    "insert": [
+      "         ClientPhaseProbe.end();\n      }\n      } catch (RuntimeException | Error e) {",
+      {
+        "copy": 64069,
+        "length": 61
+      },
+      "try {\n",
+      {
+        "copy": 61682,
+        "length": 34
+      },
+      "present();\n            } catch (RuntimeException | Error secon",
+      {
+        "copy": 62097,
+        "length": 44
+      },
+      "GpuTextureView colorTex = this.gameRenderer != null &&",
+      {
+        "copy": 37462,
+        "length": 37
+      },
+      " != null\n                     ?",
+      {
+        "copy": 64159,
+        "length": 59
+      },
+      "\n                     : null;\n                  if (colorTex != null) {\n                     ",
+      {
+        "copy": 64392,
+        "length": 84
+      },
+      "colorTex);\n   ",
+      {
+        "copy": 61679,
+        "length": 37
+      },
+      "present(",
+      {
+        "copy": 76257,
+        "length": 39
+      },
+      " catch (RuntimeException | Error third) {\n                  e.addSuppressed(third",
+      {
+        "copy": 38205,
+        "length": 32
+      },
+      "   e.addSuppressed(second",
+      {
+        "copy": 84734,
+        "length": 38
+      },
+      "throw e;\n"
+    ]
   },
   {
     "start": 73366,
