@@ -6773,6 +6773,7 @@ var chunks=[],b0;
 while((b0=toInt(src.read()))>=0){chunks.push(b0&0xff);}
 return new Uint8Array(chunks);}
 return null;}
+ctx.readStreamBytes=readInputStreamAllBytes;
 // As the JDK's: REPLACE_EXISTING is the one option; without it a target that is there is an error, with it an
 // empty directory there gives way to the file (a mod may have made one by that name), and the stream is read
 // only once the target is clear.
@@ -14107,7 +14108,7 @@ var a=unwrapArray(bytes);
 if(a&&typeof os.write==="function"){os.write(bytes,0,a.length);}
 if(typeof os.close==="function"){os.close();}}},
 writeFrom(ins){
-var b=readInputStreamAllBytes(ins);
+var b=ctx.readStreamBytes(ins);
 var os=null;
 try{os=rt.invokeVirtual(this,"openStream","()Ljava/io/OutputStream;",[]);}catch(_eBs){if(typeof this.openStream==="function"){os=this.openStream();}}
 if(os&&b){
@@ -16180,7 +16181,7 @@ var b=VFS.readBytes(fileObjPath(src));
 if(b!==null){VFS.writeBytes(fileObjPath(dst),b,false);}},
 copyInputStreamToFile(src,dst){
 if(!src||!dst){return;}
-var p=fileObjPath(dst),u8=readInputStreamAllBytes(src);
+var p=fileObjPath(dst),u8=ctx.readStreamBytes(src);
 if(u8!==null&&u8!==undefined){
 var par=p.slice(0,p.lastIndexOf("/"));if(par){VFS.mkdirs(par);}
 VFS.writeBytes(p,u8,false);}
@@ -30660,7 +30661,7 @@ staticMethods:{
 getInstance(){return langInst;},
 loadFromJson(stream,consumer){
 if(!stream||!consumer){return;}
-var raw=readInputStreamAllBytes(stream);
+var raw=ctx.readStreamBytes(stream);
 if(!raw||!raw.length){return;}
 var txt=VFS.decodeUtf8(raw instanceof Uint8Array?raw:new Uint8Array(raw));
 if(txt&&txt.charCodeAt(0)===0xFEFF){txt=txt.slice(1);}
@@ -55943,7 +55944,7 @@ var fmt=arguments.length>=2&&a&&a._comp!==undefined?a:niFmtStatics.RGBA;
 var u8=null;
 if(src&&src._u8){
 u8=src._u8.subarray(src._pos||0,src._limit||src._u8.length);}else if(src&&typeof src==="object"&&(src._bytes||typeof src.readAllBytes==="function"||(src.__cls&&rt&&rt.isInstance(src,_JI+"InputStream")))){
-u8=readInputStreamAllBytes(src);}else{
+u8=ctx.readStreamBytes(src);}else{
 var arr=unwrapArray(src);
 if(arr&&typeof arr.length==="number"){
 u8=new Uint8Array(arr.length);
@@ -63372,7 +63373,7 @@ if(ioSup){
 try{
 var isObj=invokeJavaCallback(rt,ioSup,"get","()Ljava/lang/Object;",[]);
 if(isObj){
-u8=readInputStreamAllBytes(isObj);}}
+u8=ctx.readStreamBytes(isObj);}}
 catch(eIo){logHookErrorOnce(ctx,"FallbackResourceManager.ioSup","",eIo);}}
 if(u8){map.put(idObj,makeResourceObj(u8,nsWant||"minecraft"));}}};
 for(var pi=0;pi<this._packs.length;pi++){
