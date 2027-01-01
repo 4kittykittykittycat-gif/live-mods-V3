@@ -7416,22 +7416,32 @@ return md&&md.code&&!(md._weaves&&md._weaves.length)?makeBgFrame(fn.__clsObj,md,
 /** Marks natives that hand the thread over when they are called in a background thread. */
 function waiting(fn){fn.__waits=true;return fn;}
 const CALCULATES=/^java\/(?:lang\/(?:Math|StrictMath|Short|Byte|Integer|Long|Float|Double|Character|Boolean)|nio\/\w*Buffer)$/;
-/** Whether a static method only calculates with its arguments: no fields that could change, no locks, no calls but to
-    others like it. It can never have to hand the thread over, so a background thread runs it compiled. Audio mods spend
-    nearly all their time in such loops over samples. */
-function onlyCalculates(cls,md){
+/** Whether a method only calculates: with its arguments and plain fields of its class, without locks and without calls but
+    to others like it. It can never have to hand the thread over, so a background thread runs it compiled. A volatile
+    field may be what a loop waits for; others Java keeps in registers too. Audio mods spend nearly all their time in
+    such loops over samples. Null: not known before a class it uses is initialized. */
+function onlyCalculates(rt,cls,md){
 if(md._calculates!==undefined)return md._calculates;
 md._calculates=false; // for one that calls itself
-if((md.accessFlags&ACC_STATIC)===0||(md.accessFlags&0x0020)!==0||!md.code||md._weaves&&md._weaves.length)return false;
+if((md.accessFlags&0x0020)!==0||!md.code||md.name[0]==="<"||md._weaves&&md._weaves.length||!cls.parsed)return false;
 const cp=cls.cp;
 for(const insn of decodeCodeForBg(md.code,cp).insns){
 const op=insn.op;
-if(op>=0xB2&&op<=0xB5||op===0xBA||op===0xC2||op===0xC3)return false;
-if(op<0xB6||op>0xB9)continue;
+if(op===0xBA||op===0xC2||op===0xC3)return false;
+if(op<0xB2||op>0xB9)continue;
 const ref=cp[insn.idx];
+if(op<0xB6){
+const f=ref.owner===cls.name?cls.parsed.fields.find(x=>x.name===ref.name&&x.descriptor===ref.descriptor):null;
+if(!f||(f.accessFlags&0x0040)!==0)return false;
+continue;}
 if(CALCULATES.test(ref.owner)||op===0xB7&&/^java\/lang\/\w*(?:Exception|Error)$/.test(ref.owner))continue;
-const own=op===0xB8&&ref.owner===cls.name&&cls.methodDefs&&cls.methodDefs[ref.name+ref.descriptor];
-if(!own||!onlyCalculates(cls,own))return false;}
+const to=ref.owner===cls.name?cls:op===0xB8?rt._resolveClassNoInit(ref.owner):null;
+if(to===null||op!==0xB7&&op!==0xB8||to._eng!==undefined)return false;
+const own=to.methodDefs&&to.methodDefs[ref.name+ref.descriptor];
+if(!own)return false;
+const its=to===cls||to.initState===2?onlyCalculates(rt,to,own):null;
+if(its===null)md._calculates=undefined;
+if(!its)return its;}
 return md._calculates=true;}
 function stepBgFiber(rt,fiber,maxOps,deadlineMs){
 if(fiber.done||fiber.frames.length===0){
@@ -7809,7 +7819,7 @@ if(frame.idx===preIdx)frame.idx++;
 bgPushRet(S,pd.ret,directResult);
 break;}
 const targetFn=found.fn;
-if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!(isStatic&&onlyCalculates(targetFn.__clsObj,targetFn.__methodDef))&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
+if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!onlyCalculates(rt,targetFn.__clsObj,targetFn.__methodDef)&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
 frame.idx++;
 const callA=isStatic?args:(args.length===0?[recv]:[recv].concat(args));
 fiber.frames.push(makeBgFrame(targetFn.__clsObj,targetFn.__methodDef,callA));
