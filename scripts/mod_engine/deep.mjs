@@ -45,7 +45,6 @@ const TRIALS = {
             round.played = seen.played; round.after = await state(false); pictures.push(...seen.shots);
         }
         writeFileSync(join(outDir, name + "-impact.json"), JSON.stringify(pictures));
-        await chat("/difficulty peaceful");
         return out.rounds.flatMap((r, i) => r.played ? [] : [i ? "with All hits on, hits show no impact frame" : "kills show no impact frame"]);
     }
 };
@@ -58,6 +57,14 @@ export function spread(list, n) {
 
 // Runs in the page.
 export function deepPage(what, arg, r = globalThis.__minecraftEngineSite.engine.runtime) {
+    try { return deepWork(what, arg, r); }
+    catch (e) {
+        if (!e?.__cls) throw e;
+        const chain = [];
+        for (let x = e; x && chain.length < 5; x = x.cause === x ? null : x.cause) chain.push(x.__cls + ": " + String(x.detailMessage ?? x.message ?? ""));
+        throw Error(chain.join(" <- "));
+    }
+function deepWork(what, arg, r) {
     const mc = "net/minecraft/client/Minecraft", repoType = "net/minecraft/server/packs/repository/PackRepository", packType = "net/minecraft/server/packs/repository/Pack";
     const key = "net/minecraft/client/KeyMapping", options = "net/minecraft/client/Options", screenType = "net/minecraft/client/gui/screens/Screen";
     const client = r.invokeStatic(mc, "getInstance", "()L" + mc + ";", []);
@@ -126,6 +133,7 @@ export function deepPage(what, arg, r = globalThis.__minecraftEngineSite.engine.
     if (what === "screen") { const s = call(gui(), "screen", "()L" + screenType + ";"); return s ? r._getClassName(s).split("/").pop() : ""; }
     throw Error("Unknown " + what);
 }
+}
 
 /** The packs inside a jar with the files each would replace, as {dir: [[namespace, path]]}. names = entries of the jar. */
 export function bundledPacks(names) {
@@ -158,7 +166,7 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         (out.logLines ||= {})[name] = [mark, log.length];
     };
     const shots = {n:0}, picture = name => shots.n++ < 12 ? shot("deep-" + name) : null;
-    await chat("/gamerule advance_time false"); await chat("/time set day"); await chat("/difficulty peaceful"); await sleep(800);
+    await chat("/gamerule advance_time false"); await chat("/time set day"); await chat("/gamerule spawn_mobs false"); await chat("/difficulty easy"); await sleep(800);
 
     await step("items", async () => {
         const some = spread(items, 27);
@@ -200,14 +208,13 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         const all = await page("entities"), some = spread(all, 14);
         out.creatures = {all:all.length, summoned:0};
         if (!some.length) return;
-        await chat("/difficulty easy"); await sleep(300);
         const mark = log.length;
         for (const id of some) { await chat(`/summon ${id} ~3 ~1 ~4`); await sleep(350); }
         await sleep(3500); await picture("creatures");
         out.creatures.summoned = log.slice(mark).filter(l => /\[CHAT\].*Summoned new/.test(l)).length;
         if (out.creatures.summoned < some.length) notes.push(`${some.length - out.creatures.summoned} of ${some.length} creatures not summoned`);
         if (!out.creatures.summoned && some.length > 2) problems.push("no creature could be summoned");
-        await chat("/kill @e[type=!minecraft:player]"); await chat("/difficulty peaceful"); await sleep(1000);
+        await chat("/kill @e[type=!minecraft:player]"); await sleep(1000);
     });
     await step("packs", async () => {
         const before = await page("packs"), ids = before.all.map(p => p.id);
@@ -273,12 +280,14 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         out.settings = {};
         for (const m of (await page("mods")).filter(m => m.menu && modIds.includes(m.id)).slice(0, 4)) {
             let s;
-            try { s = await page("config", m.id); } catch (e) { problems.push("settings of " + m.id + ": " + e.message.slice(0, 250)); continue; }
+            // From the pause menu: a settings screen may ask the screen behind it for things.
+            await key("Escape", "Escape", 27); await sleep(900);
+            try { s = await page("config", m.id); } catch (e) { problems.push("settings of " + m.id + ": " + e.message.slice(0, 250)); await page("close"); await sleep(500); continue; }
             out.settings[m.id] = s;
-            if (!s) { notes.push(m.id + " has no settings screen without another mod"); continue; }
+            if (!s) { notes.push(m.id + " has no settings screen without another mod"); await page("close"); await sleep(500); continue; }
             await sleep(2500); await picture("settings-" + m.id);
             const open = await page("screen");
-            if (!open) problems.push("the settings screen of " + m.id + " closed by itself");
+            if (!open || open === "PauseScreen") problems.push("the settings screen of " + m.id + " closed by itself");
             await key("Escape", "Escape", 27); await sleep(900);
             if (await page("screen")) { await page("close"); await sleep(600); }
         }
