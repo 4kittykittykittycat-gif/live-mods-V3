@@ -203,6 +203,31 @@ test("a redirected call with a result inside the constructor is answered at the 
     assert.ok(plan(()=>null).left.length>0);
 });
 
+test("a call under a condition inside the constructor is asked about and made at the method it calls",()=>{
+    const host="fixture/Client",view="fixture/View",sig="(Lfixture/Textures;)V";
+    const keys=["BM"+view+".load"+sig,"AM"+view+".load"+sig];
+    const plan=(callee,jump=[0x99,0,8])=>{
+        const cp=[null,{tag:10,owner:"java/lang/Object",name:"<init>",descriptor:"()V"},{tag:10,owner:view,name:"load",descriptor:sig},
+            {tag:10,owner:host,name:"wrapWithCondition$abc000$test$load",descriptor:"(L"+view+";Lfixture/Textures;)Z"}];
+        const body=middle=>({name:host,cp,methods:[{name:"<init>",descriptor:"()V",accessFlags:1,
+            code:{bytes:Uint8Array.from([0x2a,0xb7,0,1,0x03,0x57,1,1,...middle,0xb6,0,2,0x03,0x57,0xb1]),exceptionTable:[],maxStack:3,maxLocals:3}}]});
+        // astore_2 astore_1, this.handler(view, textures), ifeq behind the call, and the operands again
+        const asked=[0x4d,0x4c,0x2a,0x2b,0x2c,0xb6,0,3,...jump,0x2b,0x2c];
+        return ctx.plan(body([]),body(asked),["<init>()V","<init>()V","=6+9=4"],
+            ()=>({maker:null,returns:1,partial:true,sites:{hook:"web$site0(I)V",keys,callee}}));
+    };
+    const result=plan(()=>2),sites=[...result.site[0]._callSites.values()];
+    assert.equal(result.left.length,0);
+    assert.equal(sites.length,1);
+    assert.ok(!sites[0].isStatic);
+    assert.equal(sites[0].method.descriptor,"(L"+view+";Lfixture/Textures;)V");
+    const code=[...sites[0].method.code.bytes];
+    assert.deepEqual(code.slice(-4),[0xb6,0,2,0xb1]);
+    assert.equal(code.filter(op=>op===0x99).length,1);
+    assert.ok(plan(()=>null).left.length>0);
+    assert.ok(plan(()=>2,[0x99,0,3]).left.length>0);
+});
+
 test("MixinMerged frames attribute failures across Wasm and recover only the crashing mod",()=>{
     const session=new Map(),reports=[];
     const tctx=vm.createContext({console,TextEncoder,TextDecoder,performance,URL,setTimeout,clearTimeout,atob,btoa,

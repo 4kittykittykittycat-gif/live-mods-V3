@@ -86907,7 +86907,21 @@ placed.push([s,block,{call,id,isStatic:isStaticCall}]);
 i++;k++;continue;}}}
 skip(block);
 continue;}
-if(s>=0)placed.push([s,block]);
+// @WrapWithCondition asks in front of the call and jumps over it: the question and the call are one piece, which runs
+// with the operands at the method called.
+if(ctor&&o.partial&&s>=0&&o.callee&&runs[k+1]&&runs[k+1][0]==="="&&(x[ox[i]]===0xB6||x[ox[i]]===0xB8)){
+const call=o.oldCp[u2At(x,ox[i]+1)],isStaticCall=x[ox[i]]===0xB8;
+const asked="("+(isStaticCall?"":"L"+call.owner+";")+call.descriptor.slice(1,call.descriptor.lastIndexOf(")"))+")Z";
+let over=false;
+for(let m=block[0]+1;m<block[1];m++){
+const p=at[m],ask=b[p]===0x99&&p+s2At(b,p+1)===at[j+1]&&b[at[m-1]]>=0xB6&&b[at[m-1]]<=0xB8?cls.cp[u2At(b,at[m-1]+1)]:null;
+if(ask&&ask.owner===cls.name&&ask.name.indexOf("$")>0&&ask.descriptor===asked)over=true;}
+const id=over&&call.descriptor.endsWith(")V")?o.callee(call):null;
+if(id!==null&&args+(isStaticCall?0:1)+parseMethodDescriptor(call.descriptor).paramSlots<=255){
+placed.push([s,[block[0],j+1],{call,id,isStatic:isStaticCall}]);
+continue;}}
+// One that begins with a store wants operands, which a place does not have.
+if(s>=0&&!isStoreAt(b,at[block[0]]))placed.push([s,block]);
 else if(!skip(block))return null;}}
 if(i!==ox.length-1||j!==at.length-1)return null;
 const inside=function(block){
