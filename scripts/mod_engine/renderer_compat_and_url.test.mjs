@@ -249,7 +249,7 @@ test("26.3 EntityModel subclass inheriting setupAnim(EntityRenderState) is not s
     assert.ok(legacyCls.methodDefs["setupAnim(L" + ERS + ";)V"], "legacy 1.20 EntityModel must still get setupAnim(EntityRenderState) bridge");
 });
 
-test("engine-mode HttpURLConnection keeps URLConnection superName and throws IOException from getInputStream", () => {
+test("engine-mode HttpURLConnection keeps URLConnection superName and throws UnknownHostException from getInputStream", () => {
     const rt = makeEngineRt();
     const httpCls = rt.nativeClasses.get("java/net/HttpURLConnection");
     assert.ok(httpCls, "HttpURLConnection must be registered");
@@ -270,7 +270,7 @@ test("engine-mode HttpURLConnection keeps URLConnection superName and throws IOE
 
     assert.throws(
         () => rt.invokeVirtual(conn, "getInputStream", "()Ljava/io/InputStream;", []),
-        err => err && err.__cls === "java/io/IOException",
-        "HttpURLConnection.getInputStream() must throw java/io/IOException rather than returning null",
+        err => err && err.__cls === "java/net/UnknownHostException",
+        "HttpURLConnection.getInputStream() must throw UnknownHostException rather than returning null",
     );
 });

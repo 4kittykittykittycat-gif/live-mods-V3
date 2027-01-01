@@ -21920,12 +21920,15 @@ const isRemoteHttpUrl=function(u){
 if(!u)return false;
 const pr=(u._protocol||parseUrlParts(u._raw||u._str||"").protocol||"").toLowerCase();
 return pr==="http"||pr==="https";};
+// Mods have no internet here. A request ends as on a desktop without one: the host's name does not resolve.
+const unreachable=function(u){
+return _mEx("java/net/UnknownHostException",scrubAuthText(u._host||parseUrlParts(u._raw||u._str||"").host||""));};
 const resolveUrlStream=function(urlObj){
 if(urlObj&&urlObj._jarOwner)return jarInput(openJarConnection(urlObj));
 const p=urlObj?parseUrlParts(urlObj._raw||urlObj._str||""):null;
 if(!p)return{__cls:_JI+"ByteArrayInputStream",_bytes:new Uint8Array(0),_pos:0};
 if(p.protocol==="http"||p.protocol==="https"){
-throw _mEx(_JI+"IOException","Offline sandbox: unreachable remote URL: "+scrubAuthText(p.raw));}
+throw unreachable(urlObj);}
 let resPath=p.path||"";
 if(p.protocol==="jar"){
 const bang=p.raw.indexOf("!/");
@@ -21976,7 +21979,7 @@ if(n==null)throw _mEx(_NPE,'Cannot invoke "String.lastIndexOf(int)" because "fna
 return guessMime(_js(n));}},
 methods:{
 "<init>(Ljava/net/URL;)V"(u){checkAuthUrlObj(u,"URLConnection.<init>");this._url=u;this._headers=Object.create(null);},
-"connect()V"(){checkAuthUrlObj(this._url,"URLConnection.connect");},
+"connect()V"(){checkAuthUrlObj(this._url,"URLConnection.connect");if(isRemoteHttpUrl(this._url))throw unreachable(this._url);},
 "setConnectTimeout(I)V"(t){this._connectTimeout=t|0;},
 "setReadTimeout(I)V"(t){this._readTimeout=t|0;},
 "setDoInput(Z)V":_NOOP,
@@ -21985,10 +21988,14 @@ methods:{
 "setRequestProperty(Ljava/lang/String;Ljava/lang/String;)V"(k,v){if(!this._headers)this._headers=Object.create(null);this._headers[_js(k)]=_js(v);},
 "addRequestProperty(Ljava/lang/String;Ljava/lang/String;)V"(k,v){if(!this._headers)this._headers=Object.create(null);this._headers[_js(k)]=_js(v);},
 "getInputStream()Ljava/io/InputStream;"(){checkAuthUrlObj(this._url,"URLConnection.getInputStream");return resolveUrlStream(this._url);},
-"getOutputStream()Ljava/io/OutputStream;"(){return{__cls:_JI+"ByteArrayOutputStream",_chunks:[]};},
+"getOutputStream()Ljava/io/OutputStream;"(){
+checkAuthUrlObj(this._url,"URLConnection.getOutputStream");
+if(!isRemoteHttpUrl(this._url))return{__cls:_JI+"ByteArrayOutputStream",_chunks:[]};
+if(!this._doOut)throw _mEx("java/net/ProtocolException","cannot write to a URLConnection if doOutput=false - call setDoOutput(true)");
+throw unreachable(this._url);},
 "getContentLength()I"(){if(!this._url||isRemoteHttpUrl(this._url))return -1;const s=resolveUrlStream(this._url);return s&&s._bytes?(s._bytes.length|0):-1;},
 "getContentLengthLong()J"(){if(!this._url||isRemoteHttpUrl(this._url))return -1n;const s=resolveUrlStream(this._url);return s&&s._bytes?BigInt(s._bytes.length):-1n;},
-"getContentType()Ljava/lang/String;"(){return"application/octet-stream";},
+"getContentType()Ljava/lang/String;"(){return isRemoteHttpUrl(this._url)?null:"application/octet-stream";},
 "getContentEncoding()Ljava/lang/String;"(){
 if(this&&this._responseHeaders){const ks=_OK(this._responseHeaders);for(let i=0;i<ks.length;i++)if(ks[i].toLowerCase()==="content-encoding")return this._responseHeaders[ks[i]];}
 return null;},
@@ -22002,9 +22009,20 @@ staticFields:{HTTP_OK:200,HTTP_NOT_FOUND:404,HTTP_UNAVAILABLE:503},
 methods:{
 "setRequestMethod(Ljava/lang/String;)V"(m){this._method=_js(m);},
 "getRequestMethod()Ljava/lang/String;"(){return this._method||"GET";},
-"getResponseCode()I"(){return 503;},
-"getResponseMessage()Ljava/lang/String;"(){return"Offline";},
-"getErrorStream()Ljava/io/InputStream;"(){return{__cls:_JI+"ByteArrayInputStream",_bytes:new Uint8Array(0),_pos:0};},
+// As the JDK does it: a class of a mod answers through its own getInputStream and header 0.
+"getResponseCode()I"(){
+let err=null;
+try{_iv(this,"getInputStream","()Ljava/io/InputStream;",_EA);}catch(e){err=e;}
+const line=_iv(this,"getHeaderField","(I)Ljava/lang/String;",[0]);
+if(line==null){if(err)throw err;return -1;}
+const m=/^HTTP\/1\.\S* +(-?\d+)(?: (.*))?$/.exec(_js(line));
+if(!m)return -1;
+this._answerText=m[2]===undefined?null:m[2];
+return m[1]|0;},
+"getResponseMessage()Ljava/lang/String;"(){
+_iv(this,"getResponseCode","()I",_EA);
+return this._answerText===undefined?null:this._answerText;},
+"getErrorStream()Ljava/io/InputStream;"(){return null;},
 "setInstanceFollowRedirects(Z)V":_NOOP,
 "disconnect()V":_NOOP,
 "getContentLengthLong()J"(){if(!this._url||isRemoteHttpUrl(this._url))return -1n;const s=resolveUrlStream(this._url);return s&&s._bytes?BigInt(s._bytes.length):-1n;}}});
@@ -22762,15 +22780,9 @@ const _fuStatics=withBare({
 "sizeOf(Ljava/io/File;)J"(f){if(f==null)throw _mEx(_NPE,"file");if(!_iv(f,"exists","()Z",_EA))throw _mEx(_IAE,"Does not exist");return _I64(_iv(f,"length","()J",_EA)||0n);},
 "touch(Ljava/io/File;)V"(f){if(f==null)throw _mEx(_NPE,"file");if(!_iv(f,"exists","()Z",_EA)){_fuMkParent(f);_is("org/apache/commons/io/FileUtils","writeByteArrayToFile","(Ljava/io/File;[B)V",[f,toJavaBytes(new Uint8Array(0))]);}}});
 regAugment("org/apache/commons/io/FileUtils",{staticMethods:_fuStatics,methods:_fuStatics},false,true);}
-const makeOfflineHttpResponse=function(req,handler){
-const kind=handler&&handler._kind?handler._kind:"string";
-const body=kind==="bytes"?toJavaBytes(new Uint8Array(0)):(kind==="stream"?{__cls:_JI+"ByteArrayInputStream",_bytes:new Uint8Array(0),_pos:0}:"");
-return{
-__cls:"java/net/http/HttpResponse",
-_status:503,
-_body:body,
-_uri:(req&&req._uri)||null,
-_request:req||null};};
+// What HttpClient reports when the host's name does not resolve.
+const causedBy=function(err,cause){_iv(err,"initCause","(Ljava/lang/Throwable;)Ljava/lang/Throwable;",[cause]);return err;};
+const offlineHttpError=function(){return causedBy(_mEx("java/net/ConnectException",null),_mEx("java/nio/channels/UnresolvedAddressException",null));};
 regNew("java/net/http/HttpClient$Redirect",{
 superName:_JL+"Enum",
 staticFields:{NEVER:{__cls:"java/net/http/HttpClient$Redirect",_name:"NEVER",_ordinal:0},ALWAYS:{__cls:"java/net/http/HttpClient$Redirect",_name:"ALWAYS",_ordinal:1},NORMAL:{__cls:"java/net/http/HttpClient$Redirect",_name:"NORMAL",_ordinal:2}}});
@@ -23100,10 +23112,11 @@ methods:withBare({
 "executor()Ljava/util/Optional;"(){return _optOfNullable(this._executor);},
 "send(Ljava/net/http/HttpRequest;Ljava/net/http/HttpResponse$BodyHandler;)Ljava/net/http/HttpResponse;"(req,h){
 if(req&&req._uri)checkAuthUrlObj(req._uri,"HttpClient.send");
-return makeOfflineHttpResponse(req,h);},
+throw causedBy(_mEx("java/net/ConnectException",null),offlineHttpError());},
 "sendAsync(Ljava/net/http/HttpRequest;Ljava/net/http/HttpResponse$BodyHandler;)Ljava/util/concurrent/CompletableFuture;"(req,h){
 if(req&&req._uri)checkAuthUrlObj(req._uri,"HttpClient.sendAsync");
-return _is(_JUC+"CompletableFuture","completedFuture","(Ljava/lang/Object;)Ljava/util/concurrent/CompletableFuture;",[makeOfflineHttpResponse(req,h)]);},
+const err=causedBy(_mEx(_JUC+"CompletionException","java.net.ConnectException"),offlineHttpError());
+return _is(_JUC+"CompletableFuture","failedFuture","(Ljava/lang/Throwable;)Ljava/util/concurrent/CompletableFuture;",[err]);},
 "shutdown()V"(){this._closed=true;},
 "shutdownNow()V"(){this._closed=true;},
 "isTerminated()Z"(){return this._closed?1:0;},
@@ -78121,7 +78134,6 @@ c._headers[key]=val;};
 // The answer's headers, as [name, value]; the status line has no name.
 const answer=c=>{
 const h=[];
-if(isA(c,HUC))h.push([null,"HTTP/1.1 "+(iv(c,"getResponseCode","()I")|0)+" "+str(iv(c,"getResponseMessage","()"+LS))]);
 if(c._responseHeaders)for(const k of _OK(c._responseHeaders))h.push([k,c._responseHeaders[k]]);
 return h;};
 const grouped=l=>{
