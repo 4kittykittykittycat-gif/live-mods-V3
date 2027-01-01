@@ -7322,7 +7322,8 @@ function lookupVirtualTarget(rt,cls,owner,name,desc,rName,iface,caller,key){
 const k=rName===name?key:null;
 return rt._lookupMethodHierarchy(cls,rName,desc,true,k,owner,false,iface,caller)
 ||(rName!==name&&rt._lookupMethodHierarchy(cls,name,desc,true,key,owner,false,iface,caller))
-||(iface?rt._lookupMethodHierarchy(rt._resolveClassNoInit(owner),rName,desc,true,k,owner,false,true,caller):null);}
+||(iface?rt._lookupMethodHierarchy(rt._resolveClassNoInit(owner),rName,desc,true,k,owner,false,true,caller):null)
+||(iface&&cls._engSample!==undefined&&rt._engine!==null?rt._engine.portAsks(owner,rName+desc):null);}
 // Generate once per calling convention and arity, never from class or method
 // names. The compiled invokers accept at most 18 positional arguments,
 // including the receiver. Keep larger signatures on the array-based path.
@@ -84642,6 +84643,20 @@ if(md.name==="values"&&!watched.has(id)&&!replaced.has(id))fn=copiedConstants(c,
 if(c._engBelow===true&&(md.accessFlags&ACC_STATIC)===0)fn=hereOr(c,md,fn);
 if(watched.has(id))fn=readyFirst(c,md,k,id,fn);}
 return wrapPw(fn);}
+/** A method the port's version of an interface has and Mojang's class file has not (Netty's EventLoop.inEventLoop is
+    declared further up there), for an object of the engine whose own class is not in the table. */
+function portAsks(owner,key){
+const todo=[classNo.get(owner)],been=new Set();
+for(let ci;todo.length>0;){
+ci=todo.shift();
+if(ci===undefined||been.has(ci))continue;
+been.add(ci);
+const id=keysOf(ci).get(key);
+if(id!==undefined&&(CL[ci][5][(id-mBase[ci])*4+3]&1)!==0){
+const fn=stub(id);
+if(fn!==null)return{owner:classDef(ci),fn,accessFlags:ACC_PUBLIC,isCompiled:true};}
+for(const i of CL[ci][4])todo.push(classNo.get(ST[i]));}
+return null;}
 const lacking=new Set();
 /** Word of a method nobody can call on an object of the engine: its class has no place in the table. */
 function lacks(v,k){
@@ -84659,7 +84674,7 @@ if(names.length>0)from=" (asked by "+names.join(" < ")+")";}catch(x){}
 if(opts.onLack)opts.onLack(n+from);
 else if(typeof console!=="undefined"&&console.warn)console.warn("[mods] The engine has no "+n+" for mods"+from);}
 return{
-lacking,lacks,
+lacking,lacks,portAsks,
 initialize:makeReady,
 options:opts,classBytes,madeClassBytes,officialBytes,portOf,mixins,hasFile,generated,clearPackCache:function(){packFileCache.clear();},
 isTable,owns,resolve,compile,compileSplit,given,allocFor,sampleIs,arraySet,arrayPut,redirect,restoreCallers,replace,relayout,answer,watchCall,preWatch,postWatch,wakeDormant,drain,imports,
