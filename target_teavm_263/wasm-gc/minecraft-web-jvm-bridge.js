@@ -6760,8 +6760,15 @@ var filesStatics={};
 function pStr(p){
 if(p&&p._zfs){return p._zfs.at(p._path);}
 return(p&&p._path!==undefined)?VFS.normalize(p._path):VFS.normalize(toJsStr(p));}
+// The jar of a mod that runs, where its resources say it is (jar:file:/mods/x.jar!/...).
+function modJarBytes(p){
+var m=p&&!p._zfs?/^\/mods\/([^/]+\.jar)$/.exec(pStr(p)):null,all=m&&rt._modLoader&&rt._modLoader.mods;
+for(var i=0;all&&i<all.length;i++){if(all[i].file===m[1]&&!all[i].parent&&all[i].dir&&all[i].dir.bytes){return all[i].dir.bytes;}}
+return null;}
 function jarResBytes(p){
 if(!rt){return null;}
+var whole=modJarBytes(p);
+if(whole){return whole;}
 if(p&&p._jarRes){
 if(typeof rt._openResourceStream==="function"){
 var st=rt._openResourceStream(p._jarRes);
