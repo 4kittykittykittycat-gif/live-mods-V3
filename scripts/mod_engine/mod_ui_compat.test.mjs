@@ -673,7 +673,7 @@ test("mixin plugins initialize on every boot and re-evaluate cached targets", ()
         // The test library exposes its prepared mixin lists only after its
         // plugin lifecycle. Weaving itself must never evaluate a second time.
         const host = {
-            options: {}, isTable: name => name === target || name === other, restoreCallers() {},
+            options: {}, isTable: name => name === target || name === other, restoreCallers() {}, answer() {},
             classBytes: name => resources.get(name + ".class") || Uint8Array.of(1)
         };
         const rt = {

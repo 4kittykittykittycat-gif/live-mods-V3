@@ -13481,6 +13481,12 @@ let s="(";
 for(let i=0;i<paramClasses.length;i++){
 s+=classObjToDescriptor(paramClasses[i]);}
 return s+")";}
+const isHiddenNative=function(c,mn){return c.name===_JL+"Class"&&/^getDeclared(?:Fields|Methods|Constructors|Classes)0$/.test(mn);};
+function onlyPublic(arr,pub){
+if(!pub)return arr;
+const list=arr.filter(function(m){return(m._accessFlags&0x0001)!==0;}),out=_oa(arr.__elemType||_OBJ,list.length);
+for(let i=0;i<list.length;i++)out[i]=list[i];
+return out;}
 function collectMethods(cls,publicOnly){
 if(cls&&isAuthHardHiddenClassName(cls.name,rt)){
 reportAuthBlock("reflect",cls.name,publicOnly?"getMethods":"getDeclaredMethods");
@@ -13530,6 +13536,9 @@ const isStat=!!(sm&&(_HOP.call(sm,k)||_HOP.call(sm,mn)));
 if(publicOnly&&isStat&&c.isInterface&&c!==cls)continue;
 if(seen.has(k))continue;
 seen.add(k);
+if(isHiddenNative(c,mn)){
+if(!publicOnly)out.push(rt._makeReflectMethod(c.name,{name:mn,descriptor:k.slice(p),accessFlags:ACC_PRIVATE|0x0100,annotations:[]}));
+continue;}
 const fnRef=c.methods[k];
 const isAbsIface=!!(c.isInterface&&!isStat&&!hasExplicitAbs&&mn!=="equals"&&mn!=="hashCode"&&mn!=="toString"&&!(fnRef&&fnRef.__isDefaultMethod));
 out.push(rt._makeReflectMethod(c.name,{name:mn,descriptor:k.slice(p),accessFlags:isStat?(0x0001|ACC_STATIC):(isAbsIface?0x0401:0x0001),annotations:[]}));}}
@@ -13592,7 +13601,7 @@ if(publicOnly&&(m.accessFlags&0x0001)===0)continue;
 if(publicOnly&&cur.isInterface&&cur!==cls&&(m.accessFlags&ACC_STATIC)!==0)continue;
 if(m.descriptor.startsWith(prefix)||rt.canonicalizeDescriptor(m.descriptor).startsWith(canonPrefix)){
 return rt._makeReflectMethod(cur.name,m);}}
-}else if(cur.isNative){
+}else if(cur.isNative&&!(publicOnly&&isHiddenNative(cur,name))){
 const tblAbs=cur.isInterface?NATIVE_IFACE_ABSTRACT_METHODS[cur.name]:null;
 const dynAbs=(cur.isInterface&&_IA(cur.abstractMethods)&&cur.abstractMethods.length)?cur.abstractMethods:null;
 const hasExplicitAbs=!!(tblAbs||dynAbs);
@@ -13618,6 +13627,7 @@ const md=k.slice(p);
 if(md.startsWith(prefix)||rt.canonicalizeDescriptor(md).startsWith(canonPrefix)){
 const isStat=!!(sm&&(_HOP.call(sm,k)||_HOP.call(sm,name)));
 if(publicOnly&&isStat&&cur.isInterface&&cur!==cls)continue;
+if(isHiddenNative(cur,name))return rt._makeReflectMethod(cur.name,{name,descriptor:md,accessFlags:ACC_PRIVATE|0x0100,annotations:[]});
 const fnRef=cur.methods[k];
 const isAbsIface=!!(cur.isInterface&&!isStat&&!hasExplicitAbs&&name!=="equals"&&name!=="hashCode"&&name!=="toString"&&!(fnRef&&fnRef.__isDefaultMethod));
 return rt._makeReflectMethod(cur.name,{name,descriptor:md,accessFlags:isStat?(0x0001|ACC_STATIC):(isAbsIface?0x0401:0x0001),annotations:[]});}}
@@ -14122,6 +14132,12 @@ return collectConstructors(getCls(this),true);},
 return findConstructor(getCls(this),paramTypes,false);},
 "getConstructor([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;"(paramTypes){
 return findConstructor(getCls(this),paramTypes,true);},
+// The private natives behind the lists above, which libraries call to get past the JDK's own filter (Reflect, LibJF).
+// The login guard sits in the lists themselves, so it holds here too.
+"getDeclaredFields0(Z)[Ljava/lang/reflect/Field;"(pub){return onlyPublic(collectFields(getCls(this),false),pub);},
+"getDeclaredMethods0(Z)[Ljava/lang/reflect/Method;"(pub){return onlyPublic(collectMethods(getCls(this),false),pub);},
+"getDeclaredConstructors0(Z)[Ljava/lang/reflect/Constructor;"(pub){return onlyPublic(collectConstructors(getCls(this),false),pub);},
+"getDeclaredClasses0()[Ljava/lang/Class;"(){return methods["getDeclaredClasses()[Ljava/lang/Class;"].call(this);},
 "newInstance()Ljava/lang/Object;"(){
 const cn=getInternal(this);
 if(isAuthProtectedClassName(cn,rt)){
@@ -84534,6 +84550,24 @@ rt.addMethod(HN,"failed","(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String
 const e={target,mixin,config,modId:modOf.get(config)||null,reason:reasonOf(error)};
 dropped.push(e);
 o.say("Mixin "+config+":"+mixin+(target?" does not fit "+target:" cannot be used")+" and is left out: "+e.reason);});}
+/** A mod's plugin runs in the middle of Mixin's own start, which expects exceptions from it but no errors: a missing class
+    or a failed initializer there would end the start of every mod. Here only the plugin's own configuration is lost. */
+function guardPlugins(){
+const PH="org/spongepowered/asm/mixin/transformer/PluginHandle",MC="org/spongepowered/asm/mixin/transformer/MixinConfig",IP="org/spongepowered/asm/mixin/extensibility/IMixinConfigPlugin";
+for(const[name,desc,none]of[["onLoad","(Ljava/lang/String;)V",undefined],["getMixins","()Ljava/util/List;",null],["shouldApplyMixin","(Ljava/lang/String;Ljava/lang/String;)Z",1]])
+EM.answer(PH,name+desc,function(r,self,...a){
+const plugin=r.getField(self,PH,"plugin","L"+IP+";");
+if(plugin==null)return none;
+try{return r.invokeInterface(plugin,IP,name,desc,a);}catch(x){
+const j=r.wrapException(x);
+if(name==="onLoad"){
+const c=String(r.invokeVirtual(r.getField(self,PH,"parent","L"+MC+";"),"getName","()Ljava/lang/String;",_EA)),m=mixinConfigNames.get(c);
+configErrors++;
+if(m)m.errors.push("Mixin config "+c+" is left out, its plugin failed: "+reasonOf(j));
+}else if(r.isInstanceOf(j,_JL+"Exception"))throw j;
+const e=r.makeException(_JL+"RuntimeException",formatErrorShort(j));
+e.cause=j;
+throw e;}});}
 /** The innermost message, which says what did not fit. */
 function reasonOf(x){
 let r=x;
@@ -84830,6 +84864,7 @@ function ensureLiveMixin(){
 if(liveReady)return;
 liveReady=true;
 installAsmFastPaths(rt);
+guardPlugins();
 java("start","(L"+WM+"$Host;Z)V",[rt.newInstance(HN,_EA),o.side==="client"?1:0]);
 const seen=new Set();
 for(let i=0;i<o.configs.length;i++){
@@ -85614,7 +85649,10 @@ const ENGINE_IMPOSSIBLE_MODS=new Map([
 ["slipstream","Slipstream hooks native macOS Metal/OpenGL frame presentation, which cannot run in a browser"],
 ["irenehotwire","Hotwire live-hotswaps desktop JVM classes and hooks native mod loading, which browsers cannot run"],
 ["hotwire","Hotwire live-hotswaps desktop JVM classes and hooks native mod loading, which browsers cannot run"],
-["polyplus","PolyPlus bundles native desktop EOS, voice (RNNoise), and FFI cosmetic renderer binaries that cannot run in a browser"]]);
+["polyplus","PolyPlus bundles native desktop EOS, voice (RNNoise), and FFI cosmetic renderer binaries that cannot run in a browser"],
+["viafabricplus","ViaFabricPlus needs desktop startup code that never runs here; Webcraft joins other server versions with its own ViaVersion"],
+["chunks-fade-in","Chunks Fade In only works inside Sodium, which cannot run here; use Chunk Fade Time in Video Settings instead"],
+["chunksfadein","Chunks Fade In only works inside Sodium, which cannot run here; use Chunk Fade Time in Video Settings instead"]]);
 function getEngineImpossibleModReason(id){
 const raw=String(id||"").trim().toLowerCase();
 if(!raw)return"";

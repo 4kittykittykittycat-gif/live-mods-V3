@@ -3586,7 +3586,10 @@
 		"slipstream": "Slipstream hooks native macOS Metal/OpenGL frame presentation, which cannot run in a browser",
 		"irenehotwire": "Hotwire live-hotswaps desktop JVM classes and hooks native mod loading, which browsers cannot run",
 		"hotwire": "Hotwire live-hotswaps desktop JVM classes and hooks native mod loading, which browsers cannot run",
-		"polyplus": "PolyPlus bundles native desktop EOS, voice (RNNoise), and FFI cosmetic renderer binaries that cannot run in a browser"
+		"polyplus": "PolyPlus bundles native desktop EOS, voice (RNNoise), and FFI cosmetic renderer binaries that cannot run in a browser",
+		"viafabricplus": "ViaFabricPlus needs desktop startup code that never runs here; Webcraft joins other server versions with its own ViaVersion",
+		"chunks-fade-in": "Chunks Fade In only works inside Sodium, which cannot run here; use Chunk Fade Time in Video Settings instead",
+		"chunksfadein": "Chunks Fade In only works inside Sodium, which cannot run here; use Chunk Fade Time in Video Settings instead"
 	};
 	var IMPOSSIBLE_MODS_BY_ID = {
 		"AANobbMI": IMPOSSIBLE_MODS_BY_SLUG["sodium"],
@@ -3654,7 +3657,9 @@
 		"ETlrkaYF": IMPOSSIBLE_MODS_BY_SLUG["cubes-without-borders"],
 		"XDGYMuZ6": IMPOSSIBLE_MODS_BY_SLUG["slipstream"],
 		"6CCeZxnF": IMPOSSIBLE_MODS_BY_SLUG["irenehotwire"],
-		"Iw9mZi4a": IMPOSSIBLE_MODS_BY_SLUG["polyplus"]
+		"Iw9mZi4a": IMPOSSIBLE_MODS_BY_SLUG["polyplus"],
+		"rIC2XJV4": IMPOSSIBLE_MODS_BY_SLUG["viafabricplus"],
+		"JaNmzvA8": IMPOSSIBLE_MODS_BY_SLUG["chunks-fade-in"]
 	};
 
 	var NATIVE_SAFE_MOD_SLUGS = {
