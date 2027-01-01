@@ -85,7 +85,7 @@ function makeZipStore(entries) {
     return out;
 }
 
-test("java.awt.Font, TextAttribute and FontRenderContext fail cleanly to FontFormatException without null keys", () => {
+test("java.awt.Font, TextAttribute and FontRenderContext refuse a broken font with FontFormatException without null keys", () => {
     const { rt } = makeRuntime();
 
     const kerning = rt.getStatic("java/awt/font/TextAttribute", "KERNING", "Ljava/awt/font/TextAttribute;");
