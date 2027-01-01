@@ -481,6 +481,14 @@ try {
 				const named = js && await send("Debugger.evaluateOnCallFrame", {callFrameId:js.callFrameId, returnByValue:true,
 					expression:`(t => t.map(x => globalThis.EaglerJvmTranslator?.nameOfFunction?.(x) || x))(${JSON.stringify(tags)})`}).then(r => r.result.value, () => null);
 				const frames = (named || tags).map(x => x || "?");
+				// What the topmost of them were called with.
+				let shown = 0;
+				for (let k = 0; k < paused.length && shown < 3; k++) if (/^jvm__/.test(tags[k])) {
+					shown++;
+					const got = await send("Debugger.evaluateOnCallFrame", {callFrameId:paused[k].callFrameId, returnByValue:true,
+						expression:'Array.from(arguments).map(a => a && typeof a === "object" ? a.__cls || "object" : String(a)).join(", ")'}).then(r => r.result.value, () => null);
+					frames[k] += "(" + String(got).slice(0,300) + ")";
+				}
 				result.stuck.push(frames);
 				note(frames.join(" < ").slice(0,6000));
 				await send("Debugger.resume");
@@ -828,10 +836,15 @@ try {
 		const place = () => ev("(s => [s.x, s.z])(EaglerMods.getState())");
 		await ev("__pad.plug()"); await sleep(8000); await shot("pad");
 		result.gamepad = {screen:await ev(current)};
-		const from = await place();
-		await ev("__pad.axis(1, -1)"); await sleep(4000); await ev("__pad.axis(1, 0)"); await sleep(500);
-		const to = await place();
-		result.gamepad.moved = Math.hypot(to[0] - from[0], to[1] - from[1]);
+		// The spawn may face a wall, so another direction gets its turn.
+		result.gamepad.moved = 0;
+		for (const [axis, way] of [[1,-1],[1,1],[0,-1],[0,1]]) {
+			const from = await place();
+			await ev(`__pad.axis(${axis}, ${way})`); await sleep(4000); await ev(`__pad.axis(${axis}, 0)`); await sleep(500);
+			const to = await place();
+			result.gamepad.moved = Math.max(result.gamepad.moved, Math.hypot(to[0] - from[0], to[1] - from[1]));
+			if (result.gamepad.moved > 1) break;
+		}
 		await shot("pad-moved");
 	}
 
