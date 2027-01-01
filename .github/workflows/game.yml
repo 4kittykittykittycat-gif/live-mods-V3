@@ -1,8 +1,11 @@
 name: Game build
 
 # Builds the game on a runner from Mojang's own downloads and tests it there. A push to the branch game-ci starts it, and
-# ci/request.json on that branch says how far to go. Nothing of the game leaves the runner readable: what it uploads is
-# encrypted (ci/seal.sh), test reports aside.
+# ci/request.json on that branch says how far to go:
+#   link   true links the game and the mod engine: a full build, which the owner counts. Otherwise only what comes before.
+#   links  the commit whose kept links to use instead of linking (page scripts changed, the game did not)
+#   tests  how to play the corpus afterwards: "" not at all, or "FIRST-LAST" ranks
+# Nothing of the game leaves the runner readable: archives are encrypted (ci/seal.sh), only test reports are plain.
 on:
   push:
     branches: [game-ci]
@@ -12,25 +15,38 @@ permissions: { contents: read }
 concurrency: { group: game-ci, cancel-in-progress: false }
 
 jobs:
-  build:
+  plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    timeout-minutes: 5
     outputs:
       link: ${{ steps.req.outputs.link }}
+      links: ${{ steps.req.outputs.links }}
+      shards: ${{ steps.req.outputs.shards }}
     steps:
       - uses: actions/checkout@v4
-      - name: Read the request
-        id: req
+      - id: req
         run: |
           cat ci/request.json
-          echo "link=$(jq -r .link ci/request.json)" >> "$GITHUB_OUTPUT"
+          link=$(jq -r '.link // false' ci/request.json); links=$(jq -r '.links // ""' ci/request.json)
+          [ "$link" = true ] && links=$GITHUB_SHA
+          echo "link=$link" >> "$GITHUB_OUTPUT"; echo "links=$links" >> "$GITHUB_OUTPUT"
+          echo "shards=$(python3 ci/shards.py "$(jq -r '.tests // ""' ci/request.json)")" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: ${{ needs.plan.outputs.link == 'true' || needs.plan.outputs.links == '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      LINK: ${{ needs.plan.outputs.link }}
+    steps:
+      - uses: actions/checkout@v4
       - name: Machine
         run: |
-          nproc; free -g; df -h / /mnt
+          free -g; df -h / /mnt
           free=$(df --output=avail -BG /mnt | tail -1 | tr -dc 0-9)
-          size=$(( free > 30 ? 24 : free - 6 ))
           sudo swapoff -a || true
-          sudo fallocate -l "${size}G" /mnt/build.swap && sudo chmod 600 /mnt/build.swap && sudo mkswap -q /mnt/build.swap && sudo swapon /mnt/build.swap
+          sudo fallocate -l "$(( free > 30 ? 24 : free - 6 ))G" /mnt/build.swap && sudo chmod 600 /mnt/build.swap && sudo mkswap -q /mnt/build.swap && sudo swapon /mnt/build.swap
           sudo sysctl -q vm.swappiness=10
           free -g
       - uses: actions/setup-java@v4
@@ -51,7 +67,7 @@ jobs:
           echo "MC_DIR=$RUNNER_TEMP/minecraft" >> "$GITHUB_ENV"
           python3 -m pip install --disable-pip-version-check -q -r scripts/requirements-ci.txt brotli
       - name: Minecraft from Mojang's servers
-        run: python3 scripts/fetch_minecraft.py --out "$MC_DIR" ${{ steps.req.outputs.link == 'true' && '--assets' || '' }}
+        run: python3 scripts/fetch_minecraft.py --out "$MC_DIR"
       - name: Cache of the compiler and the decompiled groups
         uses: actions/cache@v4
         with:
@@ -88,7 +104,7 @@ jobs:
           ls -la build/mod-engine-packs
       - name: Seal the preparation
         run: |
-          ci/seal.sh "$RUNNER_TEMP/prep" build/mod-engine-packs build/teavm/maven build/teavm/built.txt \
+          ci/seal.sh "$RUNNER_TEMP/prep" build/mod-engine-packs \
             target_teavm_263/build/mod-engine target_teavm_263/build/classes/java/main game263/build/libs
       - uses: actions/upload-artifact@v4
         with:
@@ -96,12 +112,15 @@ jobs:
           path: ${{ runner.temp }}/prep.*
           retention-days: 3
           compression-level: 0
-      # From here on it is a full game build. The owner counts these.
+      # From here on it is a full game build.
       - name: Link the game
-        if: steps.req.outputs.link == 'true'
-        run: python3 build.py link --minecraft-dir "$MC_DIR" --link-memory-mb 12288 --no-wasm-opt
+        if: env.LINK == 'true'
+        run: |
+          python3 build.py link --minecraft-dir "$MC_DIR" --link-memory-mb 12288 --no-wasm-opt
+          mkdir -p build/links && cp -r target_teavm_263/javascript-wasm-gc/wasm-gc build/links/plain
+          ls -la build/links/plain
       - name: Link the mod engine
-        if: steps.req.outputs.link == 'true'
+        if: env.LINK == 'true'
         run: |
           export JAVA_TOOL_OPTIONS=-Xss32m
           ./gradlew --no-daemon --console=plain "-Dmaven.repo.local=$PWD/build/teavm/maven" \
@@ -110,13 +129,14 @@ jobs:
             -Pweb263.linkMemoryMb=12288 -Pweb263.modEngine=true :target_teavm_263:generateWasmGC
           ls -la target_teavm_263/javascript-wasm-gc/wasm-gc
       - name: Keep the links
-        if: steps.req.outputs.link == 'true'
+        if: env.LINK == 'true'
         uses: actions/cache/save@v4
         with:
           key: links-${{ github.sha }}
           path: |
             build/engine
             build/engine-cache
+            build/links
             build/mod-engine-cache
             build/client-26.3-patched.jar
             build/client-26.3-patched.jar.stamp
@@ -128,25 +148,33 @@ jobs:
             target_teavm_263/build/mod-engine
             target_teavm_263/build/classes
             target_teavm_263/build/viaversion-assets
+      - name: Seal the links
+        if: env.LINK == 'true'
+        run: ci/seal.sh "$RUNNER_TEMP/links" build/links target_teavm_263/javascript-wasm-gc target_teavm_263/build/mod-engine
+      - uses: actions/upload-artifact@v4
+        if: env.LINK == 'true'
+        with:
+          name: links
+          path: ${{ runner.temp }}/links.*
+          retention-days: 14
+          compression-level: 0
 
   # Everything after the links: optimize, pack, stage. Runs again on kept links when only page scripts changed.
   site:
-    needs: build
-    if: ${{ always() && (needs.build.outputs.link == 'true' && needs.build.result == 'success' || needs.build.outputs.links != '') }}
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.links != '' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      - name: Read the request
-        id: req
-        run: |
-          links=$(jq -r '.links // ""' ci/request.json)
-          echo "links=${links:-${{ github.sha }}}" >> "$GITHUB_OUTPUT"
       - name: Machine
         run: |
+          free -g; df -h / /mnt
           free=$(df --output=avail -BG /mnt | tail -1 | tr -dc 0-9)
           sudo swapoff -a || true
           sudo fallocate -l "$(( free > 30 ? 24 : free - 6 ))G" /mnt/build.swap && sudo chmod 600 /mnt/build.swap && sudo mkswap -q /mnt/build.swap && sudo swapon /mnt/build.swap
+          sudo sysctl -q vm.swappiness=10
+          free -g
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -161,16 +189,17 @@ jobs:
         run: |
           echo "JDK17_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           echo "JDK25_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
-          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           echo "MC_DIR=$RUNNER_TEMP/minecraft" >> "$GITHUB_ENV"
           python3 -m pip install --disable-pip-version-check -q -r scripts/requirements-ci.txt brotli
       - uses: actions/cache/restore@v4
         with:
           fail-on-cache-miss: true
-          key: links-${{ steps.req.outputs.links }}
+          key: links-${{ needs.plan.outputs.links }}
           path: |
             build/engine
             build/engine-cache
+            build/links
             build/mod-engine-cache
             build/client-26.3-patched.jar
             build/client-26.3-patched.jar.stamp
@@ -192,8 +221,8 @@ jobs:
             build/binaryen
             build/engine-opt
             build/mod-engine
-          key: stage-${{ steps.req.outputs.links }}-${{ github.run_id }}
-          restore-keys: stage-${{ steps.req.outputs.links }}-
+          key: stage-${{ needs.plan.outputs.links }}-${{ github.run_id }}
+          restore-keys: stage-${{ needs.plan.outputs.links }}-
       - name: Tools
         run: |
           rustup target add wasm32-unknown-unknown
@@ -214,13 +243,13 @@ jobs:
           done
           curl -sfL --retry 5 -o "$RUNNER_TEMP/mixin/sponge-mixin-0.17.5+mixin.0.8.7.jar" "https://maven.fabricmc.net/net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar"
           curl -sfL --retry 5 -o "$RUNNER_TEMP/mixin/mixinextras-fabric-0.5.5.jar" "$central/io/github/llamalad7/mixinextras-fabric/0.5.5/mixinextras-fabric-0.5.5.jar"
-          curl -sfL --retry 5 -o "$RUNNER_TEMP/fabric-api.jar" "$(jq -r .url scripts/mod_engine/fabric_api.json)"
           find "$MC_DIR/libraries" -name '*.jar' ! -name '*natives*' -exec cp -n {} "$RUNNER_TEMP/libs/" \;
+          curl -sfL --retry 5 -o "$RUNNER_TEMP/fabric-api.jar" "$(jq -r .url scripts/mod_engine/fabric_api.json)"
           python3 - <<'PY'
           import subprocess, sys
           sys.path.insert(0, "scripts")
           from buildlib import engine_cache
-          engine_cache.process_engine(".", "build", "target_teavm_263/javascript-wasm-gc/wasm-gc",
+          engine_cache.process_engine(".", "build", "build/links/plain",
                                       lambda a, **k: subprocess.run([str(x) for x in a], check=True, **k))
           PY
           python3 -I scripts/mod_engine/prepare.py --jdk "$JDK25_HOME" --jar "$MC_DIR/versions/26.3/26.3.jar" \
@@ -228,7 +257,7 @@ jobs:
       - name: Stage
         run: |
           python3 build.py site --minecraft-dir "$MC_DIR" --mod-engine build/mod-engine --no-relays --brotli-quality 4
-          du -sh site; ls -la site site/wasm-gc site/engine | head -60
+          du -sh site; ls -la site site/wasm-gc site/engine | head -70
       - name: Keep the site
         uses: actions/cache/save@v4
         with: { key: "site-${{ github.run_id }}", path: site }
@@ -240,3 +269,65 @@ jobs:
           path: ${{ runner.temp }}/site.*
           retention-days: 14
           compression-level: 0
+
+  corpus:
+    needs: plan
+    if: ${{ needs.plan.outputs.shards != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - id: kept
+        uses: actions/cache@v4
+        with:
+          path: build/mod-corpus
+          key: corpus-${{ hashFiles('scripts/mod_engine/corpus-26.3.lock.json') }}
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - if: steps.kept.outputs.cache-hit != 'true'
+        run: node scripts/mod_corpus.mjs --locked
+
+  play:
+    needs: [plan, site, corpus]
+    if: ${{ !cancelled() && needs.site.result == 'success' && needs.corpus.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: actions/cache/restore@v4
+        with: { fail-on-cache-miss: true, key: "site-${{ github.run_id }}", path: site }
+      - uses: actions/cache/restore@v4
+        with:
+          fail-on-cache-miss: true
+          path: build/mod-corpus
+          key: corpus-${{ hashFiles('scripts/mod_engine/corpus-26.3.lock.json') }}
+      - name: Play
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+          CHROME_FLAGS: --no-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist --autoplay-policy=no-user-gesture-required
+          WORLD_MS: 420000
+          TITLE_MS: 300000
+        run: |
+          google-chrome --version; nproc; free -g
+          python3 scripts/serve_minecraft_web.py --web site --port 8264 > serve.log 2>&1 &
+          sleep 3; curl -sf -o /dev/null http://127.0.0.1:8264/ || (cat serve.log; exit 1)
+          node scripts/mod_engine/check_corpus.mjs --live --interact --jobs 2 --settle 5 --start ${{ matrix.shard }} --limit 25 \
+            --url "http://127.0.0.1:8264/?webgl&seed=8675309" --out build/live --build "ci-$GITHUB_RUN_ID" > live.out 2>&1 || true
+          tail -5 live.out | cut -c1-2000
+      - name: Reports
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p out && cp build/live/*.json out/ && (cd build/live && tar czf ../../out/logs.tgz *.log) && cp serve.log live.out out/
+          (cd build/live && ls *.jpg >/dev/null 2>&1 && tar cf ../../out/shots.tar *.jpg) || true
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: play-${{ matrix.shard }}
+          path: out
+          retention-days: 14
