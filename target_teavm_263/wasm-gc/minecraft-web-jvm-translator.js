@@ -87013,7 +87013,7 @@ if(own)failed(own,"Forge lifecycle init",x);
 else{say("Forge lifecycle batch failed",x);if(opts.onError)opts.onError("Mod loader","Forge lifecycle init",x);}}}}
 return n;}
 if(rt)rt._modFiles=files;
-return{load,plan,lacksFabric,again,failed,start,invoke,instance,looksClientOnly:isDetectedClientOnlyMod,mods,byId,aside,configs,problems,tweakClass,files,classOwner,records,findDirOwner,findDirOwners,get mixins(){return mixins;},get side(){return side;}};}
+return{load,plan,lacksFabric,again,failed,start,invoke,instance,mods,byId,aside,configs,problems,tweakClass,files,classOwner,records,findDirOwner,findDirOwners,get mixins(){return mixins;},get side(){return side;},looksClientOnly:isDetectedClientOnlyMod};}
 /*engine-boot-v1*/
 // Running the game's engine together with mods. The page and its workers do the same:
 //   const m=T.engineMods({side,table,jars})                        the scripts and both class packs are there by then
