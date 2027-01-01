@@ -86569,7 +86569,8 @@ for(const p of parseMethodDescriptor(call.descriptor).params){
 out.push(p==="J"?0x16:p==="F"?0x17:p==="D"?0x18:p.length>1?0x19:0x15,slot);
 slot+=p==="J"||p==="D"?2:1;}
 copyBlock(b,at,block,md.code.exceptionTable,out,table);
-out.push(creation?0xB0:0xB1);
+const back=desc.slice(desc.lastIndexOf(")")+1);
+out.push(back==="V"?0xB1:back==="J"?0xAD:back==="F"?0xAE:back==="D"?0xAF:back.length>1?0xB0:0xAC);
 return{name,descriptor:desc,accessFlags:0x1002,annotations:[],code:{bytes:new Uint8Array(out),exceptionTable:table,
 maxStack:Math.max(md.code.maxStack,slot+2),maxLocals:Math.max(md.code.maxLocals,slot)}};}
 /**
@@ -86787,13 +86788,14 @@ const s=placeAt===null?-1:placeAt(i,k);
 if(ctor&&o.partial&&runs[k+1]&&runs[k+1][0]==="-"&&(x[ox[i]]===0xB6||x[ox[i]]===0xB7||x[ox[i]]===0xB8||x[ox[i]]===0xB9)){
 const opCode=x[ox[i]],isStaticCall=opCode===0xB8;
 if(opCode===0xB6||isStaticCall){
-const end=at[j-1],handler=b[end]===0xB6?cls.cp[u2At(b,end+1)]:null;
+const end=at[j-1],handler=b[end]===0xB6||b[end]===0xB7||b[end]===0xB8?cls.cp[u2At(b,end+1)]:null;
 const op="Lcom/llamalad7/mixinextras/injector/wrapoperation/Operation;";
-if(handler&&handler.owner===cls.name&&handler.descriptor.endsWith(op+")V")){
+if(handler&&handler.owner===cls.name&&handler.name.indexOf("$")>0){
 const call=o.oldCp[u2At(x,ox[i]+1)],id=s>=0&&o.callee?o.callee(call):null;
-const expectedDesc=(isStaticCall?"(":"(L"+call.owner+";")+call.descriptor.slice(1,-2)+op+")V";
-if(id!==null&&runs[k+1][1]===1&&call.descriptor.endsWith(")V")&&args+(isStaticCall?0:1)+parseMethodDescriptor(call.descriptor).paramSlots<=255&&
-handler.descriptor===expectedDesc){
+// It has the operands of the call, perhaps the call itself (@WrapOperation; @Redirect goes without), and its result.
+const close=call.descriptor.lastIndexOf(")"),takes=(isStaticCall?"(":"(L"+call.owner+";")+call.descriptor.slice(1,close),gives=call.descriptor.slice(close);
+if(id!==null&&runs[k+1][1]===1&&args+(isStaticCall?0:1)+parseMethodDescriptor(call.descriptor).paramSlots<=255&&
+(handler.descriptor===takes+op+gives||handler.descriptor===takes+gives)){
 placed.push([s,block,{call,id,isStatic:isStaticCall}]);
 i++;k++;continue;}}}
 skip(block);

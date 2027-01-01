@@ -47,6 +47,8 @@ include fastutil.txt
 start net/minecraft/client/Minecraft <java/lang/Thread.currentThread 0
 # The client's constructor cannot run in JavaScript, and libraries of mods start themselves in the middle of it.
 sites net/minecraft/client/Minecraft <init>(Lnet/minecraft/client/main/GameConfig;)V
+# What mixins put in the place of a call in there is answered at the method it calls.
+mixin net/minecraft/util/Util backgroundExecutor
 # The two tag list operations occur once in the bytecode but run for thousands of resources per pack reload.
 capture net/minecraft/tags/TagLoader load(Lnet/minecraft/server/packs/resources/ResourceManager;)Ljava/util/Map; BMjava/util/List.clear()V id
 capture net/minecraft/tags/TagLoader load(Lnet/minecraft/server/packs/resources/ResourceManager;)Ljava/util/Map; AMjava/util/List.forEach(Ljava/util/function/Consumer;)V id parsedContents sourceId

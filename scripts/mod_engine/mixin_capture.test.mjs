@@ -183,6 +183,26 @@ test("a constructor WrapOperation gets the live manager and listener exactly onc
     assert.ok(missing.left.some(([,name])=>name===handler));
 });
 
+test("a redirected call with a result inside the constructor is answered at the method it calls",()=>{
+    const host="fixture/Client",util="fixture/Util",type="Lfixture/Executor;",sig="()"+type;
+    const keys=["BM"+util+".executor"+sig,"AM"+util+".executor"+sig],hookSig="(I)V";
+    const plan=callee=>{
+        const cp=[null,{tag:10,owner:"java/lang/Object",name:"<init>",descriptor:"()V"},{tag:10,owner:util,name:"executor",descriptor:sig},
+            {tag:10,owner:host,name:"redirect$abc000$test$executor",descriptor:sig}];
+        const body=middle=>({name:host,cp,methods:[{name:"<init>",descriptor:"()V",accessFlags:1,
+            code:{bytes:Uint8Array.from([0x2a,0xb7,0,1,...middle,0x57,0xb1]),exceptionTable:[],maxStack:2,maxLocals:1}}]});
+        return ctx.plan(body([0xb8,0,2]),body([0x2a,0xb6,0,3]),["<init>()V","<init>()V","=2+2-1=2"],
+            ()=>({maker:null,returns:1,partial:true,sites:{hook:"web$site0"+hookSig,keys,callee}}));
+    };
+    const result=plan(()=>2),sites=[...result.site[0]._callSites.values()];
+    assert.equal(result.left.length,0);
+    assert.equal(sites.length,1);
+    assert.ok(sites[0].isStatic);
+    assert.equal(sites[0].method.descriptor,sig);
+    assert.deepEqual([...sites[0].method.code.bytes],[0x2a,0xb6,0,3,0xb0]);
+    assert.ok(plan(()=>null).left.length>0);
+});
+
 test("MixinMerged frames attribute failures across Wasm and recover only the crashing mod",()=>{
     const session=new Map(),reports=[];
     const tctx=vm.createContext({console,TextEncoder,TextDecoder,performance,URL,setTimeout,clearTimeout,atob,btoa,
