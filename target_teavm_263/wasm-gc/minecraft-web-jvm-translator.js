@@ -7045,6 +7045,7 @@ const msOf=function(n,unit){return Number(rt.invokeVirtual(need(unit),"toMillis"
 rt._settleFuture=function(f,v,e){
 put(f,e==null?v:null,e==null?null:rt.wrapException(e));
 post(f);};
+rt._blockUntil=blockUntil;
 /** Waits for f, for ms or without end (ms<0); whether it has a result then. */
 const wait=function(f,ms){
 if(isDone(f))return true;
@@ -16656,10 +16657,9 @@ const w=f._latchWait&&f._latchWait.l===l?f._latchWait:(f._latchWait={l,end}),lef
 if(left<=0){f._latchWait=null;return 0;}
 suspendLock(f,l,Number.isFinite(left)?left:0);}
 if(!f&&!rt._bgSteppingFromMain){
-const stop=bgNowMs()+(IS_HEADLESS_JS?5000:200);
-rt._bgSteppingFromMain=true;
-try{while(l._count>0&&rt._bgVirtualNowMs<end&&bgNowMs()<stop&&rt.hasBackgroundWork())rt.stepBackgroundThreads(Math.min(25,Math.max(1,end-rt._bgVirtualNowMs)));}
-finally{rt._bgSteppingFromMain=false;}}
+// Threads and timed tasks go on meanwhile.
+const now=()=>Date.now()+(rt._sleepOffsetMs||0),until=now()+(ms===undefined?Infinity:ms);
+rt._blockUntil(()=>l._count<=0||now()>=until,IS_HEADLESS_JS?5000:200);}
 if(l._count<=0)return 1;
 if(ms!==undefined&&rt._bgVirtualNowMs<end)rt._advanceSleepClock(end-rt._bgVirtualNowMs);
 return 0;};
