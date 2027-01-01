@@ -54001,6 +54001,15 @@ _bgRoundRobinIdx:0,
 _bgLoggedErrors:new Set(),
 _bgPendingExecs:new Set(),
 hasBackgroundWork(){return this._bgThreads.length>0||this._bgPendingExecs.size>0;},
+/** A mod draws on the HUD. The port shows its last picture of the HUD again while nothing of the game's own on it has
+    changed, so what a mod changes there came late and stayed too long. Gui has a switch for that; the game sets it back
+    when it looks at the mods of the page again. */
+_modsDrawHud(){
+if(this._hudTimer||typeof setInterval!=="function")return;
+const rt=this,G="net/minecraft/client/gui/Gui",F="webModHudOverlayActive";
+const live=function(){try{if(!rt.getStatic(G,F,"Z"))rt.putStatic(G,F,"Z",1);}catch(e){clearInterval(rt._hudTimer);}};
+this._hudTimer=setInterval(live,1000);
+if(typeof this._hudTimer.unref==="function")this._hudTimer.unref();},
 /** Threads and scheduled tasks of mods in the linked game. Its loop runs in Wasm and calls nothing here by itself, so a
     timer gives them their turns between the frames. They go on on loading screens and when frames are slow. After a
     long frame they may catch up, for up to a quarter of the time they missed: voice and network cannot wait longer. */
@@ -91310,8 +91319,9 @@ const started=function(){
 const l=rt._modLoader;
 if(!l||launched)return;
 launched=true;
-if(side==="server")startWorkerMods(rt,l.mixins,l.start);
-else l.start();};
+if(side==="server"){startWorkerMods(rt,l.mixins,l.start);return;}
+l.start();
+if(l.mixins&&["Hud","Gui"].some(n=>[...l.mixins.mixinsTargeting("net/minecraft/client/gui/"+n)].some(m=>!m.startsWith("net/fabricmc/fabric/"))))rt._modsDrawHud();};
 const ownerIdFor=function(x,fallback){
 const c=extractErrorCulpritModId(x)||extractProvidedByModId(x);
 if(c)return c;
@@ -91613,6 +91623,15 @@ clsObj.methods["stopJei()V"]=_mkCompiledFn(function(r,self){
 cancelDeferred(self);
 if(!origStopFn)origStopFn=r.compileMethod(clsObj,origStopDef);
 return origStopFn(r,[self]);});}}
+if(clsObj.name==="net/fabricmc/fabric/impl/client/rendering/hud/HudElementRegistryImpl"){
+for(const k of Object.keys(mDefs)){
+const md=mDefs[k];
+if(!md.code||!/^(?:add|attach|replace|remove)[A-Z]/.test(md.name))continue;
+let own=null;
+clsObj.methods[k]=_mkCompiledFn(function(r,...a){
+if(own===null)own=r.compileMethod(clsObj,md);
+r._modsDrawHud();
+return own(r,a);});}}
 if(clsObj.name==="net/fabricmc/fabric/api/client/screen/v1/ScreenEvents"){
 const seDesc="(Lnet/minecraft/client/gui/screens/Screen;)Lnet/fabricmc/fabric/api/event/Event;";
 const mkScreenBridge=function(oldNm,newNm,oldIface,newIface,oldMeth,newMeth){
