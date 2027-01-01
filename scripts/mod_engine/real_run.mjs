@@ -41,6 +41,7 @@ async function many() {
 }
 function first1(r) {
 	const f = r.failed && r.failed[0], m = r.mods && r.mods.find((x) => x.errors.length);
+	if (r.refused && r.refused.length) return "refused: " + r.refused.map((x) => x.id + ": " + x.reason).join("; ");
 	return String(f ? f[0] + ": " + f[1] : m ? m.id + ": " + m.errors[0] : r.problems && r.problems[0] || r.dropped && r.dropped[0] && "mixin " + JSON.stringify(r.dropped[0]) || "").replace(/\s+/g, " ");
 }
 
@@ -62,6 +63,7 @@ function one() {
 	ctx.__minecraftMcClassPack = local(readFileSync(join(packs, "engine-classes.zip")));
 	ctx.__minecraftMixinPack = local(readFileSync(join(packs, "mixin-classes.zip")));
 	const jars = [...items.values()].map((it) => ({ filename: it.filename, bytes: local(readFileSync(join(corpus, "jars", it.sha1 + ".jar"))) }));
+	const refused = ctx.EaglerJvmTranslator.planEngineMods(jars, { side }).filter((x) => x.status !== "active" && x.status !== "elsewhere").map((x) => ({ id: x.id, reason: x.reason, needs: x.needs }));
 	// An empty call table: no game class is the linked game's, all of them come from the pack.
 	const engine = ctx.EaglerJvmTranslator.engineMods({ side, jars, table: { chunk: 256, strings: [], allocs: [], sites: {}, captures: {}, constants: {}, classes: [] } });
 	const exports = new Proxy({}, { get: (t, k) => typeof k === "string" && /^(t_|a_|x_|f_)/.test(k) ? () => null : undefined, has: () => true });
@@ -86,9 +88,9 @@ function one() {
 	});
 	const dataErrors = logs.slice(mark).filter((s) => /^error/.test(s) || /Couldn't (parse|load)|Failed to (parse|load)|Parsing error/.test(s)).slice(0, 60);
 	const r = { slug: slugs.join(","), side, entrypoints, data: data && { packs: data.packs, counts: Object.fromEntries(Object.entries(data.counts || {}).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).filter(([n]) => n !== "total" && n !== "minecraft"))]).filter(([, v]) => Object.keys(v).length)) }, dataErrors, times, ms: Math.round(performance.now() - began), failed, problems: (l && l.problems || []).map((x) => String(x).slice(0, 2000)).filter((x) => !/^Mixin: Folded side-effect-free callback/.test(x)), // that one is a note
-		mods: (l && l.mods || []).map((m) => ({ id: m.id, errors: m.errors.map((e) => String(e).slice(0, 3000)) })), records: (engine.records || []).map((x) => ({ id: x.id, status: x.status, reason: x.reason, needs: x.needs })),
+		mods: (l && l.mods || []).map((m) => ({ id: m.id, errors: m.errors.map((e) => String(e).slice(0, 3000)) })), refused,
 		mixins: mixins ? { targets: mixins.targets.size, applied: mixins.applied } : null, dropped: mixins ? JSON.parse(JSON.stringify(mixins.dropped)) : [] };
-	r.ok = !!l && !failed.length && !r.problems.length && !r.dropped.length && r.mods.every((m) => !m.errors.length);
+	r.ok = !!l && !refused.length && !failed.length && !r.problems.length && !r.dropped.length && r.mods.every((m) => !m.errors.length);
 	r.logs = logs.filter((s) => r.ok ? /^(warn|error)/.test(s) : true).slice(-400);
 	if (opt("json")) writeFileSync(opt("json"), JSON.stringify(r)); else console.log(JSON.stringify({ ...r, logs: r.logs.length, mods: r.mods.filter((m) => m.errors.length) }, null, 1));
 	process.exit(0);
