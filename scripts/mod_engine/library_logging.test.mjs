@@ -119,7 +119,7 @@ test("a latch keeps its count, and a bad one is refused", () => {
     assert.equal(Number(j.call(l, "getCount()J")), 0);
     // A task of a scheduler opens it while the caller waits.
     const late = j.make(LATCH + "(I)V", 1), pool = j.stat("java/util/concurrent/Executors", "newScheduledThreadPool(I)Ljava/util/concurrent/ScheduledExecutorService;", 1);
-    j.rt.registerNativeClass("test/Down", {interfaces: ["java/lang/Runnable"], methods: {"run()V"() { j.call(late, "countDown()V"); }}});
+    j.rt.registerNativeClass("test/Down", {interfaces: ["java/lang/Runnable"], methods: {run() { j.call(late, "countDown()V"); }}});
     j.call(pool, "schedule(Ljava/lang/Runnable;JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;", j.make("test/Down()V"), 5n, unit);
     assert.equal(j.call(late, "await(JLjava/util/concurrent/TimeUnit;)Z", 2000n, unit), 1);
     assert.match(j.text(l), /^java\.util\.concurrent\.CountDownLatch@[0-9a-f]+\[Count = 0\]$/);
