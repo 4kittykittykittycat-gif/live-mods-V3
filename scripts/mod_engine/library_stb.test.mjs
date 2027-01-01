@@ -92,3 +92,18 @@ test("stb_rect_pack places boxes where the native library does", () => {
 	assert.equal(pack(64, 100, 64, 0), "1 0,56 12,0 0,0 29,31 0,76 40,74 30,56 29,0 0,88 0,0");
 	assert.equal(pack(70, 90, 20, 1), "0 22,56 12,0 0,0 29,31 14,76 54,0 - 29,0 - 0,0");
 });
+
+test("stb_image_resize2 scales pixels to the native library's bytes, colours by their alpha", () => {
+	const rt = runtime(), MEM = "org/lwjgl/system/MemoryUtil", RS = "org/lwjgl/stb/STBImageResize";
+	const px = Uint8Array.from({ length: 3 * 3 * 4 }, (_x, i) => i % 4 === 3 ? (i % 3 ? 255 : 0) : i * 29);
+	const run = (kind, w, h, layout) => {
+		const a = rt.invokeStatic(MEM, "memAlloc", `(I)${BB}`, [px.length]), b = rt.invokeStatic(MEM, "memAlloc", `(I)${BB}`, [w * h * 4]);
+		rt._buffers.putBytes(a, 0, px);
+		rt.invokeStatic(RS, "stbir_resize_uint8_" + kind, `(${BB}III${BB}IIII)${BB}`, [a, 3, 3, 0, b, w, h, 0, layout]);
+		return hex(rt, b);
+	};
+	assert.equal(run("linear", 2, 2, 4), "95b67659a55653ff65824159769491ff");
+	assert.equal(run("linear", 2, 2, 5), "48676359a75753ff87a4a059759490ff");
+	assert.equal(run("linear", 4, 2, 4), "1936580093c27aa79d8564ffaf1d3fff9bb8da00638037a76e8c6bff809fc1ff");
+	assert.equal(run("linear", 3, 3, 4), Buffer.from(px).toString("hex"));
+});

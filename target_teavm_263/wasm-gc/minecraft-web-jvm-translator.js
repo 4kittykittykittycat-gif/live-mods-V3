@@ -30325,6 +30325,66 @@ regNew(sdl+"SDLGamepad",{staticMethods:withBare({
 "SDL_HasGamepad()Z":_RET0,"SDL_GetGamepads()Ljava/nio/IntBuffer;"(){return _is("org/lwjgl/BufferUtils","createIntBuffer","(I)Ljava/nio/IntBuffer;",[0]);},
 "SDL_OpenGamepad(I)J":p0,"SDL_CloseGamepad(J)V":_NOOP,["SDL_GetGamepadName(J)"+_LS]:none,["SDL_GetGamepadNameForID(I)"+_LS]:none,
 "SDL_GetGamepadTypeForID(I)I":_RET0,"SDL_GetGamepadType(J)I":_RET0,"SDL_GetGamepadAxis(JI)S":_RET0,"SDL_GetGamepadButton(JI)Z":_RET0,"SDL_GetGamepadButtonLabel(JI)I":_RET0,"SDL_GamepadConnected(J)Z":_RET0})});}
+/*stb-resize-v1*/
+// stb_image_resize2 with its default filters, Catmull-Rom up and Mitchell down, and clamped edges. Colours count by their
+// alpha, and where nothing is opaque as they are.
+{const RS="org/lwjgl/stb/STBImageResize",MEM="org/lwjgl/system/MemoryUtil",BB="Ljava/nio/ByteBuffer;",FB="Ljava/nio/FloatBuffer;";
+const C={STBIR_BGR:0,STBIR_1CHANNEL:1,STBIR_2CHANNEL:2,STBIR_RGB:3,STBIR_RGBA:4,STBIR_4CHANNEL:5,STBIR_BGRA:6,STBIR_ARGB:7,STBIR_ABGR:8,STBIR_RA:9,STBIR_AR:10,STBIR_RGBA_PM:11,STBIR_BGRA_PM:12,STBIR_ARGB_PM:13,STBIR_ABGR_PM:14,STBIR_RA_PM:15,STBIR_AR_PM:16,
+STBIR_RGBA_NO_AW:11,STBIR_BGRA_NO_AW:12,STBIR_ARGB_NO_AW:13,STBIR_ABGR_NO_AW:14,STBIR_RA_NO_AW:15,STBIR_AR_NO_AW:16};
+// Channels, where the alpha is that colours are weighed with, and which channel is no colour.
+const clear=l=>l===4||l===6||l===11||l===12?3:l===7||l===8||l===13||l===14||l===10||l===16?0:l===9||l===15?1:-1;
+const layout=l=>l===0||l===3?[3,-1]:l===1?[1,-1]:l===2?[2,-1]:l===4||l===6?[4,3]:l===7||l===8?[4,0]:l===9?[2,1]:l===10?[2,0]:l===15||l===16?[2,-1]:[4,-1];
+const catmull=x=>{x=Math.abs(x);return x<1?1-x*x*(2.5-1.5*x):x<2?2-x*(4+x*(.5*x-2.5)):0;};
+const mitchell=x=>{x=Math.abs(x);return x<1?(16+x*x*(21*x-36))/18:x<2?(32+x*(-60+x*(36-7*x)))/18:0;};
+/** For each place of a line that comes out: which of the line's places go in, and how much. */
+const taps=(from,to)=>Array.from({length:to},(_x,n)=>{
+const k=to/from,up=k>=1,c=(n+.5)/k,r=up?2:2/k,l=[];
+let sum=0;
+for(let i=Math.floor(c-r);i<=Math.ceil(c+r);i++){const w=up?catmull(c-i-.5):mitchell((c-i-.5)*k);if(w!==0){l.push([Math.min(from-1,Math.max(0,i)),w]);sum+=w;}}
+return l.map(([i,w])=>[i,w/sum]);});
+const toLinear=v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4,toSrgb=v=>v<=.0031308?v*12.92:1.055*v**(1/2.4)-.055;
+/** get(x, y, channel) gives and put(x, y, channel, value) takes values of 0 to 1. */
+const resize=(get,w,h,put,W,H,l)=>{
+const[n,a]=layout(l),m=a<0?n:n*2,tx=taps(w,W),ty=taps(h,H),mid=new Float64Array(W*h*m),px=new Float64Array(m);
+for(let y=0;y<h;y++)for(let x=0;x<W;x++)for(const[i,f]of tx[x]){
+const o=(y*W+x)*m,al=a<0?1:get(i,y,a);
+for(let c=0;c<n;c++){const v=get(i,y,c);mid[o+c]+=f*(c===a?v:v*al);if(a>=0)mid[o+n+c]+=f*v;}}
+for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+px.fill(0);
+for(const[i,f]of ty[y])for(let c=0;c<m;c++)px[c]+=f*mid[(i*W+x)*m+c];
+const al=a<0?1:px[a];
+for(let c=0;c<n;c++)put(x,y,c,c===a||a<0?px[c]:al<1e-9?px[n+c]:px[c]/al);}};
+const bytes=(src,w,h,ss,dst,W,H,ds,l,srgb)=>{
+const n=layout(l)[0],a=clear(l),si=ss||w*n,di=ds||W*n,lin=srgb?Array.from({length:256},(_x,v)=>toLinear(v/255)):null;
+resize((x,y,c)=>{const v=src[y*si+x*n+c];return lin&&c!==a?lin[v]:v/255;},w,h,(x,y,c,v)=>{v=Math.min(1,Math.max(0,v));dst[y*di+x*n+c]=Math.floor((lin&&c!==a?toSrgb(v):v)*255+.5);},W,H,l);};
+const ok=(w,h,W,H)=>w>0&&h>0&&W>0&&H>0;
+const need=(w,h,st,l,e)=>(st||w*layout(l)[0]*e)*(h-1)+w*layout(l)[0]*e;
+const viewAt=(p,n)=>_is(MEM,"memByteBuffer","(JI)"+BB,[p,n]);
+const read=b=>rt._buffers.bytesOf(b,b._pos,b._limit-b._pos);
+/** Resizes between two byte buffers; the one that comes out is written back whole, its padding as it was. */
+const run=(s,w,h,ss,d,W,H,ds,l,srgb)=>{const out=read(d).slice(0,need(W,H,ds,l,1));bytes(read(s),w,h,ss,out,W,H,ds,l,srgb);rt._buffers.putBytes(d,d._pos,out);};
+const floats=(s,w,h,ss,d,W,H,ds,l)=>{
+const n=layout(l)[0],F=b=>{const u=read(b).slice();return new Float32Array(u.buffer);},a=F(s),o=F(d),si=ss?ss/4:w*n,di=ds?ds/4:W*n;
+resize((x,y,c)=>a[y*si+x*n+c],w,h,(x,y,c,v)=>{o[y*di+x*n+c]=v;},W,H,l);
+rt._buffers.putBytes(d,d._pos,new Uint8Array(o.buffer));};
+const st={};
+for(const[k,srgb]of[["linear",false],["srgb",true]]){
+const N="stbir_resize_uint8_"+k;
+st["n"+N+"(JIIIJIIII)J"]=function(s,w,h,ss,d,W,H,ds,l){
+if(!ok(w,h,W,H))return 0n;
+// No memory given: the library makes it.
+const at=BigInt(d)===0n?BigInt(_is(MEM,"nmemAlloc","(J)J",[BigInt(need(W,H,ds,l,1))])):BigInt(d);
+run(viewAt(s,need(w,h,ss,l,1)),w,h,ss,viewAt(at,need(W,H,ds,l,1)),W,H,ds,l,srgb);return at;};
+const buf=function(s,w,h,ss,d,W,H,ds,l){
+if(!ok(w,h,W,H))return null;
+if(d===null)d=_is(MEM,"memAlloc","(I)"+BB,[need(W,H,ds,l,1)]);
+run(s,w,h,ss,d,W,H,ds,l,srgb);return d;};
+st[N+"("+BB+"III"+BB+"IIII)"+BB]=buf;st[N+"("+BB+"III"+BB+"IIIIJ)"+BB]=buf;}
+st["stbir_resize_float_linear("+FB+"III"+FB+"IIII)"+FB]=function(s,w,h,ss,d,W,H,ds,l){
+if(!ok(w,h,W,H))return null;
+if(d===null)d=_is(MEM,"memAllocFloat","(I)"+FB,[need(W,H,ds,l,4)/4]);
+floats(s,w,h,ss,d,W,H,ds,l);return d;};
+regNew(RS,{staticMethods:st,staticFields:C});}
 /*stb-image-write-v1*/
 // stb_image_write: PNG, BMP, TGA and JPEG files of 1 to 4 channels, to a path or in pieces to a callback.
 {const STB="org/lwjgl/stb/",MEM="org/lwjgl/system/MemoryUtil",BB="Ljava/nio/ByteBuffer;",CS="Ljava/lang/CharSequence;",CB=STB+"STBIWriteCallback",CBI=CB+"I";
