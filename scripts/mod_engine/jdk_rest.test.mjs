@@ -136,3 +136,23 @@ test("images are copied pixel by pixel and scaled", () => {
     const s = call(a, "getScaledInstance(III)Ljava/awt/Image;", 6, 2, 2);
     assert.deepEqual([0, 1, 2, 5].map(x => rgb(s, x, 0)), [0xff102030, 0xff102030, 0xff204060, 0xff306090]);
 });
+
+// javac --release 25 -g:none of:
+//   import java.util.*;import java.util.concurrent.locks.LockSupport;
+//   public class W implements Runnable{
+//    static volatile boolean flag;static String out="";boolean waits;W(boolean w){waits=w;}
+//    public void run(){
+//     if(waits)Optional.of(this).ifPresent(x->{long n=0;while(!flag){LockSupport.parkNanos(1000000L);n++;}out+="woken ";});
+//     else{for(int i=0;i<3;i++)try{Thread.sleep(2);}catch(InterruptedException e){}out+="set ";flag=true;}}
+//    static void go(){new Thread(new W(false)).start();new Thread(new W(true)).start();}
+//    static String out(){return out;}
+//   }
+const W = "H4sIAAAAAAAC/7VVbVMbVRR+bhKyybItMVDayrTQCpjE1rS+22BFkAo1FGwwCPh2SW5gyWZ33d1A8d0Zf4T60S98FarA0Bl/gONvcfzsdKzn7oa3Ju04zpiZfTv3Oec857nn3Pz2996vAMbwjYoQwgoiGtoQZUis8FWeNbi5lJ1aXBEljyE6pJu6d50hnEoX44ghrkDV0A6Ngc0ytK1x3XPpfV7FSXQoSGh4AkmGpB+r7ulGdsr2dMvkBkPIqjCkUvmH8+TS+WZ4LkkkuzScQjfx4KWSsIlQb+ootlI3SxKdHbVMt14TTk7SOKPhLJ5kiOuVaUe4wiS/vtRj3dLFNgS/kIrz6FXQp+ECLh4TZWbZEbxMRbuGEDZDJHUzXVTQz3D+EDRhesJx6rYnymN3JGfKI4Ub1PA0UiSkVSc6ySMaFDxHN5eoXIaMhmdwieF0jVcFkStxb1b3liVNj5tS6MFUs2e62SQzPqshK/cpUjH4kkqGq3Kfn5O859NFWeYL0vAipTsa9HbdNPmiIXIB5mUNr8jmaCMGjifDXNOQk5bQktUQjV2K43UMK3hDFjlyTLTCuuuJGsOpIIVuZaeJoUc8Ba/lZLw3pdMYQ1eqRSEq3sK4ggkNN/E2Q2eLIMTNll+Uo5U4jZ3tGBlWMYVpBe9ouC13dvCwIUokdd1xqFOyhlWqutk83Qt127YcChu3uVO9xU3LTdLAZGJ4lwEKZve7/JhsJO+oVaZH2KmbDCcKHi9VJ7k901iscZ3M3amFVlQZ1IOmcRV8tF+wjzpYYdAMXlss835K0X+FpiOVn/W9Y0MlozGwiRHL8lzP4fak8JatspuAeEih/eErdkThN8iyho/BE+AxVElV5gqvLwYSWGFrVlWYfQS0VNj4RIGjwQWJc/Ewnm6uEiqb97lRVl7hJc9y1hnaa0e/fj9KouEUkBznZtkQbn/esqp1O9cs0aMcZ9Zt8d8Wg5SP9003r45ywyjonsiRJKsq1nBHwbqc3k8Z+pvQAftgoG/sy/Dd/y9DA77wyBO3ZUnUXxOmKZxRg7uuoD78gmHgX1FV8NWxw7AVlNo1ANP5GqN5YigijHF5VtGYxuQp6Q9su/+t0EWHFqHeo7duwofoqWZ2wDI9v0DZDA4gzCHawCzJPzV6vpb5Gcr3SGZ2cWIPncA2Tm8gHR7qif6Izi707OLcBiKT3zK28eCPLQzsIQ3cxUDkLi5vUrBzeAqDdDHMU7gEot33wdikQqa/0HaSqOYOkl5FcMoM3MP5uXuIzYV3cGUHz2/jpX1L5MAScJaVjjXcE/SUvwjR+Ml/i2MB71MlcrXXVwno3MWrXRgi3lu4vovRbdwIQn0gXQnyYUKVA9wIeo1sUogL8eEtXP4BiS7kd3GrV+XDGw/+9Asu+AVv+grO+2qH7iMUSRK5xYPakg1y0eRMA0z/kijR/QzFN+kqowIddcKt+HcDn8lNorfP8SW+xtl/AH/dIwhzCAAA";
+
+// SkyHanni's runBlocking in an event handler: the wait lies below a native frame, so the thread cannot be put aside.
+test("a thread that waits below a native frame lets the others work", () => {
+    rt.defineClass(ctx.EaglerJvmTranslator.parseClass(new ctx.Uint8Array(gunzipSync(Buffer.from(W, "base64")))));
+    stat("W", "go()V");
+    for (let i = 0; i < 60; i++) rt.stepBackgroundThreads(5);
+    assert.equal(rt.asJsString(stat("W", "out()" + S)), "set woken ");
+});

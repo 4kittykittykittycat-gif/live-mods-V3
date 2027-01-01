@@ -26647,7 +26647,8 @@ nanoTime:sysNowNs,
 "nanoTime()J":sysNowNs}
 },true);
 const _pumpBgFromMain=function(budgetMs){
-if(rt._bgActiveFiber||rt._bgSteppingFromMain||!rt.hasBackgroundWork())return 0;
+if(rt._bgActiveFiber)return rt._stepOtherThreads(budgetMs);
+if(rt._bgSteppingFromMain||!rt.hasBackgroundWork())return 0;
 rt._bgSteppingFromMain=true;
 try{return rt.stepBackgroundThreads(budgetMs);}
 finally{rt._bgSteppingFromMain=false;}};
@@ -54301,6 +54302,17 @@ stepBgFiber(this,f,25000,dl);}
 if(f.done){
 const idx=this._bgThreads.indexOf(f);
 if(idx>=0)this._bgThreads.splice(idx,1);}},
+/** A background thread waits where it cannot be put aside, below a native frame: what it waits for gets its turn here. */
+_stepOtherThreads(budgetMs){
+const f=this._bgActiveFiber,depth=this._bgNested|0;
+if(!f||depth>=4||!this.hasBackgroundWork())return 0;
+const any=curBgFiberAny,nd=this._bgNativeDepth,mod=this.currentModId;
+f._nested=true;this._bgNested=depth+1;
+this._bgActiveFiber=null;curBgFiberAny=null;this._bgNativeDepth=0;
+try{return this.stepBackgroundThreads(budgetMs);}
+finally{
+this._bgActiveFiber=f;curBgFiberAny=any;this._bgNativeDepth=nd;this.currentModId=mod;
+f._nested=false;this._bgNested=depth;}},
 stepBackgroundThreads(budgetMs){
 if(this._timers!==undefined&&this._timers.length>0)this._runTimers();
 const list=this._bgThreads;
@@ -54330,6 +54342,7 @@ for(let k=0;k<n;k++){
 if(totalOps>=maxTotalOps||bgNowMs()>=deadline)break;
 const f=list[(startIdx+k)%n];
 if(!f||f.done){anyDone=true;continue;}
+if(f._nested)continue;
 if(f.state==="SLEEPING"||f.state==="WAITING"||f.state==="PARKED"){
 if(f.wakeAtMs>0&&vNow>=f.wakeAtMs){
 f.state="RUNNABLE";
@@ -79691,7 +79704,8 @@ if(stoppable&&t&&t._interrupted){t._interrupted=false;throw ex(JL+"InterruptedEx
 if(ok()){if(b)b._aqsFor=null;return 1;}
 if(b&&rt._bgNativeDepth===0){if(b._aqsFor!==s){b._aqsFor=s;b._aqsUntil=now()+ms;}if(now()>=b._aqsUntil){b._aqsFor=null;return 0;}b._retryInvoke=true;rt._bgYieldSleep(1);}
 const end=now()+ms,stop=performance.now()+Math.min(ms,200);
-if(!b&&!rt._bgSteppingFromMain){rt._bgSteppingFromMain=true;try{while(rt.hasBackgroundWork()&&now()<end&&performance.now()<stop){rt.stepBackgroundThreads(5);if(ok())return 1;}}finally{rt._bgSteppingFromMain=false;}}
+if(b)while(rt.hasBackgroundWork()&&now()<end&&performance.now()<stop){rt._stepOtherThreads(5);if(ok())return 1;}
+else if(!rt._bgSteppingFromMain){rt._bgSteppingFromMain=true;try{while(rt.hasBackgroundWork()&&now()<end&&performance.now()<stop){rt.stepBackgroundThreads(5);if(ok())return 1;}}finally{rt._bgSteppingFromMain=false;}}
 if(ms===Infinity)throw ise("Cannot suspend this call on a lock");
 return 0;};
 const nanos=n=>Number(n)/1e6,none=()=>{throw uoe();};
