@@ -13,3 +13,14 @@ test("the port's own interface methods are found along its interfaces", () => {
 	assert.equal(portAsks(ST[0], "hidden()Z"), null); // listed without a way to call it: kept from mods on purpose
 	assert.equal(portAsks(ST[0], "missing()V"), null);
 });
+// A reload barrier that is a lambda of the game has no class here but Object, whose wait() took the place of its wait(Object).
+test("an interface's overload of an Object method is not answered by Object", () => {
+	const at = source.indexOf("const OBJECT_OVERLOADS="), body = source.slice(at, source.indexOf("\n// Generate once", at));
+	const lookup = new Function(body + ";return lookupVirtualTarget;")(), object = {fn: "Object's"}, game = {fn: "the game's"};
+	const rt = {_engine: {portAsks: (o, k) => o === "Barrier" && k === "wait(Ljava/lang/Object;)LF;" ? game : null}, _lookupMethodHierarchy: () => object};
+	const ask = (cls, name, desc, iface = true) => lookup(rt, cls, "Barrier", name, desc, name, iface, null, null);
+	assert.equal(ask({_engSample: {}}, "wait", "(Ljava/lang/Object;)LF;"), game);
+	assert.equal(ask({_engSample: {}}, "wait", "(J)V"), object);
+	assert.equal(ask({_engSample: {}}, "equals", "(Ljava/lang/Object;)Z"), object);
+	assert.equal(ask({}, "wait", "(Ljava/lang/Object;)LF;"), object);
+});

@@ -69,4 +69,8 @@ test("a zip opens as a file system of its own, and close() writes it back", () =
 	assert.equal(text(pi(q, "toUri", "()Ljava/net/URI;")), "jar:file:///fc/a.zip!/data/%C3%A9.txt"); fails(() => pi(q, "toFile", "()Ljava/io/File;"), UOE); fails(() => pi(path("fc"), "resolve", "(" + P + ")" + P, q), "nio/file/ProviderMismatchException");
 	call("copy", "(" + P + P + CO + ")" + P, q, path("fc/out")); assert.equal(read(path("fc/out")), "in the zip"); iv(fs, "close", "()V"); iv(fs, "close", "()V"); assert.equal(+iv(fs, "isOpen", "()Z"), 0); fails(() => read(q), "nio/file/ClosedFileSystemException");
 	fails(() => iv(rt.invokeStatic(FSS, "getDefault", "()" + LFS, []), "close", "()V"), UOE);
+	// The jar of a running mod is no file here, but where its resources say it is (malilib looks for its languages there).
+	const bytes = call("readAllBytes", "(" + P + ")[B", zip), had = rt._modLoader, mod = path("/mods/a mod.jar"); fails(() => open(mod), NSF, "/mods/a mod.jar");
+	rt._modLoader = { mods: [{ file: "a mod.jar", dir: { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) } }] };
+	try { fs = open(mod); assert.equal(read(at(fs, "/data/é.txt")), "in the zip"); assert.equal(has(mod), 1); fails(() => open(path("/mods/other.jar")), NSF); } finally { rt._modLoader = had; }
 });
