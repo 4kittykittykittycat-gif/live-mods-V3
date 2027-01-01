@@ -2824,7 +2824,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/world/level/biome/MultiNoiseBiomeSource.java",
           "edits": "twins/net/minecraft/world/level/biome/MultiNoiseBiomeSource.json",
-          "sha256": "2709adeff669e7a5d12a231c85aafa30ae91403b116bfc2f25ea8d55f81acd12"
+          "sha256": "3a9f201f33e03cf8aa12a6f1b68abc63a4f63fdd019b40814ce622c46887a073"
         }
       ]
     },
