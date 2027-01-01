@@ -33,16 +33,27 @@ final class Moved {
 	/** The port's class: its methods, and for a changed one those the port added that its body calls. */
 	private final Map<String, MethodNode> methods = new HashMap<>();
 	private final Map<String, List<MethodNode>> helpers = new LinkedHashMap<>();
+	/** Mojang's lambdas the port has under another name. */
+	private final Map<String, MethodNode> lambdas = new HashMap<>();
 
 	private Moved(String name, byte[] official, String[] changed) {
 		ClassNode port = new ClassNode(), theirs = new ClassNode();
 		new ClassReader(WebMixin.host.classBytes(name)).accept(port, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-		new ClassReader(official).accept(theirs, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG);
+		new ClassReader(official).accept(theirs, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
 		for (MethodNode method : port.methods) {
 			methods.put(method.name + method.desc, method);
 		}
 		Set<String> known = new HashSet<>();
 		theirs.methods.forEach(method -> known.add(method.name + method.desc));
+		// The port's lambdas have other numbers, and some take more arguments.
+		for (MethodNode method : theirs.methods) {
+			String key = method.name + method.desc;
+			if (method.name.startsWith("lambda$") && !methods.containsKey(key)) {
+				String maker = method.name.substring(0, method.name.lastIndexOf('$') + 1);
+				lambdas.put(key, method);
+				helpers.put(key, port.methods.stream().filter(ours -> ours.name.startsWith(maker) && leads(method, ours)).toList());
+			}
+		}
 		for (String key : changed) {
 			MethodNode method = methods.get(key);
 			if (method == null || method.name.startsWith("<")) {
@@ -52,7 +63,7 @@ final class Moved {
 			for (AbstractInsnNode insn : method.instructions) {
 				if (insn instanceof MethodInsnNode call && call.owner.equals(name) && !known.contains(call.name + call.desc)) {
 					MethodNode helper = methods.get(call.name + call.desc);
-					if (helper != null && !found.contains(helper) && helper.desc.startsWith(method.desc.substring(0, method.desc.indexOf(')')))) {
+					if (helper != null && !found.contains(helper) && leads(method, helper)) {
 						found.add(helper);
 					}
 				}
@@ -61,6 +72,11 @@ final class Moved {
 				helpers.put(key, found);
 			}
 		}
+	}
+
+	/** A handler gets the arguments of the method around it, so those have to come first. */
+	private static boolean leads(MethodNode method, MethodNode helper) {
+		return helper.desc.startsWith(method.desc.substring(0, method.desc.indexOf(')'))) && helper.desc.endsWith(")V") == method.desc.endsWith(")V");
 	}
 
 	private static Moved of(String name) {
@@ -110,29 +126,39 @@ final class Moved {
 				continue;
 			}
 			for (Map.Entry<String, List<MethodNode>> entry : moved.helpers.entrySet()) {
-				MethodNode body = moved.methods.get(entry.getKey());
-				if (!method.matches(null, body.name, body.desc).isMatch() || places.stream().anyMatch(place -> has(body, place))) {
+				MethodNode lambda = moved.lambdas.get(entry.getKey()), body = lambda != null ? lambda : moved.methods.get(entry.getKey());
+				if (!method.matches(null, body.name, body.desc).isMatch() || lambda == null && places.stream().anyMatch(place -> count(body, place) > 0)) {
 					continue;
 				}
-				for (MethodNode helper : entry.getValue()) {
-					if (Type.getReturnType(helper.desc).equals(Type.getReturnType(body.desc)) && places.stream().allMatch(place -> has(helper, place))) {
-						((List<Object>) selectors).set(i, helper.name + helper.desc);
-						WebMixin.host.log(Level.DEBUG.ordinal(), mixin.name + "." + handler.name + ": " + selector + " is in " + helper.name + " here", null);
-						break;
-					}
+				List<MethodNode> found = entry.getValue().stream().filter(helper -> takes(handler, annotation, body, helper) && places.stream()
+						.allMatch(place -> lambda == null ? count(helper, place) > 0 : count(helper, place) == count(body, place))).toList();
+				if (found.size() == 1 && places.stream().allMatch(place -> count(found.get(0), place) > 0)) {
+					((List<Object>) selectors).set(i, found.get(0).name + found.get(0).desc);
+					WebMixin.host.log(Level.DEBUG.ordinal(), mixin.name + "." + handler.name + ": " + selector + " is in " + found.get(0).name + " here", null);
 				}
 			}
 		}
 	}
 
-	private static boolean has(MethodNode method, MemberInfo place) {
+	/** A callback takes all arguments of the method or none, and one that ends it has to return what it does. */
+	private static boolean takes(MethodNode handler, AnnotationNode annotation, MethodNode body, MethodNode helper) {
+		if (!annotation.desc.equals("Lorg/spongepowered/asm/mixin/injection/Inject;")) {
+			return true;
+		}
+		return (handler.desc.startsWith("(Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo")
+				|| Arrays.equals(Type.getArgumentTypes(helper.desc), Type.getArgumentTypes(body.desc)))
+				&& (!Boolean.TRUE.equals(value(annotation, "cancellable")) || Type.getReturnType(helper.desc).equals(Type.getReturnType(body.desc)));
+	}
+
+	private static int count(MethodNode method, MemberInfo place) {
+		int result = 0;
 		for (AbstractInsnNode insn : method.instructions) {
 			if (insn instanceof MethodInsnNode call && place.matches(call.owner, call.name, call.desc).isMatch()
 					|| insn instanceof FieldInsnNode field && place.matches(field.owner, field.name, field.desc).isMatch()) {
-				return true;
+				result++;
 			}
 		}
-		return false;
+		return result;
 	}
 
 	private static ITargetSelector parse(String selector) {
