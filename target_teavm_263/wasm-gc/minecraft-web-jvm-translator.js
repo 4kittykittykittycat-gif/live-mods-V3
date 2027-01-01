@@ -6774,6 +6774,7 @@ const eb=finishedExec._bgFibers;
 const eIdx=eb.indexOf(fiber);
 if(eIdx>=0)eb.splice(eIdx,1);}
 fiber._execObj=null;
+if(fiber._onEnd){const end=fiber._onEnd;fiber._onEnd=null;if(!forcedTeardown)end(fiber._ret,fiber._poolErr||null);}
 if(fiber.threadObj){
 fiber.threadObj._alive=false;
 if(fiber._isPoolWorker)fiber.threadObj._target=null;}
@@ -6805,7 +6806,7 @@ frame.idx=hIdx;
 return true;}}}}
 fiber.frames.pop();}
 fiber._poolErr=ex;
-dispatchUncaughtBgException(rt,fiber.threadObj,fiber._execObj||null,ex,fiber.entryClsName);
+if(!fiber._onEnd)dispatchUncaughtBgException(rt,fiber.threadObj,fiber._execObj||null,ex,fiber.entryClsName);
 bgFinishFiber(rt,fiber);
 return false;}
 function dispatchUncaughtBgException(rt,threadObj,execObj,err,tagHint){
@@ -7094,11 +7095,18 @@ const n=rt._execDepth|0;
 if(n>=16){later(0,run);return;}
 rt._execDepth=n+1;
 try{run();}finally{rt._execDepth=n;}};
-const supply=function(d,make,exec){
+/** Code that waits for another thread by turning on the spot never ends when it runs at once: it gets a thread. */
+const spins=function(d,fn){
+if(rt._execDepth>=16||!fn||!fn.__lambdaTarget||typeof rt._resolveBgEntryFrame!=="function")return false;
+const frame=rt._resolveBgEntryFrame(fn);
+if(!frame||!frame.insns.some(function(i){return i.op===0xB8&&frame.cp[i.idx].name==="onSpinWait";}))return false;
+rt._runBgRunnable(fn,frame,null,function(v,e){if(!isDone(d))put(d,v,e?encode(e):null);post(d);});
+return true;};
+const supply=function(d,make,exec,fn){
 const task=function(){
 if(!isDone(d))try{put(d,make(),null);}catch(x){put(d,null,encode(caught(x)));}
 post(d);};
-if(exec===null)onPool(task);
+if(exec===null){if(!spins(d,fn))onPool(task);}
 else ii(exec,EXEC,"execute","(Ljava/lang/Runnable;)V",[asRunnable(task)]);
 return d;};
 const getOf=function(s){need(s);return function(){return ii(s,SUP,"get",_DO,_EA);};};
@@ -7182,9 +7190,9 @@ const statics={
 ["completedStage(Ljava/lang/Object;)L"+CS+";"]:ofValue,
 ["failedFuture(Ljava/lang/Throwable;)L"+CF+";"]:ofError,
 ["failedStage(Ljava/lang/Throwable;)L"+CS+";"]:ofError,
-["supplyAsync(L"+SUP+";)L"+CF+";"](s){return supply(fresh(),getOf(s),null);},
+["supplyAsync(L"+SUP+";)L"+CF+";"](s){return supply(fresh(),getOf(s),null,s);},
 ["supplyAsync(L"+SUP+";L"+EXEC+";)L"+CF+";"](s,x){need(x);return supply(fresh(),getOf(s),x);},
-["runAsync(Ljava/lang/Runnable;)L"+CF+";"](r){return supply(fresh(),runOf(r),null);},
+["runAsync(Ljava/lang/Runnable;)L"+CF+";"](r){return supply(fresh(),runOf(r),null,r);},
 ["runAsync(Ljava/lang/Runnable;L"+EXEC+";)L"+CF+";"](r,x){need(x);return supply(fresh(),runOf(r),x);},
 ["allOf([L"+CF+";)L"+CF+";"](all){
 const d=fresh(),n=need(all).length;
@@ -7607,14 +7615,14 @@ const rv=S.pop();
 const rd=frame.retDesc;
 fiber.frames.pop();
 if(fiber.frames.length>0)bgPushRet(fiber.frames[fiber.frames.length-1].stack,rd,rv);
-else{bgFinishFiber(rt,fiber);return ops;}
+else{fiber._ret=rv;bgFinishFiber(rt,fiber);return ops;}
 break;}
 case 0xAD:case 0xAF:{
 const rv=S.pop();S.pop();
 const rd=frame.retDesc;
 fiber.frames.pop();
 if(fiber.frames.length>0)bgPushRet(fiber.frames[fiber.frames.length-1].stack,rd,rv);
-else{bgFinishFiber(rt,fiber);return ops;}
+else{fiber._ret=rv;bgFinishFiber(rt,fiber);return ops;}
 break;}
 case 0xB1:{
 fiber.frames.pop();
@@ -26684,7 +26692,7 @@ staticMethods:withBare({
 const ms=dur?(dur._millis!==undefined?Number(dur._millis):Number(dur._ms||1)):1;
 coopSleepMs(ms);}),
 "yield()V":threadYieldFn,
-"onSpinWait()V":_NOOP,
+"onSpinWait()V":threadYieldFn,
 "setDefaultUncaughtExceptionHandler(Ljava/lang/Thread$UncaughtExceptionHandler;)V"(h){rt._defThreadUeh=h||null;},
 "getDefaultUncaughtExceptionHandler()Ljava/lang/Thread$UncaughtExceptionHandler;"(){return rt._defThreadUeh||null;}})
 },true);
@@ -53939,7 +53947,7 @@ stepBgFiber(this,fiber,lowEnd?12000:25000,bgNowMs()+(lowEnd?1.5:2.5));
 if(fiber.done){
 const idx=this._bgThreads.indexOf(fiber);
 if(idx>=0)this._bgThreads.splice(idx,1);}},
-_runBgRunnable(runnableObj,preFrame,execObj){
+_runBgRunnable(runnableObj,preFrame,execObj,onEnd){
 if(!runnableObj)return;
 const initialFrame=preFrame!==undefined?preFrame:this._resolveBgEntryFrame(runnableObj);
 if(!initialFrame){
@@ -53957,6 +53965,8 @@ modId:this.currentModId||null,
 _execObj:(execObj&&typeof execObj==="object")?execObj:null,
 _isPoolWorker:true,
 _poolTask:runnableObj,
+_onEnd:onEnd||null,
+_ret:null,
 _interruptibleWait:false,
 _pendingInterrupt:false,
 frames:[initialFrame],
@@ -57831,6 +57841,8 @@ canFast=false;}}
 const self=this;
 const capNPlan=capturedDescs.length;
 const samNPlan=samParsed.params.length;
+// Who starts it may want to run it as a thread: then it says what it calls. Suppliers only where the class spins.
+const keeps=samIface===_JL+"Runnable"||samIface===_JUF+"Supplier"&&_IA(cls.cp)&&cls.cp.some(function(e){return!!e&&e.name==="onSpinWait";});
 const samRetCode=fieldDescCode(samParsed.ret);
 const _PRL="net/minecraft/server/packs/resources/PreparableReloadListener";
 const _PRL_NEW_DESC="(Lnet/minecraft/server/packs/resources/PreparableReloadListener$SharedState;Ljava/util/concurrent/Executor;Lnet/minecraft/server/packs/resources/PreparableReloadListener$PreparationBarrier;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;";
@@ -57857,6 +57869,7 @@ __samMethodMap:samKeyMap,
 __jsCallable:fn,
 __lambdaSite:site};};
 plan={
+keeps,
 epoch:cacheEpoch,
 samIface,
 extraIfaces,
@@ -57882,7 +57895,7 @@ vInv:null,
 vEpoch:0,
 makeProxy,
 make:null};
-if(canFast&&samIface!==_JL+"Runnable"&&implN+startIdx<=18){
+if(canFast&&!keeps&&implN+startIdx<=18){
 const implDescStr=implMh.descriptor;
 const bind=function(lookup){
 const fallback=function(values){return self._invokeMethodHandle(implMh,values,allCallDescs,samParsed.ret);};
@@ -57922,7 +57935,7 @@ plan.vInv=inv;
 plan.vEpoch=cacheEpoch;}
 return inv;};
 bind(getVirtInv);}}
-if(!plan.make&&samIface!==_JL+"Runnable"&&(kind===6||kind===7)&&implN<=4&&samNPlan<=4&&allCallDescs.length===startIdx+implN&&samParsed.params.length===instParsed.params.length){
+if(!plan.make&&!keeps&&(kind===6||kind===7)&&implN<=4&&samNPlan<=4&&allCallDescs.length===startIdx+implN&&samParsed.params.length===instParsed.params.length){
 const implDescStr=implMh.descriptor;
 const special=kind===7;
 const needRetAdapt=samParsed.ret&&samParsed.ret!=="V"&&needsAdapt(implDesc.ret,samParsed.ret);
@@ -57976,7 +57989,7 @@ else res=inv(self,getV(0),getV(1),getV(2),getV(3));}
 }finally{_CH.sd=sd;}
 if(samRet==="V")return undefined;
 return needRetAdapt?self._adaptValue(res,implRet,samRet):res;});};}
-if(samIface!==_JL+"Runnable"&&capNPlan>=1&&capNPlan<=18&&!plan.make){
+if(!keeps&&capNPlan>=1&&capNPlan<=18&&!plan.make){
 plan.make=function(...caps){
 return makeProxy(function lambdaAdapt(){
 const callArgs=new Array(capNPlan+arguments.length);
@@ -58014,7 +58027,7 @@ const toD=instParsed.params[i];
 callArgs[captured.length+i]=self._adaptValue(raw,fromD,toD);}
 return self._invokeMethodHandle(implMh,callArgs,allCallDescs,samParsed.ret);};
 const proxy=plan.makeProxy(jsCallable);
-if(plan.samIface===_JL+"Runnable"){
+if(plan.keeps){
 proxy.__lambdaTarget={mh:implMh,captured,direct:plan.canFast,bgRunnable:plan.canBg};}
 if(capN===0){
 site.cachedTarget=proxy;}
@@ -90499,14 +90512,12 @@ m.blocked=true;
 aside.set(m.id,m);
 return false;}
 const d=m.json.depends&&typeof m.json.depends==="object"?m.json.depends:{};
-if(engineMinecraftFits(d.minecraft,m.id)){
-// A mod for this very version may carry one part per game version: like Fabric, take only those that fit.
+// A mod for this very version may carry one part per game version: like Fabric, take those that fit and say nothing
+// of the others, unless one is asked for.
 const up=m.parent,ud=up&&up.json.depends;
-if(up===null||engineVersionFits(ENGINE_GAME_VERSION,d.minecraft)||!engineVersionFits(ENGINE_GAME_VERSION,ud?ud.minecraft:undefined)
-||best.some(function(o){const od=o.json.depends;return!!od&&typeof od==="object"&&od[m.id]!==undefined;}))return true;
-m.aside="Made for another Minecraft version than the one running";
-aside.set(m.id,m);
-return false;}
+if(up!==null&&!engineVersionFits(ENGINE_GAME_VERSION,d.minecraft)&&engineVersionFits(ENGINE_GAME_VERSION,ud?ud.minecraft:undefined)
+&&!best.some(function(o){const od=o.json.depends;return!!od&&typeof od==="object"&&od[m.id]!==undefined;}))return false;
+if(engineMinecraftFits(d.minecraft,m.id))return true;
 const wantMc=_IA(d.minecraft)?d.minecraft.join(" or "):String(d.minecraft);
 m.aside=ENGINE_FABRIC_API_RE.test(m.id)
 ?("Built for Minecraft "+wantMc+"; Fabric API must match "+ENGINE_GAME_VERSION)
