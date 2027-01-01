@@ -7415,6 +7415,24 @@ const fn=found&&found.fn,md=fn&&fn.__isCompiled?fn.__methodDef:null;
 return md&&md.code&&!(md._weaves&&md._weaves.length)?makeBgFrame(fn.__clsObj,md,all):null;}
 /** Marks natives that hand the thread over when they are called in a background thread. */
 function waiting(fn){fn.__waits=true;return fn;}
+const CALCULATES=/^java\/(?:lang\/(?:Math|StrictMath|Short|Byte|Integer|Long|Float|Double|Character|Boolean)|nio\/\w*Buffer)$/;
+/** Whether a static method only calculates with its arguments: no fields that could change, no locks, no calls but to
+    others like it. It can never have to hand the thread over, so a background thread runs it compiled. Audio mods spend
+    nearly all their time in such loops over samples. */
+function onlyCalculates(cls,md){
+if(md._calculates!==undefined)return md._calculates;
+md._calculates=false; // for one that calls itself
+if((md.accessFlags&ACC_STATIC)===0||(md.accessFlags&0x0020)!==0||!md.code||md._weaves&&md._weaves.length)return false;
+const cp=cls.cp;
+for(const insn of decodeCodeForBg(md.code,cp).insns){
+const op=insn.op;
+if(op>=0xB2&&op<=0xB5||op===0xBA||op===0xC2||op===0xC3)return false;
+if(op<0xB6||op>0xB9)continue;
+const ref=cp[insn.idx];
+if(CALCULATES.test(ref.owner)||op===0xB7&&/^java\/lang\/\w*(?:Exception|Error)$/.test(ref.owner))continue;
+const own=op===0xB8&&ref.owner===cls.name&&cls.methodDefs&&cls.methodDefs[ref.name+ref.descriptor];
+if(!own||!onlyCalculates(cls,own))return false;}
+return md._calculates=true;}
 function stepBgFiber(rt,fiber,maxOps,deadlineMs){
 if(fiber.done||fiber.frames.length===0){
 bgFinishFiber(rt,fiber);
@@ -7791,7 +7809,7 @@ if(frame.idx===preIdx)frame.idx++;
 bgPushRet(S,pd.ret,directResult);
 break;}
 const targetFn=found.fn;
-if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
+if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!(isStatic&&onlyCalculates(targetFn.__clsObj,targetFn.__methodDef))&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
 frame.idx++;
 const callA=isStatic?args:(args.length===0?[recv]:[recv].concat(args));
 fiber.frames.push(makeBgFrame(targetFn.__clsObj,targetFn.__methodDef,callA));
@@ -53974,18 +53992,21 @@ _bgLoggedErrors:new Set(),
 _bgPendingExecs:new Set(),
 hasBackgroundWork(){return this._bgThreads.length>0||this._bgPendingExecs.size>0;},
 /** Threads and scheduled tasks of mods in the linked game. Its loop runs in Wasm and calls nothing here by itself, so a
-    timer gives them their turns between the frames. They go on on loading screens and when frames are slow. */
+    timer gives them their turns between the frames. They go on on loading screens and when frames are slow. After a
+    long frame they may catch up, for up to a quarter of the time they missed: voice and network cannot wait longer. */
 _keepThreadsGoing(){
 if(this._bgTurns||typeof setInterval!=="function")return;
 const rt=this;
-let said=false;
+let said=false,last=bgNowMs();
 this._bgTurns=setInterval(function(){
 if(rt._bgActiveFiber||rt._bgSteppingFromMain)return;
+const now=bgNowMs(),end=now+Math.min(40,Math.max(3,(now-last)/4));
 try{
 if(rt._runDueTasks)rt._runDueTasks();
-if(rt.hasBackgroundWork())rt.stepBackgroundThreads(3);
+for(let left=end-now;left>0&&rt.hasBackgroundWork()&&rt.stepBackgroundThreads(left)>0;)left=end-bgNowMs();
 }catch(e){
-if(!said&&typeof console!=="undefined"){said=true;console.warn("[mods] background work:",formatErrorShort(e));}}},8);
+if(!said&&typeof console!=="undefined"){said=true;console.warn("[mods] background work:",formatErrorShort(e));}}
+last=bgNowMs();},8);
 if(typeof this._bgTurns.unref==="function")this._bgTurns.unref();},
 _enqueueExecTask(exec,r){enqueueExecTask(this,exec,r);},
 _execAwaitTermination:waiting(function(exec,t,u){return execAwaitTermination(this,exec,t,u);}),
