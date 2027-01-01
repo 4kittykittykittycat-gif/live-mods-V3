@@ -89959,7 +89959,9 @@ const ENGINE_NATIVE_SAFE_MODS=new Set(["voicechat","simple-voice-chat","plasmovo
 "sound-physics-remastered","sound_physics_remastered","replaymod","flashback",
 // C2ME's math module looks for a library of this system, finds none and leaves its mixins off.
 // Krypton tries Velocity's native zlib and cipher by system and then takes their Java versions.
-"krypton","com-velocitypowered-velocity-native","create-fly","create","flywheel","lithium","ferritecore","c2me","c2me-opts-natives-math",
+"krypton","com-velocitypowered-velocity-native",
+// Controlify's SDL is the page's Gamepad API (installGamepads in the bridge); it runs without Steam's library.
+"controlify","dev-isxander-steam-controlify-steamworks","create-fly","create","flywheel","lithium","ferritecore","c2me","c2me-opts-natives-math",
 "entityculling","immediatelyfast","scalablelux","noisium",
 "fabric-api","fabric","cloth-config","cloth-config2","architectury",
 "yet-another-config-lib-v3","yacl","malilib"]);

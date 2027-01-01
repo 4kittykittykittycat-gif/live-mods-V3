@@ -9,6 +9,9 @@ export const PLAYER_SETUP = {
     "ct-overhaul-village":{libraries:["cloth-config"]},
     // "Welcome to FancyMenu!" takes every click until its X is pressed (PiPWindow.setBlockMinecraftScreenInputs).
     "fancymenu":{titleClicks:[[804,257]]},
+    // The page's far terrain stands in for both. Alone they start no mod engine, which the rest of the check asks things of.
+    "bobby":{libraries:["fabric-api"]},
+    "distanthorizons":{libraries:["fabric-api"]},
     "plasmo-voice":{voiceRelay:true},
     "simple-voice-chat":{voiceRelay:true}
 };

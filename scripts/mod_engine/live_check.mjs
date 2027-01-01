@@ -775,6 +775,17 @@ try {
 	if (factories) result.factories = await ev("("+checkFactories+")()");
 	if (migrations) result.migrations = await ev("("+checkMigrations+")("+JSON.stringify(migrations)+")",120000);
 	await shot("world");
+	// The page puts its own far terrain in the place of some mods (Bobby, Distant Horizons). Their feature counts
+	// only when terrain beyond the real chunks is on the screen.
+	const own = (result.diagnostics?.mods || []).filter(m => m.enabled && m.jvmSummary === "Native WasmGC LOD engine").map(m => m.file);
+	if (own.length) {
+		const stats = () => ev("JSON.stringify(EaglerMods.lod ? EaglerMods.lod.getStats() : null)").then(x => { const v = JSON.parse(x); return typeof v === "string" ? JSON.parse(v) : v; });
+		const drawn = s => !!s && s.lodActive && s.regionsDrawn > 0 && s.opaqueQuads > 0 && s.distanceChunks > s.effectiveVanillaChunks && !s.skippedByShaders;
+		result.lod = {mods:own, stats:await stats()};
+		for (let i = 0; i < 24 && !drawn(result.lod.stats); i++) { await sleep(5000); result.lod.stats = await stats(); }
+		result.lod.ok = drawn(result.lod.stats) && result.lod.stats.errorCount === 0;
+		await shot("far");
+	}
 
 	// 5. what the game registered for the mods' namespaces
 	if (interact) {
@@ -1000,6 +1011,7 @@ try {
 	result.worldErrors = log.slice(worldMark).filter((l) => /\[error\]|\[ERROR\]|\[uncaught\]/.test(l)).length;
 	result.site = JSON.parse(result.site);
 	result.inactive = installed.filter(name => {
+		if (result.lod?.mods.includes(name)) return !result.lod.ok;
 		const report = result.reports[name];
 		if (report && report[1] === "elsewhere") {
 			return !(result.server && Array.isArray(result.server.runs) && result.server.runs.includes(name));
