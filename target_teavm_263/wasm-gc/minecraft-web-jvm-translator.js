@@ -7061,7 +7061,9 @@ b.wakeAtMs=b._waitsUntil;
 b._retryInvoke=true;
 throw BG_YIELD_SIGNAL;}
 if(rt._engine!==null&&rt._engine.drain(f))return true;
-if(ms<0)return blockUntil(function(){return isDone(f);},20000);
+// Chunks made by threads of a mod take their time. The page gives up early, as it stands still meanwhile; the server's
+// worker may take as long as that needs.
+if(ms<0)return blockUntil(function(){return isDone(f);},typeof document==="undefined"?300000:20000);
 const until=clock()+ms;
 blockUntil(function(){return isDone(f)||clock()>=until;},Math.min(ms,20000));
 return isDone(f);};
@@ -7605,10 +7607,15 @@ if(f)return f.__waits===true;
 }else if(!c.isInterface&&c.methodDefs&&c.methodDefs[k]&&c.methodDefs[k].code)return false;
 if(c.interfaces)for(const i of c.interfaces){const t=rt._resolveClassNoInit(i);if(t&&t.isNative&&mayWait(rt,t,k))return true;}}
 return c&&c.name===_OBJ?/^wait\(/.test(k):false;}
+const loadedInt=function(x){return x.op===0x15?x.idx:x.op>=0x1A&&x.op<=0x1D?x.op-0x1A:-1;};
 /** A jump back from one instruction to another: does the loop count, or go through an iterator? */
 function comesToAnEnd(insns,cp,from,to){
 let counts=false;
 for(let i=from;i<=to;i++)if(insns[i].op===0x84)counts=true;
+// An array is walked with a counter: past its last element there is an exception.
+if(counts)for(let i=from;i<to;i++){
+const v=loadedInt(insns[i]),op=insns[i+1].op;
+if(v>=0&&op>=0x2E&&op<=0x35&&insns.slice(from,to+1).some(x=>x.op===0x84&&x.idx===v&&x.delta!==0))return true;}
 for(let i=from;i<=to&&i<from+9;i++){
 const op=insns[i].op;
 if(op===0xB9&&i<from+3&&cp[insns[i].idx].name==="hasNext"&&cp[insns[i].idx].owner.startsWith("java/util/"))return true;
@@ -23507,7 +23514,7 @@ const bytes=_rbLoadResBytes(cands[i]+".properties",loader);
 if(bytes){_parsePropsInto(decodeUtf8Bytes(bytes),merged);foundAny=true;}}
 if(foundAny)return{__cls:_JU+"PropertyResourceBundle",_baseName:bn,_locale:loc,_map:merged,_parent:null};
 for(let i=cands.length-1;i>=0;i--){
-if(rt.definedClasses.has(cands[i])||(rt.lazyClassBytes&&rt.lazyClassBytes.has(cands[i]))){
+if((rt.definedClasses.has(cands[i])||(rt.lazyClassBytes&&rt.lazyClassBytes.has(cands[i])))&&rt._isAssignableFrom(cands[i],_JU+"ResourceBundle")){
 const inst=_ni(cands[i],_EA);inst._baseName=bn;inst._locale=loc;return inst;}}
 throw _mkMre("Can't find bundle for base name "+bn+", locale "+(lp.lang+(lp.country?"_"+lp.country:"")),bn,"");};
 const _rbAllKeys=function(rb){

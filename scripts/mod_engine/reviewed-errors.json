@@ -120,5 +120,75 @@
    "line": "\\[mod:wover-ui\\] I/O Error during VersionCheck \\[java/net/UnknownHostException: wunderreich\\.ambertation\\.de\\]",
    "why": "VersionChecker asks wunderreich.ambertation.de for new versions, catches IOException and calls Logger.error with this text: any desktop without internet logs it"
   }
+ ],
+ "skyblocker-liap": [
+  {
+   "line": "\\[mod:WarpAutocomplete\\] \\[Skyblocker\\] Failed to download warps list \\[java/net/ConnectException\\]",
+   "why": "No internet: the first call in the body is Http.sendGetRequest, and the catch of Exception logs with Logger.error. WarpAutocomplete.lambda$init$0."
+  },
+  {
+   "line": "\\[mod:JoinInstanceAutocomplete\\] \\[Skyblocker\\] Failed to load joininstance list \\[java/net/ConnectException\\]",
+   "why": "No internet: the first call in the body is Http.sendGetRequest, and the catch of Exception logs with Logger.error. JoinInstanceAutocomplete.lambda$init$0."
+  },
+  {
+   "line": "\\[mod:Minecraft\\] \\[Skyblocker RNG Meter Autocomplete\\] Failed to load RNG Meter data\\. \\[java/net/ConnectException\\]",
+   "why": "No internet: the first call in the body is Http.sendGetRequest, and the catch of Exception logs with Logger.error. RngMeterAutocomplete.lambda$init$0."
+  },
+  {
+   "line": "\\[mod:Minecraft\\] \\[Skyblocker Chapters Autocomplete\\] Failed to load Chapters data\\.\\.\\. \\[java/net/ConnectException\\]",
+   "why": "No internet: the first call in the body is Http.sendGetRequest, and the catch of Exception logs with Logger.error. ChaptersAutocomplete.lambda$init$0."
+  },
+  {
+   "line": "\\[mod:Minecraft\\] \\[Skyblocker Item Data Loader\\] Failed to load items data from the Hypixel API! \\[java/net/ConnectException\\]",
+   "why": "No internet: the first call in the body is Http.sendGetRequest, and the catch of Exception logs with Logger.error. SkyblockItemData.lambda$updateItems$0."
+  },
+  {
+   "line": "\\[mod:ProfileViewerScreen\\] \\[Skyblocker Profile Viewer\\] Failed to fetch collections data \\[java/net/ConnectException\\]",
+   "why": "No internet: the first call in the body is Http.sendGetRequest, and the catch of Exception logs with Logger.error. ProfileViewerScreen.lambda$fetchCollectionsData$0."
+  },
+  {
+   "line": "\\[mod:Minecraft\\] \\[Skyblocker Config Patch Loader\\] Failed to load config patches! \\[java/net/ConnectException\\]",
+   "why": "No internet: the first call in the body is Http.sendGetRequest, and the catch of Exception logs with Logger.error. ConfigPatchLoader.lambda$fetchPatchList$0."
+  },
+  {
+   "line": "\\[mod:Minecraft\\] \\[Skyblocker Config Patch Loader\\] Failed to parse config patches! Error: Not a json array: null",
+   "why": "No internet: after the line before, ConfigPatchLoader.lambda$fetchPatchList$0 gives null, and the list codec's answer to it is logged by lambda$fetchPatchList$2."
+  },
+  {
+   "line": "\\[mod:NEURepoManager\\] \\[Skyblocker NEU Repo\\] Transport operation failed\\. Most likely unable to connect to the remote NEU repo on github \\[org/eclipse/jgit/api/errors/TransportException: https://github\\.com/NotEnoughUpdates/NotEnoughUpdates-REPO\\.git: cannot open git-upload-pack\\]",
+   "why": "No internet: NEURepoManager.lambda$loadRepository$0 clones the repository with JGit and has a catch of TransportException for this very case."
+  },
+  {
+   "line": "\\[mod:NEURepoManager\\] \\[Skyblocker NEU Repo\\] Encountered unknown exception while loading NEU Repository \\[io/github/moulberry/repo/NEURepositoryException: NEU Repository \\| Failure loading constants/abiphone\\.json: this file is required\\]",
+   "why": "No internet, so nothing was cloned: the same method then calls NEURepository.reload, and NEUConstants.reload asks for this file first."
+  },
+  {
+   "line": "\\[mod:Minecraft\\] \\[Skyblocker Sack Item Autocomplete\\] Failed to load sacks data from the NEU Repo\\. \\[java/lang/NullPointerException: Cannot invoke\\w* stream\\(\\)\\S* on null\\]",
+   "why": "No repository without internet: SackItemAutocomplete.loadSackItems uses NEURepository.file, which gives null for a file that is not there."
+  },
+  {
+   "line": "\\[mod:Minecraft\\] \\[Skyblocker Custom Animated Helmet Textures\\] Failed to load animated heads file\\. \\[java/lang/NullPointerException: Cannot invoke\\w* stream\\(\\)\\S* on null\\]",
+   "why": "No repository without internet: CustomAnimatedHelmetTextures.loadAnimatedHeads uses NEURepository.file, which gives null for a file that is not there."
+  },
+  {
+   "line": "\\[mod:Minecraft\\] \\[Skyblocker Profile Viewer\\] Failed to load HOTM layout\\. \\[java/lang/NullPointerException: Cannot invoke\\w* stream\\(\\)\\S* on null\\]",
+   "why": "No repository without internet: HotmTreeBuilder.loadLayout uses NEURepository.file, which gives null for a file that is not there."
+  },
+  {
+   "line": "\\[mod:Minecraft\\] \\[Skyblocker Skyblock Item Models\\] Failed to update item models \\[java/lang/NullPointerException: Cannot invoke\\w* getItemModels\\(\\)\\S* on null\\]",
+   "why": "The repository is NEURepository, whose files come from GitHub. NEUConstants.reload asks for constants/abiphone.json first, which throws without it, so every constant stays null. SkyblockItemModels.lambda$updateItemModels$0 asks for its resource pack."
+  },
+  {
+   "line": "\\[mod:NEURepoManager\\] \\[Skyblocker NEU Repo\\] Encountered unknown exception while running after load task \\[java/util/concurrent/CompletionException: java\\.lang\\.NullPointerException: Cannot invoke\\w* (?:java/util/Map\\.entrySet|getStocks|getMaxSouls)\\(\\)\\S* on null\\]",
+   "why": "The repository is NEURepository, whose files come from GitHub. NEUConstants.reload asks for constants/abiphone.json first, which throws without it, so every constant stays null. CallAutocomplete.loadCallNames (the abiphone contacts' entrySet), ItemRepository (getStocks) and FairySouls (getMaxSouls) use them without asking; NEURepoManager.lambda$runAsyncAfterLoad$0 logs what they throw."
+  },
+  {
+   "line": "\\[mod:Skyblocker Search Overlay\\] \\[Skyblocker\\] Failed to load bazaar item list!  \\[java/lang/NullPointerException: Cannot invoke\\w* it/unimi/dsi/fastutil/objects/Object2ObjectMap\\.entrySet\\(\\)\\S* on null\\]",
+   "why": "No internet, so no prices: SearchOverManager.loadItems goes through DataTooltipInfoType.getData, which stays null until they are downloaded."
+  },
+  {
+   "line": "\\[mod:Skyblocker Search Overlay\\] \\[Skyblocker\\] Failed to load auction house item list!  \\[java/lang/NullPointerException: Cannot invoke\\w* getCosts\\(\\)\\S* on null\\]",
+   "why": "The repository is NEURepository, whose files come from GitHub. NEUConstants.reload asks for constants/abiphone.json first, which throws without it, so every constant stays null. SearchOverManager.loadItems asks for its essence costs."
+  }
  ]
 }
