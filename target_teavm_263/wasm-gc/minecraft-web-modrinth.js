@@ -4115,6 +4115,11 @@
 		});
 	}
 
+	// Mods whose Fabric jars call a library that neither they nor Modrinth name. Without it they fail on a desktop too.
+	var UNDECLARED_LIBRARIES = {
+		"fgmhI8kH": "9s6osm5g" // ChoiceTheorem's Overhauled Village: Cloth Config (CTOVFabric.onInitialize)
+	};
+
 	function mapVersionObj(v) {
 		if (!v || typeof v !== "object") { return null; }
 		var files = Array.isArray(v.files) ? v.files : [];
@@ -4141,6 +4146,12 @@
 				fileName: String(dep.file_name || ""),
 				dependencyType: dtype
 			});
+		}
+		var missing = Object.prototype.hasOwnProperty.call(UNDECLARED_LIBRARIES, v.project_id) ? UNDECLARED_LIBRARIES[v.project_id] : "";
+		if (missing && Array.isArray(v.loaders) && v.loaders.indexOf("fabric") >= 0
+			&& !deps.some(function (x) { return x.projectId === missing && x.dependencyType === "required"; })) {
+			reqDepCount++;
+			deps.push({ projectId: missing, versionId: "", fileName: "", dependencyType: "required" });
 		}
 		return {
 			id: String(v.id || ""),
