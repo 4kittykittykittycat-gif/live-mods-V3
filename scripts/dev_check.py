@@ -28,7 +28,7 @@ Task = Callable[[], list[str] | None]
 
 EXCLUDED_MOD_FIXTURES = {"run_packs": "Binds an HTTP server and writes build/."}
 MOD_FIXTURES = """
-aes files jdk_channels jdk_net jdk_security jdk_xml library_stb loop_watchdog mixin_accessor_ahead
+aes files jdk_channels jdk_net jdk_security jdk_xml library_stb loop_watchdog mixin_accessor_ahead port_interface
 narrowed_callback netty_stand_ins profile_properties reflection_and_plugins server_side_mods
 access_widener animals area_tools armor atomic_fields attachments campaign canopy
 check_table class_guard class_pack compare_terrain compat_120 compatibility compiled_calls compressed_stack
