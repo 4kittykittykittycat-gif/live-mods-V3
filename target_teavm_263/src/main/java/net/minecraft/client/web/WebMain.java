@@ -212,7 +212,6 @@ public class WebMain {
 		net.minecraft.server.MinecraftServer.maxPrepareLevelsSteps = 200;
 		net.minecraft.server.MinecraftServer.worldScreenshotsSupported = false;
 		net.minecraft.server.packs.resources.ReloadableResourceManager.forceProfiledReload = true;
-		net.minecraft.client.sounds.SoundManager.web263BeforePrepareHook = WebPackResources::ensureAudioIndexed;
 
 		WebPackResources.preload();
 
@@ -288,6 +287,9 @@ public class WebMain {
 			Minecraft.web263TickBudgetNanos = queryInt("maxticks", -1) >= 0 ? 0L : (cachedLowEnd ? 12_000_000L : 18_000_000L);
 			net.minecraft.client.FramerateLimiter.externallyPaced = true;
 			minecraft = new Minecraft(gameConfig(canvas));
+			// Not before the game exists: this starts the class SoundManager, whose sound events mods hook
+			// (Entity Sound Features). The sounds are only read after the first reload.
+			net.minecraft.client.sounds.SoundManager.web263BeforePrepareHook = WebPackResources::ensureAudioIndexed;
 			MappedRegistry.webCompleteBuiltInRegistries();
 			WebProfile.syncActiveSession();
 			WebProfile.applySkin();
