@@ -741,7 +741,12 @@ try {
 	t = Date.now();
 	if (profileCreate) await startProfile("create");
 	for (const point of setup.titleClicks) { await click(...point); await sleep(1000); await shot("closed"); }
-	await click(512, 366);
+	// Packs of mods can bring the loading screen back over the title, which swallows a click: a player clicks again.
+	for (let i = 0; ; i++) {
+		await click(512, 366);
+		for (const end = Date.now() + 15000; Date.now() < end && await ev(SCREEN) === "TitleScreen";) await sleep(250);
+		if (i === 5 || await ev(SCREEN) !== "TitleScreen") break;
+	}
 	const picker = await waitEv(`(s => ["SelectWorldScreen", "CreateWorldScreen"].includes(s) && s)(${SCREEN})`,
 		titleMs, "world selection or creation");
 	if (picker === "SelectWorldScreen") {
