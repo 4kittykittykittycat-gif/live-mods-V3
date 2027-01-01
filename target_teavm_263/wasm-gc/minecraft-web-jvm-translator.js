@@ -86374,16 +86374,23 @@ const ev=self.__ev;
 let f;
 if(self.__samMethodMap!==undefined){
 const key=m.key,name=m.name;
-const slow=function(r,o,a){
-const h=r._invokeLambdaProxy(o,name,m.desc,a,m.cls);
-if(h)return h.value;
-// A default method of the lambda's own interface that implements this abstract one first: the engine asks for
+// A default method of the lambda's own interface that implements this abstract one: the engine asks for
 // PreparableReloadListener.reload() of a lambda made for ResourceManagerReloadListener, whose reload() is a default.
+let found;
+const ownDefault=function(r,o){
+if(found===undefined){
+found=null;
 const own=r._resolveClassNoInit(r._getClassName(o));
 if(own&&own.name!==m.cls){
 let g=r._lookupMethodHierarchy(own,name,m.desc,true,null,null,false,true);
 if(g&&g.fn&&g.fn.__engine&&(methodOf(g.fn.__engineId).access&ACC_ABSTRACT)!==0)g=null;
-if(g&&!g.isAbstract)return invoker(g,m)(r,o,...a);}
+if(g&&!g.isAbstract)found=invoker(g,m);}}
+return found;};
+const slow=function(r,o,a){
+const h=r._invokeLambdaProxy(o,name,m.desc,a,m.cls);
+if(h)return h.value;
+const g=ownDefault(r,o);
+if(g!==null)return g(r,o,...a);
 const d=r._lookupMethodHierarchy(r._resolveClassNoInit(m.cls),name,m.desc,true);
 if(d&&!d.isAbstract)return r._callFound(d,o,a,m.desc);
 throw r.makeException(_JL+"AbstractMethodError",m.cls+"."+key);};
@@ -86391,6 +86398,11 @@ throw r.makeException(_JL+"AbstractMethodError",m.cls+"."+key);};
 // library hands out (Function.identity() and the like) the long way.
 f=function(r,o,...a){
 const map=o.__samMethodMap;
+if(map[key]===undefined&&map[name]===true){
+// Another method of the same name: Function.get(Object) of a lambda for Float2FloatFunction.get(float) is a default
+// that unboxes and boxes.
+const g=ownDefault(r,o);
+if(g!==null)return g(r,o,...a);}
 return(map[key]||map[name])===true&&typeof o.__jsCallable==="function"?o.__jsCallable(...a):slow(r,o,a);};
 }else if(self.__proxyHandler!==undefined)f=proxyCall(m);
 else{
