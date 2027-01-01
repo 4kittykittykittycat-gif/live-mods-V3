@@ -1,4 +1,4 @@
-// Four things that kept mods from starting or joining a world, each found in the linked game.
+// Things that kept mods from starting or joining a world, each found in the linked game.
 import test from "node:test"; import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; import vm from "node:vm";
 const read = (name) => readFileSync(new URL("../../target_teavm_263/wasm-gc/minecraft-web-jvm-" + name + ".js", import.meta.url), "utf8");
 const source = read("translator");
@@ -52,4 +52,13 @@ test("a data file the game takes as it is does not fail over what it once meant"
 	assert.deepEqual(run(true, () => true), [true, ["rewritten"], undefined]);
 	assert.deepEqual(run(false, () => false), [false, ["rewritten"], undefined]);
 	assert.deepEqual(run(true, () => false), [false, ["rewritten", "as is"], undefined]);
+});
+
+test("the worker's server, a dedicated one to mods, has the server.properties of one", () => {
+	const W = {methods: {}}, answers = []; let made = 0;
+	const rt = {_engine: {answer: (c, k, f) => answers.push(f())}, _resolveClassNoInit: () => W, newInstance: (name, desc, args) => name === "java/util/Properties" ? "empty" : {name, desc, from: args[0], no: ++made}};
+	new Function("_MC", "_EA", cut("function serverAlone(", "/** What mods put into the start of the official server") + ";return serverAlone;")("net/minecraft/", [])(rt);
+	const PR = "net/minecraft/server/dedicated/DedicatedServerProperties", get = W.methods["getProperties()L" + PR + ";"];
+	assert.deepEqual(answers, [1, 1]);
+	assert.deepEqual(get(rt, [{}]), {name: PR, desc: "(Ljava/util/Properties;)V", from: "empty", no: 1}); assert.equal(get(rt, [{}]), get.__direct(rt, {}));
 });

@@ -91148,7 +91148,16 @@ const yes=function(){return 1;};
 rt._workerIsDedicatedServer=true;
 if(typeof rt._invalidateCaches==="function")rt._invalidateCaches(false);
 rt._engine.answer(_MC+"client/web/WebWorkerServer","isDedicatedServer()Z",yes);
-rt._engine.answer(_MC+"server/MinecraftServer","isDedicatedServer()Z",yes);}
+rt._engine.answer(_MC+"server/MinecraftServer","isDedicatedServer()Z",yes);
+// Mods that saw a dedicated server ask for its server.properties. Here they are those of a new server: the defaults.
+const PR=_MC+"server/dedicated/DedicatedServerProperties",W=rt._resolveClassNoInit(_MC+"client/web/WebWorkerServer");
+let made=null;
+const properties=function(r){
+if(made===null)made=r.newInstance(PR,"(Ljava/util/Properties;)V",[r.newInstance("java/util/Properties","()V",_EA)]);
+return made;};
+properties.__isCompiled=true;
+properties.__direct=properties;
+if(W&&W.methods)W.methods["getProperties()L"+PR+";"]=properties;}
 /** What mods put into the start of the official server (DedicatedServer.initServer), run around the start of the
     server this port has in its worker: what stands before the world is loaded there before it, the rest after it.
     Only what takes nothing but its callback can run at another method; each on its own, so that one that needs the
