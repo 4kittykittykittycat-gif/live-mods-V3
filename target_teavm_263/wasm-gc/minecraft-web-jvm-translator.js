@@ -31326,16 +31326,17 @@ methods:{
 const log4jIfaceCls=rt.nativeClasses.get(_OL+"Logger");
 const log4jInfoLvl=(rt.nativeClasses.get(_OL+"Level")&&rt.nativeClasses.get(_OL+"Level").staticFields&&rt.nativeClasses.get(_OL+"Level").staticFields.INFO)||null;
 const _noopLog=function(){};
+/** log(level, ...) says what the method named after that level says; a level of a mod's own counts as INFO. */
+const logAt=function(d){return function(lvl,...a){
+if(lvl==null)return;
+const n=String(rt.invokeVirtual(lvl,"name",_DS,_EA)).toLowerCase();
+if(n!=="off")_iv(this,/^(trace|debug|warn|error|fatal)$/.test(n)?n:"info",d,a);};};
 const log4jExtraMethods=withBare({
 "getName()Ljava/lang/String;"(){return this._logName||"mod";},
 "getLevel()Lorg/apache/logging/log4j/Level;"(){return this._level||log4jInfoLvl;},
 "isEnabled(Lorg/apache/logging/log4j/Level;)Z":_RET1,
-"log(Lorg/apache/logging/log4j/Level;Ljava/lang/String;)V":_noopLog,
-"log(Lorg/apache/logging/log4j/Level;Ljava/lang/Object;)V":_noopLog,
-"log(Lorg/apache/logging/log4j/Level;Ljava/lang/String;[Ljava/lang/Object;)V":_noopLog,
-"log(Lorg/apache/logging/log4j/Level;Ljava/lang/String;Ljava/lang/Throwable;)V":_noopLog,
-"fatal(Ljava/lang/String;)V":_noopLog,
-"fatal(Ljava/lang/String;Ljava/lang/Throwable;)V":_noopLog});
+...Object.fromEntries(["Ljava/lang/String;","Ljava/lang/Object;","Ljava/lang/String;Ljava/lang/Object;","Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;","Ljava/lang/String;[Ljava/lang/Object;","Ljava/lang/String;Ljava/lang/Throwable;"]
+.map(function(d){return["log(Lorg/apache/logging/log4j/Level;"+d+")V",logAt("("+d+")V")];}))});
 if(log4jIfaceCls){
 _reg(_OL+"Logger",{methods:log4jExtraMethods});}
 const coreLoggerMethods=_OA(
