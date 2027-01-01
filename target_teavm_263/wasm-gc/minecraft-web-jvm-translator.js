@@ -87937,6 +87937,13 @@ if(p===null)return null;
 const a=rt._newObjectArray(_STR,p[0].length);
 for(let i=0;i<a.length;i++)a[i]=p[0][i];
 return a;});
+// The methods and lambdas only the port has.
+rt.addMethod(HN,"added","(Ljava/lang/String;)[Ljava/lang/String;",function(n){
+const p=portOf(n);
+if(p===null)return null;
+const names=(p[1]||[]).concat(Object.keys(p[2]||{})),a=rt._newObjectArray(_STR,names.length);
+for(let i=0;i<a.length;i++)a[i]=names[i];
+return a;});
 rt.addMethod(HN,"resource","(Ljava/lang/String;)[B",function(p){
 let b=rt.getResourceBytes(p);
 if(b&&p&&mixinConfigNames.has(p)){
