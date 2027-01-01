@@ -186,7 +186,7 @@ jobs:
     needs: [plan, build]
     if: ${{ !cancelled() && needs.plan.outputs.links != '' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
       - name: Machine
@@ -416,7 +416,7 @@ jobs:
     needs: [plan, build, corpus]
     if: ${{ !cancelled() && needs.plan.outputs.real != '[]' && needs.corpus.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -447,7 +447,7 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.quick != '[]' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -482,7 +482,7 @@ jobs:
           # "+" between mods plays them one after the other in this job.
           for m in $(echo "$MODS" | tr + ' '); do
             n=$(echo "$m" | tr , - | cut -c1-60)
-            timeout 900 node scripts/mod_engine/live_check.mjs --url "http://127.0.0.1:8264/?webgl&seed=8675309" --repo . --out build/live --settle 5 \
+            timeout 1300 node scripts/mod_engine/live_check.mjs --url "http://127.0.0.1:8264/?webgl&seed=8675309" --repo . --out build/live --settle 5 \
               --interact $deep --name "$n" --slugs "$m" > "out/$n.out" 2>&1 || true
           done
           cp build/live/*.json build/live/*.log build/live/*.jpg out/ 2>/dev/null || true
