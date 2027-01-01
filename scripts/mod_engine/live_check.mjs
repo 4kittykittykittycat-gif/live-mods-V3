@@ -286,6 +286,8 @@ for (const s of [...slugs, ...setup.libraries]) {
 	const t = bySlug.get(s);
 	if (!t) { console.error("no corpus entry: " + s); process.exit(2); }
 	for (const it of t.items) {
+		// A player has one Fabric API: Mod Menu, added for the settings screens, must not bring a second one.
+		if (s === "modmenu" && setup.libraries.includes("modmenu") && it.slug === "fabric-api" && [...archives.keys()].some(n => /^fabric-api-\d/.test(n))) continue;
 		const src = join(repo, "build/mod-corpus/jars", it.sha1 + ".jar");
 		if (!existsSync(src)) { console.error("missing jar " + src); process.exit(2); }
 		if (!it.filename || /[\\/]/.test(it.filename)) throw new Error("Unexpected jar name");

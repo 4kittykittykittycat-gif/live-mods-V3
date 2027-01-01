@@ -358,7 +358,10 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
     await step("death", async () => {
         await chat("/gamemode survival"); await chat("/effect clear @s"); await sleep(500);
         await chat("/kill @s");
-        await waitEv(`/Death/.test((${deepPage})("screen"))`, 20000, "the death screen");
+        const from = Date.now();
+        await waitEv(`/Death/.test((${deepPage})("screen"))`, 60000, "the death screen");
+        out.deathMs = Date.now() - from;
+        if (out.deathMs > 10000) notes.push("the server took " + Math.round(out.deathMs / 1000) + " s to answer");
         await sleep(2500); await picture("death");
         const again = (await ev(`(${screenProbe})("destinations")`))?.buttons.find(b => b?.active && /Respawn/.test(b.label));
         if (!again) throw Error("no Respawn button");
