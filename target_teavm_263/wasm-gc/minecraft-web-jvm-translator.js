@@ -7045,6 +7045,7 @@ const msOf=function(n,unit){return Number(rt.invokeVirtual(need(unit),"toMillis"
 rt._settleFuture=function(f,v,e){
 put(f,e==null?v:null,e==null?null:rt.wrapException(e));
 post(f);};
+rt._blockUntil=blockUntil;
 /** Waits for f, for ms or without end (ms<0); whether it has a result then. */
 const wait=function(f,ms){
 if(isDone(f))return true;
@@ -7416,22 +7417,32 @@ return md&&md.code&&!(md._weaves&&md._weaves.length)?makeBgFrame(fn.__clsObj,md,
 /** Marks natives that hand the thread over when they are called in a background thread. */
 function waiting(fn){fn.__waits=true;return fn;}
 const CALCULATES=/^java\/(?:lang\/(?:Math|StrictMath|Short|Byte|Integer|Long|Float|Double|Character|Boolean)|nio\/\w*Buffer)$/;
-/** Whether a static method only calculates with its arguments: no fields that could change, no locks, no calls but to
-    others like it. It can never have to hand the thread over, so a background thread runs it compiled. Audio mods spend
-    nearly all their time in such loops over samples. */
-function onlyCalculates(cls,md){
+/** Whether a method only calculates: with its arguments and plain fields of its class, without locks and without calls but
+    to others like it. It can never have to hand the thread over, so a background thread runs it compiled. A volatile
+    field may be what a loop waits for; others Java keeps in registers too. Audio mods spend nearly all their time in
+    such loops over samples. Null: not known before a class it uses is initialized. */
+function onlyCalculates(rt,cls,md){
 if(md._calculates!==undefined)return md._calculates;
 md._calculates=false; // for one that calls itself
-if((md.accessFlags&ACC_STATIC)===0||(md.accessFlags&0x0020)!==0||!md.code||md._weaves&&md._weaves.length)return false;
+if((md.accessFlags&0x0020)!==0||!md.code||md.name[0]==="<"||md._weaves&&md._weaves.length||!cls.parsed)return false;
 const cp=cls.cp;
 for(const insn of decodeCodeForBg(md.code,cp).insns){
 const op=insn.op;
-if(op>=0xB2&&op<=0xB5||op===0xBA||op===0xC2||op===0xC3)return false;
-if(op<0xB6||op>0xB9)continue;
+if(op===0xBA||op===0xC2||op===0xC3)return false;
+if(op<0xB2||op>0xB9)continue;
 const ref=cp[insn.idx];
+if(op<0xB6){
+const f=ref.owner===cls.name?cls.parsed.fields.find(x=>x.name===ref.name&&x.descriptor===ref.descriptor):null;
+if(!f||(f.accessFlags&0x0040)!==0)return false;
+continue;}
 if(CALCULATES.test(ref.owner)||op===0xB7&&/^java\/lang\/\w*(?:Exception|Error)$/.test(ref.owner))continue;
-const own=op===0xB8&&ref.owner===cls.name&&cls.methodDefs&&cls.methodDefs[ref.name+ref.descriptor];
-if(!own||!onlyCalculates(cls,own))return false;}
+const to=ref.owner===cls.name?cls:op===0xB8?rt._resolveClassNoInit(ref.owner):null;
+if(to===null||op!==0xB7&&op!==0xB8||to._eng!==undefined)return false;
+const own=to.methodDefs&&to.methodDefs[ref.name+ref.descriptor];
+if(!own)return false;
+const its=to===cls||to.initState===2?onlyCalculates(rt,to,own):null;
+if(its===null)md._calculates=undefined;
+if(!its)return its;}
 return md._calculates=true;}
 function stepBgFiber(rt,fiber,maxOps,deadlineMs){
 if(fiber.done||fiber.frames.length===0){
@@ -7809,7 +7820,7 @@ if(frame.idx===preIdx)frame.idx++;
 bgPushRet(S,pd.ret,directResult);
 break;}
 const targetFn=found.fn;
-if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!(isStatic&&onlyCalculates(targetFn.__clsObj,targetFn.__methodDef))&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
+if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!onlyCalculates(rt,targetFn.__clsObj,targetFn.__methodDef)&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
 frame.idx++;
 const callA=isStatic?args:(args.length===0?[recv]:[recv].concat(args));
 fiber.frames.push(makeBgFrame(targetFn.__clsObj,targetFn.__methodDef,callA));
@@ -16646,10 +16657,9 @@ const w=f._latchWait&&f._latchWait.l===l?f._latchWait:(f._latchWait={l,end}),lef
 if(left<=0){f._latchWait=null;return 0;}
 suspendLock(f,l,Number.isFinite(left)?left:0);}
 if(!f&&!rt._bgSteppingFromMain){
-const stop=bgNowMs()+(IS_HEADLESS_JS?5000:200);
-rt._bgSteppingFromMain=true;
-try{while(l._count>0&&rt._bgVirtualNowMs<end&&bgNowMs()<stop&&rt.hasBackgroundWork())rt.stepBackgroundThreads(Math.min(25,Math.max(1,end-rt._bgVirtualNowMs)));}
-finally{rt._bgSteppingFromMain=false;}}
+// Threads and timed tasks go on meanwhile.
+const now=()=>Date.now()+(rt._sleepOffsetMs||0),until=now()+(ms===undefined?Infinity:ms);
+rt._blockUntil(()=>l._count<=0||now()>=until,IS_HEADLESS_JS?5000:200);}
 if(l._count<=0)return 1;
 if(ms!==undefined&&rt._bgVirtualNowMs<end)rt._advanceSleepClock(end-rt._bgVirtualNowMs);
 return 0;};
@@ -54043,6 +54053,15 @@ _bgRoundRobinIdx:0,
 _bgLoggedErrors:new Set(),
 _bgPendingExecs:new Set(),
 hasBackgroundWork(){return this._bgThreads.length>0||this._bgPendingExecs.size>0;},
+/** A mod draws on the HUD. The port shows its last picture of the HUD again while nothing of the game's own on it has
+    changed, so what a mod changes there came late and stayed too long. Gui has a switch for that; the game sets it back
+    when it looks at the mods of the page again. */
+_modsDrawHud(){
+if(this._hudTimer||typeof setInterval!=="function")return;
+const rt=this,G="net/minecraft/client/gui/Gui",F="webModHudOverlayActive";
+const live=function(){try{if(!rt.getStatic(G,F,"Z"))rt.putStatic(G,F,"Z",1);}catch(e){clearInterval(rt._hudTimer);}};
+this._hudTimer=setInterval(live,1000);
+if(typeof this._hudTimer.unref==="function")this._hudTimer.unref();},
 /** Threads and scheduled tasks of mods in the linked game. Its loop runs in Wasm and calls nothing here by itself, so a
     timer gives them their turns between the frames. They go on on loading screens and when frames are slow. After a
     long frame they may catch up, for up to a quarter of the time they missed: voice and network cannot wait longer. */
@@ -56041,6 +56060,10 @@ return wrapped;}
 return fn;},
 _getCompiledOrNativeMethod(cls,name,desc,canonDesc,preKey,skipAbstract){
 if(!cls)return null;
+// Interfaces may have a method of their own called wait (PreparationBarrier.wait(Object)). Object answers only with its own.
+if(cls.name===_OBJ&&OBJECT_METHOD_NAMES.has(name)){
+const ps=desc.slice(0,desc.indexOf(")")+1);
+if(name==="equals"?ps!=="(Ljava/lang/Object;)":ps!=="()"&&!(name==="wait"&&(ps==="(J)"||ps==="(JI)")))return null;}
 const rName=this.resolveMemberAliasInHierarchy(cls.name,name,desc);
 const methods=cls.methods;
 const methodDefs=cls.methodDefs;
@@ -82272,6 +82295,11 @@ function classDef(ci){
 const c=defs[ci];
 return c!==undefined?c:rt._resolveClassNoInit(ST[CL[ci][0]]);}
 const changed=new Map(),made=[];
+/** The port's own superclasses are not in the class pack. The table has their interfaces on the class below them. */
+function sharedItfs(ci,parsed){
+const row=CL[ci];
+if(row[1]<0||ST[row[1]]===parsed.superName)return;
+for(const i of row[4])if(parsed.interfaces.indexOf(ST[i])<0)parsed.interfaces.push(ST[i]);}
 /** What a class name stands for while the engine is in charge, or null for classes the table does not have. */
 function resolve(name){
 const ci=classNo.get(name);
@@ -82304,6 +82332,7 @@ backOf.set(ci,new Map(back.map(function(k){const i=k.indexOf(" ");return i<0?[k,
 if(mine!==null&&typeof console!=="undefined"&&console.warn)console.warn("[mods] Mixins into "+name+" fit Mojang's bodies, not the port's, for "+back.map(function(k){const i=k.indexOf(" ");return i<0?k:k.slice(0,i);}).join(", "));}}
 const plan=edits!==null?planClass(before,parsed,edits,function(k){return aboutMethod(ci,k);}):null;
 if(!authNarrow&&opts.tweak)opts.tweak(parsed);
+if(raw)sharedItfs(ci,parsed);
 if(!raw&&!authNarrow)made.push(name);
 const modId=rt.currentModId;
 rt.currentModId=null;
@@ -83869,7 +83898,7 @@ let out=raw;
 try{
 const parsed=JSON.parse(raw);
 const res=r._compatNormDataObj(kind,parsed);
-if(res&&res.ch){out=JSON.stringify(res.val);}
+if(res&&res.ch){out=JSON.stringify(res.val);r._regLoadRewritten=true;}
 }catch(_eSjp){out=raw;}
 return r.invokeStatic(c.name,"parse","(Ljava/lang/String;)Lcom/google/gson/JsonElement;",[out]);}));}}
 if(c.name==="net/minecraft/server/ReloadableServerResources"){
@@ -85745,6 +85774,15 @@ continue;}
 if(DORMANT_ANY_MIXIN_RE.test(ref.name))return -1;
 if(typeof ref.owner==="string"&&ref.owner!==c.name&&!DORMANT_SAFE_OWNER_RE.test(ref.owner))return -1;}
 return found;}
+/** Whether a method or a part of it calls a handler of these mods, whatever else is in it. */
+function callsFabricHook(c,md,mods){
+const b=md.code.bytes,at=insnStarts(b)||[];
+for(let i=0;i+1<at.length;i++){
+if(b[at[i]]<0xB6||0xB9<b[at[i]])continue;
+const ref=c.cp[u2At(b,at[i]+1)],m=ref&&typeof ref.name==="string"?DORMANT_HANDLER_RE.exec(ref.name):null;
+if(m!==null&&mods.indexOf(m[1])>=0)return true;}
+if(md._callSites)for(const w of md._callSites.values())if(w&&w.method&&w.method.code&&callsFabricHook(c,w.method,mods))return true;
+return false;}
 function solelyFabricMixin(c,md,allowedMods){
 let total=scanFabricBytecode(c,md,allowedMods);
 if(total<0)return false;
@@ -85763,7 +85801,11 @@ if(rule===undefined&&k.startsWith("web$site$"))rule=DORMANT_SITE_RULES.get(c.nam
 if(rule===undefined)return null;
 const gs=_IA(rule.g)?rule.g:[rule.g];
 for(let i=0;i<gs.length;i++){if(awakeGroups.has(gs[i]))return null;}
-return solelyFabricMixin(c,md,rule.m)?gs:null;}
+if(solelyFabricMixin(c,md,rule.m))return gs;
+// Where a mod's own change keeps one of these hooks running, the others have to: LevelRenderer.render() prepares the
+// context that the rest hand to their listeners.
+if(gs.includes("level_render_events")&&callsFabricHook(c,md,rule.m))wakeDormant("level_render_events");
+return null;}
 function parkDormant(groups,ci,id,c,k,run){
 replaced.set(id,run);
 E.x_replace(id,0);
@@ -86024,8 +86066,10 @@ const wrapPw=function(fn){
 if((!pws&&!pews)||!fn)return fn;
 const runPw=function(r,a){
 if(pws)for(let pi=0;pi<pws.length;pi++)pws[pi](r,a);
-const res=fn(r,a);
-if(pews)for(let pi=0;pi<pews.length;pi++)pews[pi](r,a,res);
+let res=fn(r,a);
+if(pews)for(let pi=0;pi<pews.length;pi++){
+const other=pews[pi](r,a,res);
+if(other!==undefined)res=other;}
 return res;};
 const out=function(r,a){return runPw(r,a||_EA);};
 out.__isCompiled=true;
@@ -87464,10 +87508,11 @@ return false;}
 function readMixinConfig(c){
 if(c.json!==undefined)return c.json;
 const m=c.mod,b=rt.getResourceBytes(c.name)||(m&&m.dir&&m.dir.entries.has(c.name)?extractZipEntry(m.dir,m.dir.entries.get(c.name),false):null);
-return c.json=b?JSON.parse(decodeUtf8Bytes(b)):null;}
+// Mixin reads these files with a lenient Gson: comments and trailing commas are fine.
+return c.json=b?parseLenientJson(decodeUtf8Bytes(b)):null;}
 function readMixinConfigByName(cfgName,mod){
 const b=rt.getResourceBytes(cfgName)||(mod&&mod.dir&&mod.dir.entries.has(cfgName)?extractZipEntry(mod.dir,mod.dir.entries.get(cfgName),false):null);
-return b?JSON.parse(decodeUtf8Bytes(b)):null;}
+return b?parseLenientJson(decodeUtf8Bytes(b)):null;}
 // Resolves static parent mixin configs (e.g. adventure-platform-mod-shared.parent.mixins.json)
 // that only provide default settings without plugins or extra mixin lists.
 function staticParentSafe(cfg,mod,allowPurePlugin,seen){
@@ -88046,9 +88091,10 @@ if(tn.indexOf("org/spongepowered/asm/mixin/injection/Inject")>=0&&targetsDesktop
 if(String(md.descriptor||"").indexOf("net/minecraft/client/gui/layouts/LinearLayout;")>=0)return true;
 if(a.values.cancellable&&ats.some(function(at){const v=at&&at.values&&at.values.value;return String(v||"").toUpperCase()==="HEAD";}))return true;}}}
 return false;}
+const guarded=new Set();
 function filterMixinConfigJson(cfgName,rawBytes,modObj){
 try{
-const cfg=JSON.parse(decodeUtf8Bytes(rawBytes));
+const cfg=parseLenientJson(decodeUtf8Bytes(rawBytes));
 const pkg=String(cfg.package||"").replace(/\./g,"/");
 let changed=false;
 const filterArr=function(arr){
@@ -88061,6 +88107,15 @@ const mxClass=(pkg?(pkg.endsWith("/")?pkg:pkg+"/"):"")+String(mxName).replace(/\
 if(AUTH_MIXINS_NOT_NEEDED.has(mxClass)){
 changed=true;
 if(typeof console!=="undefined"&&console.info)console.info("[mods] Login mixin "+cfgName+":"+mxName+" stays blocked; the mod does without it");
+continue;}
+// The guard gives Mixin no bytes of this class, and one class it cannot read costs a required configuration all others.
+if(rt.isAuthProtectedClass(mxClass)){
+changed=true;
+if(!guarded.has(mxClass)){
+guarded.add(mxClass);
+const e={target:null,mixin:mxClass.replace(/\//g,"."),config:cfgName,modId:modObj?modObj.id:null,reason:"It reaches for the player's account, which is closed to mods"};
+dropped.push(e);
+o.say("Mixin "+cfgName+":"+e.mixin+" is left out: "+e.reason);}
 continue;}
 const rel=mxClass+".class";
 const mbRaw=rt.getResourceBytes(rel)||(modObj&&modObj.dir&&modObj.dir.entries.has(rel)?extractZipEntry(modObj.dir,modObj.dir.entries.get(rel),false):null);
@@ -88080,6 +88135,23 @@ if(_IA(cfg.server))cfg.server=filterArr(cfg.server);
 return changed?encodeUtf8Bytes(JSON.stringify(cfg)):rawBytes;
 }catch(_eF){return rawBytes;}}
 const mixinConfigNames=new Map();
+// A config no fabric.mod.json names: a mod's plugin may add more of them with Mixins.addConfiguration.
+function mixinConfigIn(bytes){
+try{const j=parseLenientJson(decodeUtf8Bytes(bytes));return!!j&&typeof j.package==="string"&&(_IA(j.mixins)||_IA(j.client)||_IA(j.server));}catch(_e){return false;}}
+function ownerOfFile(p){
+for(const c of o.configs)if(c.mod&&c.mod.dir&&c.mod.dir.entries.has(p))return c.mod;
+return null;}
+function adoptAddedConfigs(seen){
+const ext="org/spongepowered/asm/mixin/extensibility/IMixinConfig",all=rt.getStatic("org/spongepowered/asm/mixin/transformer/Config","allConfigs","Ljava/util/Map;");
+if(!all)return;
+const known=rt.getStatic(WM,"CONFIGS","Ljava/util/List;");
+for(const x of rt.invokeInterface(rt.invokeInterface(all,_MAP,"values","()Ljava/util/Collection;",_EA),_COL,"toArray","()[Ljava/lang/Object;",_EA)){
+const c=rt.invokeVirtual(x,"getConfig","()L"+ext+";",_EA),name=rt.asJsString(rt.invokeInterface(c,ext,"getName",_DS,_EA)),m=seen.has(name)?null:ownerOfFile(name);
+if(!m)continue;
+seen.add(name);modOf.set(name,m.id);
+o.configs.push({name,mod:m,level:engineMixinLevel(m.json)});
+rt.invokeInterface(c,ext,"decorate","(Ljava/lang/String;Ljava/lang/Object;)V",[rt.getStatic("org/spongepowered/asm/mixin/FabricUtil","KEY_MOD_ID","Ljava/lang/String;"),m.id]);
+if(!rt.invokeInterface(known,_COL,"contains",_DOZ,[c]))rt.invokeInterface(known,_COL,"add",_DOZ,[c]);}}
 for(let ci=0;ci<o.configs.length;ci++)mixinConfigNames.set(o.configs[ci].name,o.configs[ci].mod);
 /** What the port changed in one of Mojang's classes; null for all others. */
 const portOf=function(n){const p=rt.isAuthProtectedClass(n)?null:EM.portOf(n);return p===null||p[3]!==0?null:p;};
@@ -88126,6 +88198,7 @@ for(let i=0;i<a.length;i++)a[i]=names[i];
 return a;});
 rt.addMethod(HN,"resource","(Ljava/lang/String;)[B",function(p){
 let b=rt.getResourceBytes(p);
+if(b&&p&&!mixinConfigNames.has(p)&&p.endsWith(".json")&&mixinConfigIn(b)){const m=ownerOfFile(p);if(m)mixinConfigNames.set(p,m);}
 if(b&&p&&mixinConfigNames.has(p)){
 b=filterMixinConfigJson(p,b,mixinConfigNames.get(p));}
 if(b&&(INTERMEDIARY_CLASSES.size>0||SRG_METHODS.size>0)&&p&&p.endsWith("refmap.json")){
@@ -88477,7 +88550,8 @@ c.mod.errors.push("Mixin config "+c.name+": "+reasonOf(x));
 o.say("Mixin config "+c.name+" of "+c.mod.id+" cannot be read",x);}}
 java("finish","()V",_EA);
 const first="net/minecraft/SharedConstants";
-java("transform","(Ljava/lang/String;[B)[B",[first.replace(/\//g,"."),signed(EM.classBytes(first))]);}
+java("transform","(Ljava/lang/String;[B)[B",[first.replace(/\//g,"."),signed(EM.classBytes(first))]);
+adoptAddedConfigs(seen);}
 function getEdits(){return lastCacheRec!==undefined?(lastCacheRec?lastCacheRec.edits:null):java("edits","()[Ljava/lang/String;",_EA);}
 function getBase(){
 if(lastCacheRec!==undefined)return lastCacheRec?lastCacheRec.base:null;
@@ -89089,7 +89163,7 @@ engine.answer(SI,"install("+L+")V",function(r,s,to){if(to!==s.current||s.lazy)ai
 /** Wires exact Fabric API registration/mutation triggers to wake dormant mixins on demand. */
 function engineFabricDormant(rt,engine){
 if(!engine||typeof engine.watchCall!=="function"||!engine.mixins||engine.mixins.dormant.length===0)return;
-const wake=function(g){engine.wakeDormant(g);};
+const wake=function(g){if(g==="hud_elements")rt._modsDrawHud();engine.wakeDormant(g);};
 const watch=function(cls,key,cb,once){if(rt._classExists(cls))engine.watchCall(cls,key,cb,once);};
 const wakeOn=function(cls,key,groups){
 const gs=_IA(groups)?groups:[groups];
@@ -89511,7 +89585,7 @@ if(cfgEnv==="client"){hasClientHook=true;continue;}
 const meta=m.dir&&m.dir.entries&&m.dir.entries.get(cfgName.replace(/^\/+/,""));
 if(!meta)return true;
 try{
-const parsed=JSON.parse(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
+const parsed=parseLenientJson(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
 if(parsed.parent||(typeof parsed.plugin==="string"&&parsed.plugin.trim()))return true;
 if((_IA(parsed.mixins)&&parsed.mixins.length>0)||(_IA(parsed.server)&&parsed.server.length>0))return true;
 if(_IA(parsed.client)&&parsed.client.length>0)hasClientHook=true;
@@ -89720,7 +89794,7 @@ if(cfgEnv==="client")continue;
 const meta=m.dir.entries.get(cfgName.replace(/^\/+/,""));
 if(!meta)continue;
 try{
-const parsed=JSON.parse(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
+const parsed=parseLenientJson(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
 if((_IA(parsed.mixins)&&parsed.mixins.length>0)||(_IA(parsed.server)&&parsed.server.length>0))
 return true;
 }catch(_e){return true;}}
@@ -90056,7 +90130,8 @@ if(t!==undefined)for(let i=0;i<t.length;i++)if(parsed.interfaces.indexOf(t[i])<0
 if(!classOwner.has(parsed.name))return;
 const a=parsed.annotations;
 if(a)for(let i=0;i<a.length;i++){
-if(otherSide(a[i]))throw rt.makeException(_JL+"RuntimeException","Cannot load class "+parsed.name.replace(/\//g,".")+" in environment type "+side.toUpperCase());
+// The server here is the one inside a player's game. Mods ask it about that player and use client classes then.
+if(side==="client"&&otherSide(a[i]))throw rt.makeException(_JL+"RuntimeException","Cannot load class "+parsed.name.replace(/\//g,".")+" in environment type "+side.toUpperCase());
 const many=a[i].type===API+"EnvironmentInterfaces;"?a[i].values&&a[i].values.value:a[i].type===API+"EnvironmentInterface;"?[a[i]]:null;
 if(_IA(many))for(const one of many){
 const v=one.values||one,n=v.itf&&v.itf.className?String(v.itf.className).replace(/\./g,"/"):null;
@@ -90214,7 +90289,8 @@ n++;
 if(m)m.ran.push(key+":"+e.spec);});
 }catch(x){
 failed(e.modId,"Entrypoint "+key+":"+e.spec,x);
-discardOrphanIntrusiveHolders(rt);}}
+// The game has no registries yet before its launch, and asking for them would make them too early.
+if(key!=="preLaunch")discardOrphanIntrusiveHolders(rt);}}
 return n;}
 /** The object of an entrypoint; asking again for the same one gives the same object. */
 function instance(e,type){
@@ -90567,7 +90643,7 @@ let cfgRec=droppedCfgCache.get(d.config);
 if(cfgRec===undefined){
 let pkg="",cj=null;
 const cfgB=rt.getResourceBytes(d.config)||(m&&m.dir&&m.dir.entries.has(d.config)?extractZipEntry(m.dir,m.dir.entries.get(d.config),false):null);
-if(cfgB){try{cj=JSON.parse(decodeUtf8Bytes(cfgB));if(cj&&typeof cj.package==="string")pkg=cj.package.replace(/\./g,"/");}catch(_eCj){}}
+if(cfgB){try{cj=parseLenientJson(decodeUtf8Bytes(cfgB));if(cj&&typeof cj.package==="string")pkg=cj.package.replace(/\./g,"/");}catch(_eCj){}}
 cfgRec={pkg,cj};
 droppedCfgCache.set(d.config,cfgRec);}
 const pkg=cfgRec.pkg,cj=cfgRec.cj;
@@ -90779,6 +90855,10 @@ let started=false;
 function start(){
 if(started)return 0;
 started=true;
+// The port times the reload of every resource listener, a developer's setting. Mods that change that path (ModernFix) are
+// made for the plain one: the loading screen never ends otherwise.
+const RRM="net/minecraft/server/packs/resources/ReloadableResourceManager";
+if(side==="client"&&rt._engine&&typeof rt._engine.isTable==="function"&&rt._engine.isTable(RRM))try{rt.putStatic(RRM,"forceProfiledReload","Z",0);}catch(x){say("The timed reload stays on",x);}
 if(side==="client")for(const[name,tell]of AUTH_MIXINS_NOT_NEEDED){
 const m=tell&&mods.find(function(x){return x.dir.entries.has(name+".class");});
 if(m)try{withEngineMod(rt,m.id,()=>tell(rt));}catch(x){failed(m.id,"Login stand-in",x);}}
@@ -91243,7 +91323,9 @@ continue;}
 const error=phase===2&&failure.length===1?errorLocal(k,end):-1;
 if(error>0)slot=error;
 const opening=phase===2&&slot<1&&beforeStorage(k,end);
-if((phase!==1&&slot<1&&!opening&&!(phase===2&&beforeDirectory(k,end)))||!accept(k,end,slot,error>0?PACK_ERROR:SERVER_SERVICES)){
+// Code at the very start of main only wants to be first.
+const head=phase===0&&k===0;
+if((phase!==1&&!head&&slot<1&&!opening&&!(phase===2&&beforeDirectory(k,end)))||!accept(k,end,slot,error>0?PACK_ERROR:SERVER_SERVICES)){
 hooks.left.push([key,what]);
 k=end;
 slot=-1;
@@ -91253,7 +91335,7 @@ continue;}
 // before entrypoints can register content. Unshifted callbacks at the
 // timer can freeze the registries and must still run afterwards.
 const setup=phase===1&&b[at[end]]===0xB8&&siteKeyAt(cp,b,at[end])==="M"+_MC+"server/Bootstrap.validate()V";
-const out=error>0?failure:slot>0?late:opening?storage:setup?before:early;
+const out=error>0?failure:slot>0?late:opening?storage:setup||head?before:early;
 // Store the method's second argument in the original local. All copied
 // instructions retain their lengths, including short branches.
 if(slot>0&&out.length===1){
@@ -91353,8 +91435,9 @@ const started=function(){
 const l=rt._modLoader;
 if(!l||launched)return;
 launched=true;
-if(side==="server")startWorkerMods(rt,l.mixins,l.start);
-else l.start();};
+if(side==="server"){startWorkerMods(rt,l.mixins,l.start);return;}
+l.start();
+if(l.mixins&&["Hud","Gui"].some(n=>[...l.mixins.mixinsTargeting("net/minecraft/client/gui/"+n)].some(m=>!m.startsWith("net/fabricmc/fabric/"))))rt._modsDrawHud();};
 const ownerIdFor=function(x,fallback){
 const c=extractErrorCulpritModId(x)||extractProvidedByModId(x);
 if(c)return c;
@@ -93024,7 +93107,7 @@ try{
 const prCls="net/minecraft/resources/RegistryLoadTask$PendingRegistration";
 const prKey="loadFromResource(Lcom/mojang/serialization/Decoder;Lnet/minecraft/resources/RegistryOps;Lnet/minecraft/resources/ResourceKey;Lnet/minecraft/server/packs/resources/Resource;)Lcom/mojang/datafixers/util/Either;";
 const regLoadKindOfKey=function(r,key){
-if(key==null)return null;
+if(key==null||r._regLoadAsIs===true)return null;
 let regS="",nsS="";
 try{
 const regObj=r.invokeVirtual(key,"registry","()Lnet/minecraft/resources/Identifier;",_EA);
@@ -93043,12 +93126,23 @@ if(regS==="minecraft:predicate")return"loot_cond";
 if(regS==="minecraft:recipe")return"recipe";
 if(regS==="minecraft:worldgen/placed_feature")return"placed_feature";
 return null;};
+const rejected=function(r,res){return!!r.invokeVirtual(r.invokeVirtual(res,"right","()Ljava/util/Optional;",_EA),"isPresent","()Z",_EA);};
+// The game ignores keys it no longer knows. Read as they once were, they can name a tag nobody has; such a file counts as it is.
+const asIs=function(r,load){
+const was=r._regLoadAsIs;
+r._regLoadAsIs=true;
+try{return load();}finally{r._regLoadAsIs=was;}};
 const prHasMixin=!!(rt._modLoader.mixins&&rt._modLoader.mixins.targets&&rt._modLoader.mixins.targets.has(prCls));
 if(typeof rt._compatNormDataObj==="function"){
 if(typeof rt._engine.preWatch==="function"&&typeof rt._engine.postWatch==="function"){
 rt._engine.preWatch(prCls,prKey,function(r,args){
 r._regLoadKind=args&&args.length>=3?regLoadKindOfKey(r,args[2]):null;});
-rt._engine.postWatch(prCls,prKey,function(r){r._regLoadKind=null;});}
+rt._engine.postWatch(prCls,prKey,function(r,args,res){
+const changed=r._regLoadRewritten===true;
+r._regLoadKind=null;r._regLoadRewritten=false;
+if(!changed||!rejected(r,res))return undefined;
+const plain=asIs(r,function(){return r.invokeStatic(prCls,prKey.slice(0,prKey.indexOf("(")),prKey.slice(prKey.indexOf("(")),args);});
+return rejected(r,plain)?undefined:plain;});}
 if(!prHasMixin){
 const prOwn=rt._engine.own(prCls,prKey);
 if(prOwn!==null){
@@ -93067,6 +93161,8 @@ const dr=r.invokeInterface(decoder,"com/mojang/serialization/Decoder","parse","(
 const val=r.invokeInterface(dr,"com/mojang/serialization/DataResult","getOrThrow","()Ljava/lang/Object;",_EA);
 return r.invokeStatic("com/mojang/datafixers/util/Either","left","(Ljava/lang/Object;)Lcom/mojang/datafixers/util/Either;",[val]);
 }catch(_eLd){
+const plain=prOwn(r,decoder,ops,key,resource);
+if(!rejected(r,plain))return plain;
 const ex=(_eLd&&_eLd.__cls&&r.isInstanceOf(_eLd,"java/lang/Exception"))?_eLd:r.makeException("java/lang/IllegalStateException","Failed to parse legacy data: "+formatErrorShort(_eLd));
 return r.invokeStatic("com/mojang/datafixers/util/Either","right","(Ljava/lang/Object;)Lcom/mojang/datafixers/util/Either;",[ex]);}});}}}
 }catch(_ePr){warn("Legacy data registry loader hook failed",_ePr);}

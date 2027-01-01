@@ -67,7 +67,7 @@ test("a mixin plugin that fails costs its own mod the mixins, not the whole star
 	const rt = {
 		_engine: { options: {}, isTable: () => false, restoreCallers() {}, classBytes: () => Uint8Array.of(1), answer: (cls, key, f) => { answers[key] = f; } },
 		nativeClasses: new Map(), _registerServiceProvider() {}, addMethod() {}, _invalidateCaches() {}, _resolveClassNoInit() {}, newInstance: () => ({}),
-		isAuthProtectedClass: () => false, getResourceBytes: () => null, invokeStatic: (o, m, d, a) => m === "targets" || m === "packages" ? [] : m === "transform" ? a[1] : null,
+		isAuthProtectedClass: () => false, getResourceBytes: () => null, getStatic: () => null, invokeStatic: (o, m, d, a) => m === "targets" || m === "packages" ? [] : m === "transform" ? a[1] : null,
 		getField: (o, owner, name) => o[name], invokeVirtual: (o, name) => o[name](), invokeInterface: (o, t, name, d, a) => o[name](...a),
 		wrapException: x => x, isInstanceOf: (o, t) => isA[o.__cls] === t, makeException: (cls, text) => ({ __cls: cls, detailMessage: text })
 	};
@@ -94,4 +94,30 @@ test("a mixin plugin that fails costs its own mod the mixins, not the whole star
 	assert.throws(() => call(ASK, handle("bad.json", { shouldApplyMixin: fail("java/lang/NoClassDefFoundError") }), "a", "b"), x => x.__cls === "java/lang/RuntimeException");
 	assert.throws(() => call(ASK, handle("bad.json", { shouldApplyMixin: fail("java/lang/NullPointerException") }), "a", "b"), x => x.__cls === "java/lang/NullPointerException");
 	assert.deepEqual(mods["good.json"].errors, []);
+});
+
+// ReplayMod names two configs in its fabric.mod.json; the plugin of one adds the other eight with Mixins.addConfiguration.
+test("the configs a mixin plugin adds count like those of fabric.mod.json", () => {
+	const ctx = load(source.replace("function createEngineMixins(", "globalThis.createEngineMixins=createEngineMixins; function createEngineMixins("));
+	ctx.__minecraftMixinPack = vm.runInContext("Uint8Array.of(87, 67, 80, 1, 0, 0, 0, 0, 0, 0, 0, 0)", ctx); // empty WCP
+	const config = (name, ...targets) => ({ getName: () => name, targets, marks: {}, decorate(k, v) { this.marks[k] = v; } });
+	const own = config("own.json", "a.One"), added = config("added.json", "a.Two"), foreign = config("nobody.json", "a.Three");
+	const known = [own], all = [own, added, foreign].map(c => ({ getConfig: () => c })), resolved = [];
+	known.toArray = function () { return this.slice(); }; known.contains = c => known.includes(c) ? 1 : 0; known.add = c => { known.push(c); return 1; };
+	const mod = { id: "adder", errors: [], json: {}, dir: { entries: new Map([["own.json", {}], ["added.json", {}]]) } };
+	const rt = {
+		_engine: { options: {}, isTable: () => true, restoreCallers() {}, classBytes: () => Uint8Array.of(1), answer() {} },
+		nativeClasses: new Map(), _registerServiceProvider() {}, addMethod() {}, _invalidateCaches() {}, _resolveClassNoInit: n => { resolved.push(n); }, newInstance: () => ({}), _classExists: () => true,
+		isAuthProtectedClass: n => n === "a/Guarded", getResourceBytes: p => p === "own.json" ? new TextEncoder().encode("{\n// a comment, as Gson allows\n\"package\":\"a.mixin\",}") : null, asJsString: String, wrapException: x => x,
+		getStatic: (o, n) => n === "allConfigs" ? { values: () => ({ toArray: () => all }) } : n === "CONFIGS" ? known : n,
+		invokeStatic: (o, m, d, a) => m === "targets" ? known.flatMap(c => c.targets) : m === "packages" ? [] : m === "transform" ? a[1] : null,
+		invokeVirtual: (o, n) => o[n](), invokeInterface: (o, t, n, d, a) => o[n](...a)
+	};
+	const configs = [{ name: "own.json", mod, level: 0 }];
+	added.targets.push("a.Guarded");
+	ctx.createEngineMixins(rt, { side: "client", configs, say(...a) { assert.fail(a.join(" ")); } }).arm();
+	assert.deepEqual(known.map(c => c.getName()), ["own.json", "added.json"]);
+	assert.deepEqual(resolved.filter(n => n.startsWith("a/")).sort(), ["a/One", "a/Two"]); // what the login guard protects is not touched for it
+	assert.deepEqual(added.marks, { KEY_MOD_ID: "adder" });
+	assert.deepEqual(configs.map(c => c.name), ["own.json", "added.json"]);
 });
