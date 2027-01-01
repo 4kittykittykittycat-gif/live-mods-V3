@@ -945,6 +945,9 @@ var workerRelayHost=null;
 // With an engine that runs the game's own classes, the game's file system is the store: see attachEngine.
 var engineFs=null;
 var carryPending=false;
+// When mods last changed a path here, and how often: open channels look at both.
+var startedAt=Date.now(),changedAt=Object.create(null),changes=Object.create(null);
+function touch(norm){changedAt[norm]=Date.now();changes[norm]=(changes[norm]|0)+1;}
 var utf8Enc=typeof TextEncoder==="function"?new TextEncoder():null;
 var utf8Dec=typeof TextDecoder==="function"?new TextDecoder("utf-8"):null;
 try{
@@ -1149,6 +1152,7 @@ return null;}
 function rawSet(norm,encoded){
 if(isBlockedVfsPath(norm)){recordAuthBlock("vfs",norm,"blocked write");return;}
 dirtyKeys[norm]=true;
+touch(norm);
 memFiles[norm]=encoded;
 queueIdbOp(norm,encoded,false);
 if(idbFailed&&workerRelayHost){relayWorkerVfsWrite(norm,encoded);}
@@ -1158,6 +1162,7 @@ root.localStorage.setItem(FS_PREFIX+norm,encoded);
 if(root.localStorage.getItem(FS_PREFIX+norm)===encoded){return;}}catch(e){}}}
 function rawRemove(norm){
 dirtyKeys[norm]=true;
+touch(norm);
 delete memFiles[norm];
 queueIdbOp(norm,null,true);
 if(idbFailed&&workerRelayHost){relayWorkerVfsWrite(norm,null);}
@@ -1176,6 +1181,7 @@ if(typeof raw!=="string"||engineFs.kind(k)!==0){continue;}
 var cb=raw.indexOf("b64:")===0?base64ToBytes(raw.slice(4)):encodeUtf8(raw.indexOf("utf8:")===0?raw.slice(5):raw);
 if(cb){engineFs.write(k,cb,false);}}catch(_eCo){}}}
 function engineWrite(norm,u8,append){
+touch(norm);
 var r=engineFs.write(norm,u8,append);
 if(r<0){engineFs.fail(norm);}
 return r===1;}
@@ -1193,6 +1199,8 @@ for(var si=0;si<std.length;si++){
 try{if(engineFs.kind(std[si])===0){engineFs.mkdirs(std[si]);}}catch(_eStd){}}
 if(idbReady){carryOver();}else if(!idbFailed){carryPending=true;}},
 hasEngine(){return engineFs!==null;},
+/** Called with a path before it is read: a file that is open may have changes that are not here yet. */
+onRead:null,
 // Only hand local, existing directories to the page. Never turn a remote file URI into a local path.
 openDirectory(path,uriOnly){
 var web=root.MinecraftWeb;
@@ -1208,9 +1216,18 @@ return !!norm&&!isBlockedVfsPath(norm)&&this.isDirectory(norm)&&web.openVfsDirec
 size(p){
 var norm=normalizePath(p);
 if(isBlockedVfsPath(norm)){return -1;}
+if(this.onRead!==null){this.onRead(norm);}
 if(engineFs){return engineFs.size(norm);}
 var bytes=this.readBytes(norm);
 return bytes===null?-1:bytes.length;},
+/** When a file or folder last changed, in milliseconds; 0 if there is none. Without the engine: since this page started. */
+modified(p){
+var norm=normalizePath(p);
+if(isBlockedVfsPath(norm)){return 0;}
+if(engineFs){return typeof engineFs.modified==="function"?Number(engineFs.modified(norm))||0:0;}
+return this.exists(norm)?changedAt[norm]||startedAt:0;},
+/** How often mods changed this path. */
+changes(p){return changes[normalizePath(p)]|0;},
 isIdbReady(){return idbReady;},
 isIdbAvailable(){return!idbFailed;},
 attachWorkerHost(host){
@@ -1259,6 +1276,7 @@ saveDirs(dirs);
 return true;},
 readString(p){
 var norm=normalizePath(p);
+if(this.onRead!==null){this.onRead(norm);}
 if(engineFs){
 var eb=isBlockedVfsPath(norm)?null:engineFs.read(norm);
 return eb===null?null:decodeUtf8(eb);}
@@ -1279,6 +1297,7 @@ if(existing!==null){content=existing+content;}}
 rawSet(norm,"utf8:"+content);},
 readBytes(p){
 var norm=normalizePath(p);
+if(this.onRead!==null){this.onRead(norm);}
 if(engineFs){return isBlockedVfsPath(norm)?null:engineFs.read(norm);}
 var raw=rawGet(norm);
 if(raw===null){return null;}
@@ -1306,6 +1325,7 @@ deleteEntry(p){
 var norm=normalizePath(p);
 if(engineFs){
 if(isBlockedVfsPath(norm)){return false;}
+touch(norm);
 var dr=engineFs.remove(norm);
 if(dr<0){engineFs.fail(norm);}
 return dr===1;}
@@ -1320,8 +1340,10 @@ return true;}
 return false;},
 renameRaw(from,to){
 var a=normalizePath(from),b=normalizePath(to);
+if(this.onRead!==null){this.onRead(a);}
 if(engineFs){
 if(isBlockedVfsPath(a)||isBlockedVfsPath(b)){recordAuthBlock("vfs",b,"blocked write");return false;}
+touch(a);touch(b);
 var rr=engineFs.move(a,b);
 if(rr<0){engineFs.fail(b);}
 return rr===1;}
@@ -1334,6 +1356,7 @@ if(a!==b){rawRemove(a);}
 return true;},
 copyRaw(from,to){
 var a=normalizePath(from),b=normalizePath(to);
+if(this.onRead!==null){this.onRead(a);}
 if(engineFs){
 if(isBlockedVfsPath(a)||isBlockedVfsPath(b)){recordAuthBlock("vfs",b,"blocked write");return false;}
 var cb=engineFs.kind(a)===1?engineFs.read(a):null;
