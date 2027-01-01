@@ -83094,6 +83094,17 @@ function sharedItfs(ci,parsed){
 const row=CL[ci];
 if(row[1]<0||ST[row[1]]===parsed.superName)return;
 for(const i of row[4])if(parsed.interfaces.indexOf(ST[i])<0)parsed.interfaces.push(ST[i]);}
+/** Such a superclass is only in the engine. A body that runs here and calls super.x gets the engine's own x of the class
+    itself, which goes on to it. Returns those methods. */
+function portSupers(ci,parsed){
+const row=CL[ci],found=[];
+if(row[1]<0||ST[row[1]]===parsed.superName||classNo.has(parsed.superName))return found;
+for(const e of parsed.cp){
+if(!e||e.tag!==10||e.owner!==parsed.superName||e.name.charCodeAt(0)===60||!keysOf(ci).has(e.name+e.descriptor))continue;
+found.push(e.name+e.descriptor);
+e.owner=parsed.name;
+e.name=OWN_BODY+e.name;}
+return found;}
 /** What a class name stands for while the engine is in charge, or null for classes the table does not have. */
 function resolve(name){
 const ci=classNo.get(name);
@@ -83127,6 +83138,7 @@ if(mine!==null&&typeof console!=="undefined"&&console.warn)console.warn("[mods] 
 const plan=edits!==null?planClass(before,parsed,edits,function(k){return aboutMethod(ci,k);}):null;
 if(!authNarrow&&opts.tweak)opts.tweak(parsed);
 if(raw)sharedItfs(ci,parsed);
+const supers=raw&&!authNarrow?portSupers(ci,parsed):_EA;
 if(!raw&&!authNarrow)made.push(name);
 const modId=rt.currentModId;
 rt.currentModId=null;
@@ -83134,6 +83146,7 @@ let c;
 try{c=authNarrow?int.defineNarrowAuth(parsed):rt.defineClass(parsed,true);}finally{rt.currentModId=modId;}
 if(!c)return null;
 if(!raw)c._engMade=true;
+for(const k of supers)ownMethod(c,k);
 adopt(c,ci,authNarrow?null:(!raw||mine!==null&&mine[3]===2?null:mine!==null?parseClass(officialBytes(name)):before||parsed));
 if(plan!==null)mixed(c,plan);
 return c;}
@@ -83202,6 +83215,9 @@ while(at<mine.length&&at<theirs.length&&mine[at]===theirs[at])at++;
 mixins.sitesWrong.push(name+"."+k);
 console.warn("[mods] The places inside "+name+"."+k+" are not where the engine has them ("+mine.length+" here, "+theirs.length+" there, first at "+at+": "+mine[at]+" / "+theirs[at]+"); skipping unmatched injections");}};}
 /** Moves what mixins did to a class over to JavaScript. */
+function ownMethod(c,k){
+const i=k.indexOf("("),md=k==="<clinit>()V"?c._engInit:c.methodDefs[k];
+c.methodDefs[OWN_BODY+k]={name:OWN_BODY+k.slice(0,i),descriptor:k.slice(i),accessFlags:md.accessFlags,code:null,annotations:[],_own:k};}
 function mixed(c,d){
 mixins.classes++;
 mixins.split+=d.split;
@@ -83217,9 +83233,7 @@ c.methodDefs[m.name+m.descriptor]=m;
 d.changed.push(m.name+m.descriptor);}
 for(const[k,what]of d.placed||_EA)mixins.placed.push([c.name+"."+k,what]);
 // The engine's own body of a method, under a name of its own.
-for(const k of d.own){
-const i=k.indexOf("("),md=k==="<clinit>()V"?c._engInit:c.methodDefs[k];
-c.methodDefs[OWN_BODY+k]={name:OWN_BODY+k.slice(0,i),descriptor:k.slice(i),accessFlags:md.accessFlags,code:null,annotations:[],_own:k};}
+for(const k of d.own)ownMethod(c,k);
 mixins.methods+=d.changed.length;
 mixins.added+=d.added.length;
 if(d.changed.length)redirect(c.name,d.changed);
