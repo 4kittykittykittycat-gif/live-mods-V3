@@ -15,6 +15,9 @@ public final class JsHost implements WebMixin.Host {
 	public native String[] changed(String internalName);
 
 	@Override
+	public native String[] added(String internalName);
+
+	@Override
 	public native byte[] resource(String path);
 
 	@Override

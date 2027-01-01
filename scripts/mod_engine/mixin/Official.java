@@ -186,6 +186,9 @@ final class Official {
 
 	private void match(String selector, Set<String> into) {
 		// A selector is a name with or without owner and descriptor, or a pattern between slashes.
+		if (selector.startsWith("@")) {
+			return; // a mod's own kind of selector, which needs the handler
+		}
 		ITargetSelector member;
 		try {
 			member = TargetSelector.parse(selector, null);

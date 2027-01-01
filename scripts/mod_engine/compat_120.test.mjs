@@ -1004,6 +1004,13 @@ test("engine mode bridges NeoForgeConfigRegistry v4->v5, Identifier$Serializer, 
         if (nm.startsWith("assets/gunpacktest/custom/default_pack/")) found.push(nm);
     }
     assert.equal(found.length, 2);
+    // The jar itself lies where the code source says: mixin plugins walk it for their mixins (SkyHanni).
+    const jarPath = rt.invokeStatic("java/nio/file/Path", "of", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;", ["/mods/gunpacktest.jar", rt._newObjectArray("java/lang/String", 0)]);
+    const openJar = (p) => rt.invokeStatic("java/nio/file/Files", "newInputStream", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/io/InputStream;", [p, rt._newObjectArray("java/nio/file/OpenOption", 0)]);
+    const zin = rt.newInstance("java/util/zip/ZipInputStream", "(Ljava/io/InputStream;)V", [openJar(jarPath)]), walked = [];
+    for (let e; (e = rt.invokeVirtual(zin, "getNextEntry", "()Ljava/util/zip/ZipEntry;", []));) walked.push(String(rt.invokeVirtual(e, "getName", "()Ljava/lang/String;", [])));
+    assert.ok(walked.includes("assets/gunpacktest/custom/default_pack/data/gun.json"));
+    assert.throws(() => openJar(rt.invokeStatic("java/nio/file/Path", "of", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;", ["/mods/none.jar", rt._newObjectArray("java/lang/String", 0)])), (e) => e.__cls === "java/nio/file/NoSuchFileException");
 
     // 2. ForgeConfigAPIPort v4 -> v5 bridge delegates to ConfigTracker.INSTANCE.registerConfig and returns ModConfig.
     const regCalls = [];
