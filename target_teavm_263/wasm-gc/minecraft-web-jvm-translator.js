@@ -91631,7 +91631,9 @@ clsObj.methods[oldNm+desc]=_mkCompiledFn(function(r,scr){return r.invokeStatic(c
 // 1.20/1.21 AbstractWidget/AbstractButton/Button subclasses: bridge renderWidget -> extractContents/extractWidgetRenderState and 0-arg onPress -> onPress(InputWithModifiers).
 const _WGT_D="(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V";
 if(_isSubclassOfAny(clsObj,["net/minecraft/client/gui/components/AbstractButton","net/minecraft/client/gui/components/Button"])){
-if(!mDefs["extractContents"+_WGT_D]){
+// A button that inherits its contents from another one of its mod, or from the game's own, keeps them.
+const drawn=clsObj.superName&&rt._lookupMethodHierarchy(rt._resolveClassNoInit(clsObj.superName),"extractContents",_WGT_D,true);
+if(!mDefs["extractContents"+_WGT_D]&&(mDefs["renderWidget"+_WGT_D]||!drawn||!drawn.fn||drawn.isAbstract)){
 const hasRw=!!rt._lookupMethodHierarchy(clsObj,"renderWidget",_WGT_D,false);
 clsObj.methodDefs["extractContents"+_WGT_D]={name:"extractContents",descriptor:_WGT_D,accessFlags:ACC_PUBLIC,code:null};
 clsObj.methods["extractContents"+_WGT_D]=_mkCompiledFn(function(r,self,gg,mx,my,pt){
