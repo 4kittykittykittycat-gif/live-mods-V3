@@ -283,4 +283,7 @@ test("a mod's welcome screens are answered until they close, or the check says w
     at=0;
     await assert.rejects(run({click:async()=>{},presses:2}),/Who\? does not close: Accept, Accept/);
     await assert.rejects(run({probe:async()=>({title:"Stuck",buttons:[b("No",false)]})}),/No button goes on from the screen Stuck/);
+    at=0;
+    let loading=3;
+    assert.deepEqual(await run({probe:async()=>loading-->0 ? {title:"Who?",buttons:[]} : pages[at]}),["Accept","Somewhere","Next"]);
 });

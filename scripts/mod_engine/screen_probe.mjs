@@ -323,9 +323,14 @@ export function welcomeButton(info) {
 export async function answerWelcome({probe,click,sleep,presses=12}) {
     const answered=[];
     for (;;) {
-        const info=await probe();
+        let info=await probe(),button=welcomeButton(info);
+        // It may wait for the server before it shows its buttons.
+        for (let i=0;i<40 && info && !button;i++) {
+            await sleep(250);
+            info=await probe();
+            button=welcomeButton(info);
+        }
         if (!info) return answered;
-        const button=welcomeButton(info);
         if (!button) throw Error("No button goes on from the screen "+(info.title || "of a mod"));
         if (answered.length===presses) throw Error("The screen "+(info.title || "of a mod")+" does not close: "+answered.join(", "));
         answered.push(button.label);

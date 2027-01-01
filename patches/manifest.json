@@ -841,7 +841,7 @@
         {
           "path": "port263/java/net/minecraft/client/gui/render/GuiRenderer.java",
           "edits": "port263/net/minecraft/client/gui/render/GuiRenderer.json",
-          "sha256": "442bc94ac57245ff5e296bedaa4e1b4948e27885ba99324f84388978f11a9bba"
+          "sha256": "febdd583040044550597f4f20da5f7c6c30651238395174c0b560ccbb4bce093"
         }
       ]
     },
@@ -2320,7 +2320,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/server/packs/VanillaPackResources.java",
           "edits": "twins/net/minecraft/server/packs/VanillaPackResources.json",
-          "sha256": "7caa3cc8e281b98c4b91dacf857c620620682b4dc9b76df19e12bcb32227ba55"
+          "sha256": "098f63c6718bf08a03eeb119367734748ece8ad947fafe355606781766baf13f"
         }
       ]
     },
@@ -2330,7 +2330,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/server/packs/VanillaPackResourcesBuilder.java",
           "edits": "twins/net/minecraft/server/packs/VanillaPackResourcesBuilder.json",
-          "sha256": "2f9c6cf0629c902ce3187607d83808acbc2adc73ffe5cfa42e5b27a7df2c75ba"
+          "sha256": "6ae1e33960c9b890a8509da5085f463706e68d5652eafebda5c1b11cc0c51b7f"
         }
       ]
     },
@@ -2824,7 +2824,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/world/level/biome/MultiNoiseBiomeSource.java",
           "edits": "twins/net/minecraft/world/level/biome/MultiNoiseBiomeSource.json",
-          "sha256": "2709adeff669e7a5d12a231c85aafa30ae91403b116bfc2f25ea8d55f81acd12"
+          "sha256": "3a9f201f33e03cf8aa12a6f1b68abc63a4f63fdd019b40814ce622c46887a073"
         }
       ]
     },

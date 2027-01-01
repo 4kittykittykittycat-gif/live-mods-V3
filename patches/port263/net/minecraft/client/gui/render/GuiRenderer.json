@@ -61,38 +61,19 @@
       "this.web263GlyphVisitor);\n   }",
       {
         "copy": 4745,
-        "length": 36
+        "length": 2
       },
-      "web263ActiveItemAtlas;\n   private boolean web263HasOversizedItems;\n   private static final int WEB263_MAX_DRAW_POOL = 256;\n   private final ArrayList<GuiRenderer.Draw> web263DrawPool = new ArrayList<>(64);\n   private int web263ActivePipGuiScale;\n   private final java.util.function.Consumer<PictureInPictureRenderState> web263PreparePipConsumer = pictureInPictureState -> {\n      this.web263BuildDisallowsRetain = true;\n      ",
+      "   private static final int WEB263_MAX_DRAW_POOL = 256;\n   private final ArrayList<GuiRenderer.Draw> web263DrawPool = new ArrayList<>(64);\n   private int web263ActivePipGuiScale;\n   private final java.util.function.Consumer<PictureInPictureRenderState> web263PreparePipConsumer = pictureInPictureState -> {\n      this.web263BuildDisallowsRetain = true;\n      ",
       {
         "copy": 14376,
         "length": 57
       },
-      "this.web263ActivePipGuiScale);\n   };\n   private final java.util.function.Consumer<GuiItemRenderState> web263PrepareItemConsumer = itemState -> {\n      if ",
+      "this.web263ActivePipGuiScale);\n   };\n   private final java.util.function.Consumer<GuiItemRenderState> web263AnimatedItemConsumer = itemState -> {\n      if ",
       {
         "copy": 12840,
         "length": 33
       },
-      ".isAnimated()) {\n         this.web263BuildDisallowsRetain = true;\n      }\n      ",
-      {
-        "copy": 12672,
-        "length": 46
-      },
-      "\n         this.web263HasOversizedItems = true;\n         this.web263BuildDisallowsRetain = true;\n      } else {\n         SlotView slotView = this.web263ActiveItemAtlas",
-      {
-        "copy": 12828,
-        "length": 47
-      },
-      "\n",
-      {
-        "copy": 12882,
-        "length": 45
-      },
-      {
-        "copy": 12933,
-        "length": 50
-      },
-      "\n         }\n      }\n   };\n\n   public boolean web263HasRetainedHud() {\n      return this.web263RetainedValid && this.vertexBuffer.hasRetainedDraws();\n   }\n"
+      ".isAnimated()) {\n         this.web263BuildDisallowsRetain = true;\n      }\n   };\n\n   public boolean web263HasRetainedHud() {\n      return this.web263RetainedValid && this.vertexBuffer.hasRetainedDraws();\n   }\n"
     ]
   },
   {
@@ -473,48 +454,72 @@
   },
   {
     "start": 12545,
-    "delete": 31,
-    "insert": "this.web263ActiveItemAtla"
+    "delete": 32,
+    "insert": [
+      "// Mods inject into this lambda and run Mojang's body then, so what the browser needs stays outside.\n        ",
+      {
+        "copy": 2513,
+        "length": 48
+      },
+      " hasOversizedItems = new",
+      {
+        "copy": 2513,
+        "length": 48
+      },
+      "()",
+      {
+        "copy": 12605,
+        "length": 40
+      },
+      "itemState ->",
+      {
+        "copy": 12657,
+        "length": 61
+      },
+      "\n               hasOversizedItems.setTrue();\n",
+      {
+        "copy": 12763,
+        "length": 36
+      },
+      "SlotView slotView"
+    ]
   },
   {
     "start": 12580,
     "delete": 25,
-    "insert": "itemAtlas"
-  },
-  {
-    "start": 12616,
-    "delete": 0,
-    "insert": "this.web263HasOversizedItems = false;\n         try {\n            "
+    "insert": [
+      "itemAtlas",
+      {
+        "copy": 12828,
+        "length": 47
+      },
+      "\n      ",
+      {
+        "copy": 12882,
+        "length": 45
+      },
+      "      ",
+      {
+        "copy": 12933,
+        "length": 50
+      },
+      "\n               }\n            }\n         })"
+    ]
   },
   {
     "start": 12645,
     "delete": 9,
-    "insert": "this.web263PrepareItemConsumer);\n         }"
+    "insert": "this.web263AnimatedItemConsumer);\n         if"
   },
   {
     "start": 12655,
     "delete": 2,
-    "insert": "finally"
+    "insert": "(hasOversizedItems.booleanValue())"
   },
   {
     "start": 12672,
-    "delete": 342,
-    "insert": "this.web263ActiveItemAtlas = null;"
-  },
-  {
-    "start": 13025,
-    "delete": 2,
-    "insert": ""
-  },
-  {
-    "start": 13041,
-    "delete": 16,
-    "insert": "thi"
-  },
-  {
-    "start": 13059,
-    "delete": 14,
-    "insert": "web263HasOversizedItems"
+    "delete": 404,
+    "insert": "this.web263BuildDisallowsRetain = true;"
   },
   {
     "start": 14206,
