@@ -17443,7 +17443,12 @@ _SF(_JU+"logging/Logger","global",julGlobal);}
 /** Engine mode: what mods may know of the player's account. The engine's own account objects never cross. */
 function installEngineAccount(ctx){
 var rt=ctx.rt,engine=rt._engine,_R=ctx.regClass,_O=ctx.makeObj,_ND=ctx.nativeDefs;
-var userName=function(){return ctx.getGameState(false).username||"Player";};
+var userName=function(){
+var n=ctx.getGameState(false).username;
+if(!n||n==="Player"){
+// Mods start before the game publishes its state. The name the player chose is in the page's storage.
+try{n=(root.localStorage&&root.localStorage.getItem("minecraft_web:username"))||n;}catch(_eN){}}
+return n||"Player";};
 var offlineId=function(name){return _ND[_JU+"UUID"].staticMethods.nameUUIDFromBytes(VFS.encodeUtf8("OfflinePlayer:"+name));};
 var gpKey=function(p){return p._id?javaToString(rt,p._id):"";};
 _R(_CM+"authlib/GameProfile",{

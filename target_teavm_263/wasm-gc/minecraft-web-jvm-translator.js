@@ -13040,9 +13040,7 @@ const AUTH_MIXINS_NOT_NEEDED=new Map([
 ["org/embeddedt/modernfix/common/mixin/feature/remove_chat_signing/ProfileKeyPairManagerMixin",null], // off by default
 // It only reads the player's name, which any mod may ask for.
 ["dev/imb11/sounds/mixin/UserMixin",rt=>{
-const mc=rt.invokeStatic("net/minecraft/client/Minecraft","getInstance","()Lnet/minecraft/client/Minecraft;",_EA);
-const user=rt.invokeVirtual(mc,"getUser","()Lnet/minecraft/client/User;",_EA);
-rt.putStatic("dev/imb11/sounds/SoundsClient","username","Ljava/lang/String;",rt.invokeVirtual(user,"getName","()Ljava/lang/String;",_EA));}]]);
+rt.putStatic("dev/imb11/sounds/SoundsClient","username","Ljava/lang/String;",rt.invokeVirtual({__cls:"net/minecraft/client/User"},"getName","()Ljava/lang/String;",_EA));}]]);
 const AUTH_PROTECTED_CLASSES=Object.freeze(new Set([
 "net/minecraft/client/web/WebProfile",
 "net/minecraft/client/web/ProfileScreen",
@@ -86252,6 +86250,9 @@ let started=false;
 function start(){
 if(started)return 0;
 started=true;
+if(side==="client")for(const[name,tell]of AUTH_MIXINS_NOT_NEEDED){
+const m=tell&&mods.find(function(x){return x.dir.entries.has(name+".class");});
+if(m)try{withEngineMod(rt,m.id,()=>tell(rt));}catch(x){failed(m.id,"Login stand-in",x);}}
 let n=invoke("main","net/fabricmc/api/ModInitializer","onInitialize");
 n+=side==="client"?invoke("client","net/fabricmc/api/ClientModInitializer","onInitializeClient"):invoke("server","net/fabricmc/api/DedicatedServerModInitializer","onInitializeServer");
 const bridge=getBridge();
