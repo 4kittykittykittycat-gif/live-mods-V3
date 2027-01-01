@@ -945,9 +945,16 @@ var workerRelayHost=null;
 // With an engine that runs the game's own classes, the game's file system is the store: see attachEngine.
 var engineFs=null;
 var carryPending=false;
-// When mods last changed a path here, and how often: open channels look at both.
-var startedAt=Date.now(),changedAt=Object.create(null),changes=Object.create(null);
-function touch(norm){changedAt[norm]=Date.now();changes[norm]=(changes[norm]|0)+1;}
+// When mods last changed a path here, and how often: open channels look at both. A time a mod sets holds until the
+// path changes again.
+var startedAt=Date.now(),changedAt=Object.create(null),changes=Object.create(null),setTimes=Object.create(null);
+function touch(norm){changedAt[norm]=Date.now();changes[norm]=(changes[norm]|0)+1;delete setTimes[norm];}
+// What the browser lets this page store. It answers later, and only pages that came over https; until then a guess.
+var space={total:10737418240,free:10737418240};
+try{
+var sm=root.navigator&&root.navigator.storage;
+if(sm&&typeof sm.estimate==="function"){
+sm.estimate().then(function(e){if(e&&e.quota>0){space={total:Math.floor(e.quota),free:Math.max(0,Math.floor(e.quota-(e.usage||0)))};}},function(){});}}catch(_eSp){}
 var utf8Enc=typeof TextEncoder==="function"?new TextEncoder():null;
 var utf8Dec=typeof TextDecoder==="function"?new TextDecoder("utf-8"):null;
 try{
@@ -1185,6 +1192,11 @@ touch(norm);
 var r=engineFs.write(norm,u8,append);
 if(r<0){engineFs.fail(norm);}
 return r===1;}
+function rawModified(norm){return engineFs?(typeof engineFs.modified==="function"?Number(engineFs.modified(norm))||0:0):changedAt[norm]||startedAt;}
+function timeOf(norm){
+var s=setTimes[norm],at=rawModified(norm);
+return s&&s.at===at?s.ms:at;}
+function setTime(norm,ms){setTimes[norm]={ms:ms,at:rawModified(norm)};}
 return{
 normalize:normalizePath,
 encodeUtf8:encodeUtf8,
@@ -1221,13 +1233,12 @@ if(engineFs){return engineFs.size(norm);}
 var bytes=this.readBytes(norm);
 return bytes===null?-1:bytes.length;},
 /** When a file or folder last changed, in milliseconds; 0 if there is none. Without the engine: since this page started. */
-modified(p){
-var norm=normalizePath(p);
-if(isBlockedVfsPath(norm)){return 0;}
-if(engineFs){return typeof engineFs.modified==="function"?Number(engineFs.modified(norm))||0:0;}
-return this.exists(norm)?changedAt[norm]||startedAt:0;},
+modified(p){var norm=normalizePath(p);return this.exists(norm)?timeOf(norm):0;},
+setModified(p,ms){var norm=normalizePath(p);if(!this.exists(norm)){return false;}setTime(norm,ms);return true;},
 /** How often mods changed this path. */
 changes(p){return changes[normalizePath(p)]|0;},
+owned(p){var norm=normalizePath(p);return!isBlockedVfsPath(norm)&&(!engineFs||engineFs.owned(norm));},
+space(){return space;},
 isIdbReady(){return idbReady;},
 isIdbAvailable(){return!idbFailed;},
 attachWorkerHost(host){
@@ -1343,16 +1354,20 @@ var a=normalizePath(from),b=normalizePath(to);
 if(this.onRead!==null){this.onRead(a);}
 if(engineFs){
 if(isBlockedVfsPath(a)||isBlockedVfsPath(b)){recordAuthBlock("vfs",b,"blocked write");return false;}
+var mt=timeOf(a);
 touch(a);touch(b);
 var rr=engineFs.move(a,b);
 if(rr<0){engineFs.fail(b);}
+if(rr===1&&a!==b){setTime(b,mt);}
 return rr===1;}
 var raw=rawGet(a);
 if(raw===null){return false;}
 if(isBlockedVfsPath(b)){recordAuthBlock("vfs",b,"blocked write");return false;}
+var mt0=timeOf(a);
 ensureParents(b);
 rawSet(b,raw);
 if(a!==b){rawRemove(a);}
+setTime(b,mt0);
 return true;},
 copyRaw(from,to){
 var a=normalizePath(from),b=normalizePath(to);
@@ -5522,22 +5537,24 @@ if(names.length===0){o.create=true;o.truncate=true;}
 return o;}
 function ioCopyOpts(args,from){
 var names=ioEnumNames(args,from);
-return{replace:names.indexOf("REPLACE_EXISTING")>=0,atomic:names.indexOf("ATOMIC_MOVE")>=0};}
+return{replace:names.indexOf("REPLACE_EXISTING")>=0,atomic:names.indexOf("ATOMIC_MOVE")>=0,attrs:names.indexOf("COPY_ATTRIBUTES")>=0};}
 // Opens pathS for writing. Returns "replace" (the file is new or truncated), "append", or the offset to
 // overwrite from when it stays untruncated. deferTruncate leaves the emptying to a caller about to write.
-function ioOpenWrite(pathS,o,nio,deferTruncate){
+// shown: the path for messages, as the caller gave it.
+function ioOpenWrite(pathS,o,nio,deferTruncate,shown){
+if(shown===undefined){shown=pathS;}
 if(VFS.isDirectory(pathS)){
-throw rt.makeException(nio?_JN+"file/FileSystemException":_JI+"FileNotFoundException",nio?pathS+": Is a directory":pathS+" (Is a directory)");}
+throw rt.makeException(nio?_JN+"file/FileSystemException":_JI+"FileNotFoundException",nio?shown+": Is a directory":shown+" (Is a directory)");}
 var exists=VFS.isFile(pathS);
-if(o.createNew&&exists){throw rt.makeException(_JN+"file/FileAlreadyExistsException",pathS);}
+if(o.createNew&&exists){throw rt.makeException(_JN+"file/FileAlreadyExistsException",shown);}
 if(!exists){
-if(!o.create&&!o.createNew){throw rt.makeException(nio?_JN+"file/NoSuchFileException":_JI+"FileNotFoundException",pathS);}
+if(!o.create&&!o.createNew){throw rt.makeException(nio?_JN+"file/NoSuchFileException":_JI+"FileNotFoundException",shown);}
 if(!deferTruncate){VFS.writeString(pathS,"",false);}
 return "replace";}
 if(o.append){return "append";}
 if(o.truncate){if(!deferTruncate){VFS.writeString(pathS,"",false);}return "replace";}
 return 0;}
-function ioOpenFor(self,pathS,o,nio){var m=ioOpenWrite(pathS,o,nio,false);self._wpos=(typeof m==="number")?m:null;}
+function ioOpenFor(self,pathS,o,nio,shown){var m=ioOpenWrite(pathS,o,nio,false,shown);self._wpos=(typeof m==="number")?m:null;}
 function ioWriteBytes(self,u8){
 if(!u8||!u8.length||!self._path){return;}
 if(typeof self._wpos==="number"){
@@ -6040,8 +6057,8 @@ addOverloads(fileMethods,fileExistsZ,["canWrite","canRead","canWrite()Z","canRea
 addOverloads(fileMethods,_B(function(){return!!fileMethods.isDirectory.call(this);}),["canExecute","canExecute()Z"]);
 fileMethods.isAbsolute=RET_TRUE;
 addOverloads(fileMethods,fileExistsZ,["setWritable","setReadable","setExecutable","setLastModified"]);
-fileMethods.isHidden=RET_FALSE;
-fileMethods.lastModified=function(){return makeLong(ctx,Date.now());};
+fileMethods.isHidden=_B(function(){return fileMethods.getName.call(this).charAt(0)===".";});
+fileMethods.lastModified=function(){return makeLong(ctx,VFS.modified(this._path));};
 fileMethods.toURI=function(){
 var p=this._path||"/";
 var u="file://"+(p.charAt(0)==="/"?p:"/"+p);
@@ -6536,7 +6553,11 @@ var fn=i>=0?p.slice(i+1):p;
 if(!fn){return null;}
 return _O(_JN+"file/Path",{_path:fn,_relative:true});};
 pathMethods.normalize=function(){return this._relative?makeRelPathObj(this._path||""):makePathObj(this._path||"/");};
-addOverloads(pathMethods,function(){return makePathObj(this._path||"/");},["toAbsolutePath","toRealPath"]);
+pathMethods.toAbsolutePath=function(){return makePathObj(this._path||"/");};
+// The real path of something that is not there is an exception, which mods use as their test.
+pathMethods.toRealPath=function(){
+if(pKind(this)===0&&!ioDirExists(pStr(this))){throw fsEx("NoSuchFileException",this);}
+return makePathObj(this._path||"/");};
 pathMethods.getRoot=function(){return this._relative?null:makePathObj("/");};
 pathMethods.isAbsolute=_B(function(){return!this._relative&&(this._path||"").indexOf("/")===0;});
 pathMethods.getNameCount=function(){
@@ -6657,23 +6678,67 @@ var pref=p._jarResDir+"/";
 var it=rt._resources.keys(),n;
 while(!(n=it.next()).done){if(String(n.value).indexOf(pref)===0){return true;}}}
 return modJarIsDir(pStr(p));}
+// What the JDK's Files asks the disk. 0 nothing there, 1 a file, 2 a folder; messages name the path as it was given.
+function pKind(p){var ps=pStr(p);return VFS.isDirectory(ps)?2:VFS.isFile(ps)?1:jarResBytes(p)?1:jarResHasDir(p)?2:0;}
+function pMsg(p){return(p&&p._path!==undefined)?String(p._path):toJsStr(p);}
+function pSelf(p){return p&&p._path!==undefined?p:makePathObj(pStr(p));}
+function fsEx(kind,p){return rt.makeException(_JN+"file/"+kind,pMsg(p));}
+// A missing file is NoSuchFileException, a folder read as a file plain IOException.
+function pNoRead(p){return pKind(p)===2?rt.makeException(_JI+"IOException","Is a directory"):fsEx("NoSuchFileException",p);}
+function pNeed(p){var k=pKind(p);if(k===0){throw fsEx("NoSuchFileException",p);}return k;}
+function pNeedParent(p){
+var ps=pStr(p),cut=ps.lastIndexOf("/"),par=cut>0?ps.slice(0,cut):"/";
+if(VFS.isFile(par)){throw rt.makeException(_JN+"file/FileSystemException",pMsg(p)+": Not a directory");}
+if(!ioDirExists(par)){throw fsEx("NoSuchFileException",p);}}
+// Files in the jar of a mod have no time of their own here.
+function pTime(p){var ps=pStr(p);return VFS.exists(ps)?VFS.modified(ps):jarTime;}
+var jarTime=Date.now();
+function pSize(p){
+var n=VFS.size(pStr(p));
+if(n>=0){return n;}
+if(pKind(p)===2){return 4096;}
+var b=jarResBytes(p);
+return b?b.length:0;}
 filesStatics.exists=_B(function(p){return VFS.exists(pStr(p))||!!jarResBytes(p)||jarResHasDir(p);});
 filesStatics.notExists=_B(function(p){return!(VFS.exists(pStr(p))||!!jarResBytes(p)||jarResHasDir(p));});
 filesStatics.isDirectory=_B(function(p){return VFS.isDirectory(pStr(p))||jarResHasDir(p);});
 filesStatics.isRegularFile=_B(function(p){return VFS.isFile(pStr(p))||!!jarResBytes(p);});
-addOverloads(filesStatics,function(p){VFS.mkdirs(pStr(p));return p&&p._path?p:makePathObj(pStr(p));},["createDirectories","createDirectory"]);
+filesStatics.createDirectory=function(p){
+if(pKind(p)!==0){throw fsEx("FileAlreadyExistsException",p);}
+pInitAttrs(arguments,1);
+pNeedParent(p);
+VFS.mkdirs(pStr(p));
+return pSelf(p);};
+filesStatics.createDirectories=function(p){
+var ps=pStr(p),k=pKind(p);
+if(k===1){throw fsEx("FileAlreadyExistsException",p);}
+if(k===0){
+pInitAttrs(arguments,1);
+for(var i=ps.indexOf("/",1);i>0;i=ps.indexOf("/",i+1)){
+if(VFS.isFile(ps.slice(0,i))){throw rt.makeException(_JN+"file/FileSystemException",ps+": Not a directory");}}
+VFS.mkdirs(ps);}
+return pSelf(p);};
+filesStatics.isReadable=_B(function(p){return pKind(p)!==0;});
+filesStatics.isWritable=_B(function(p){var ps=pStr(p);return VFS.exists(ps)&&VFS.owned(ps);});
+// Folders carry the search bit, the files made here no execute bit.
+filesStatics.isExecutable=_B(function(p){return pKind(p)===2;});
+filesStatics.isHidden=_B(function(p){var ps=pStr(p);return ps.charAt(ps.lastIndexOf("/")+1)===".";});
+filesStatics.isSameFile=_B(function(a,b){
+if(pMsg(a)===pMsg(b)){return true;}
+pNeed(a);pNeed(b);
+return pStr(a)===pStr(b);});
 filesStatics.readString=function(p){
 var pathS=pStr(p);
 var s=VFS.readString(pathS);
 if(s!==null){return s;}
 var jb=jarResBytes(p);
 if(jb!==null){return VFS.decodeUtf8(jb);}
-throw rt.makeException(_JN+"file/NoSuchFileException",pathS);};
+throw pNoRead(p);};
 filesStatics.writeString=function(p,content){
 var ps=pStr(p);
 if(content===null||content===undefined){throw ioNpe();}
 var str=ioCsq(content);
-var m=ioOpenWrite(ps,ioOpenOpts(arguments,2),true,true);
+var m=ioOpenWrite(ps,ioOpenOpts(arguments,2),true,true,pMsg(p));
 if(m==="replace"){VFS.writeString(ps,str,false);}
 else if(m==="append"){VFS.writeString(ps,str,true);}
 else{ioWriteBytes({_path:ps,_wpos:m},VFS.encodeUtf8(str));}
@@ -6683,7 +6748,7 @@ var pathS=pStr(p);
 var u8=VFS.readBytes(pathS);
 if(u8===null){u8=jarResBytes(p);}
 if(u8===null){
-throw rt.makeException(_JN+"file/NoSuchFileException",pathS);}
+throw pNoRead(p);}
 var i8=new Int8Array(u8.length);
 for(var i=0;i<u8.length;i++){i8[i]=(u8[i]<<24)>>24;}
 return makeByteArray(rt,i8);};
@@ -6691,20 +6756,20 @@ filesStatics.readAllLines=function(p){
 var pathS=pStr(p);
 var s=VFS.readString(pathS);
 if(s===null){var jb=jarResBytes(p);if(jb!==null){s=VFS.decodeUtf8(jb);}}
-if(s===null){throw rt.makeException(_JN+"file/NoSuchFileException",pathS);}
+if(s===null){throw pNoRead(p);}
 return _O(_JU+"ArrayList",{_arr:ioSplitLines(s)});};
 filesStatics.lines=function(p){
 var pathS=pStr(p);
 var s=VFS.readString(pathS);
 if(s===null){var jb=jarResBytes(p);if(jb!==null){s=VFS.decodeUtf8(jb);}}
-if(s===null){throw rt.makeException(_JN+"file/NoSuchFileException",pathS);}
+if(s===null){throw pNoRead(p);}
 return _O(_JU+"stream/Stream",{_arr:ioSplitLines(s)});};
 filesStatics.write=function(p,data){
 var ps=pStr(p);
 if(data===null||data===undefined){throw ioNpe();}
 var raw=unwrapArray(data);
 var isBytes=!!(raw&&ArrayBuffer.isView(raw))||data.__cls==="[B";
-var m=ioOpenWrite(ps,ioOpenOpts(arguments,2),true,true);
+var m=ioOpenWrite(ps,ioOpenOpts(arguments,2),true,true,pMsg(p));
 if(isBytes){
 var u8=new Uint8Array(raw.length);
 for(var i=0;i<raw.length;i++){u8[i]=raw[i]&0xff;}
@@ -6721,43 +6786,40 @@ else{ioWriteBytes({_path:ps,_wpos:m},VFS.encodeUtf8(txt));}}
 return p&&p._path?p:makePathObj(ps);};
 filesStatics["delete"]=function(p){
 var ps=pStr(p);
-if(!VFS.exists(ps)){throw rt.makeException(_JN+"file/NoSuchFileException",ps);}
-if(ioDirNonEmpty(ps)){throw rt.makeException(_JN+"file/DirectoryNotEmptyException",ps);}
+if(!VFS.exists(ps)){throw fsEx("NoSuchFileException",p);}
+if(ioDirNonEmpty(ps)){throw fsEx("DirectoryNotEmptyException",p);}
 VFS.deleteEntry(ps);};
 filesStatics["delete(Ljava/nio/file/Path;)V"]=filesStatics["delete"];
 filesStatics.deleteIfExists=_B(function(p){
 var ps=pStr(p);
 if(!VFS.exists(ps)){return false;}
-if(ioDirNonEmpty(ps)){throw rt.makeException(_JN+"file/DirectoryNotEmptyException",ps);}
+if(ioDirNonEmpty(ps)){throw fsEx("DirectoryNotEmptyException",p);}
 return VFS.deleteEntry(ps);});
 filesStatics["deleteIfExists(Ljava/nio/file/Path;)Z"]=filesStatics.deleteIfExists;
-addOverloads(filesStatics,function(p){
-var u8=VFS.readBytes(pStr(p));
-if(u8===null){u8=jarResBytes(p);}
-return makeLong(ctx,u8?u8.length:0);},["size","size(Ljava/nio/file/Path;)J"]);
+addOverloads(filesStatics,function(p){pNeed(p);return makeLong(ctx,pSize(p));},["size","size(Ljava/nio/file/Path;)J"]);
 filesStatics.newBufferedReader=function(p){
 var pathS=pStr(p);
 var text=VFS.readString(pathS);
 if(text===null){
 var jb=jarResBytes(p);
 if(jb!==null){text=VFS.decodeUtf8(jb);}
-else{throw rt.makeException(_JN+"file/NoSuchFileException",pathS);}}
+else{throw pNoRead(p);}}
 return _O(_JI+"BufferedReader",{_text:text,_pos:0});};
 filesStatics.newBufferedWriter=function(p){
 var ps=pStr(p);
 var w=_O(_JI+"BufferedWriter",{_path:ps,_out:"",_closed:false});
-ioOpenFor(w,ps,ioOpenOpts(arguments,1),true);
+ioOpenFor(w,ps,ioOpenOpts(arguments,1),true,pMsg(p));
 return w;};
 filesStatics.newInputStream=function(p){
 var pathS=pStr(p);
 var u8=VFS.readBytes(pathS);
 if(u8===null){u8=jarResBytes(p);}
-if(u8===null){throw rt.makeException(_JN+"file/NoSuchFileException",pathS);}
+if(u8===null){throw pNoRead(p);}
 return _O(_JI+"FileInputStream",{_path:pathS,_bytes:u8,_pos:0});};
 filesStatics.newOutputStream=function(p){
 var ps=pStr(p);
 var o=_O(_JI+"FileOutputStream",{_path:ps,_chunks:[],_closed:false});
-ioOpenFor(o,ps,ioOpenOpts(arguments,1),true);
+ioOpenFor(o,ps,ioOpenOpts(arguments,1),true,pMsg(p));
 return o;};
 _R(_JN+"file/OpenOption",{isInterface:true});
 var stdOpenOpts=["READ","WRITE","APPEND","TRUNCATE_EXISTING","CREATE","CREATE_NEW","DELETE_ON_CLOSE","SPARSE","SYNC","DSYNC"];
@@ -6765,9 +6827,13 @@ var stdOpenStatics=ctx.regEnum(_JN+"file/StandardOpenOption",stdOpenOpts,{interf
 var linkOptStatics=ctx.regEnum(_JN+"file/LinkOption",["NOFOLLOW_LINKS"],{interfaces:[_JN+"file/OpenOption"]});
 _R(_JN+"file/CopyOption",{isInterface:true});
 var copyOptStatics=ctx.regEnum(_JN+"file/StandardCopyOption",["REPLACE_EXISTING","COPY_ATTRIBUTES","ATOMIC_MOVE"],{interfaces:[_JN+"file/CopyOption"]});
+// Never empties a file that is there: mods call this on every start and go by the exception.
 filesStatics.createFile=function(p){
+if(pKind(p)!==0){throw fsEx("FileAlreadyExistsException",p);}
+pInitAttrs(arguments,1);
+pNeedParent(p);
 VFS.writeString(pStr(p),"",false);
-return p&&p._path?p:makePathObj(pStr(p));};
+return pSelf(p);};
 function readInputStreamAllBytes(src){
 if(!src||typeof src!=="object"){return null;}
 if(streamPlain(src)){
@@ -6808,8 +6874,8 @@ if(names[oi]==="REPLACE_EXISTING"){replace=true;}
 else{throw rt.makeException(_JL+"UnsupportedOperationException",names[oi]+" not supported");}}
 var dp=pStr(dst);
 if(VFS.exists(dp)){
-if(!replace){throw rt.makeException(_JN+"file/FileAlreadyExistsException",dp);}
-if(ioDirNonEmpty(dp)){throw rt.makeException(_JN+"file/DirectoryNotEmptyException",dp);}
+if(!replace){throw fsEx("FileAlreadyExistsException",dst);}
+if(ioDirNonEmpty(dp)){throw fsEx("DirectoryNotEmptyException",dst);}
 VFS.deleteEntry(dp);}
 var u8=readInputStreamAllBytes(src)||new Uint8Array(0);
 var par=dp.slice(0,dp.lastIndexOf("/"));if(par){VFS.mkdirs(par);}
@@ -6819,7 +6885,7 @@ filesStatics["copy(Ljava/nio/file/Path;Ljava/io/OutputStream;)J"]=function(src,d
 var sp=pStr(src);
 var b=VFS.readBytes(sp);
 if(b===null){b=jarResBytes(src);}
-if(b===null){throw rt.makeException(_JN+"file/NoSuchFileException",sp);}
+if(b===null){throw pNoRead(src);}
 var u8=(b instanceof Uint8Array)?b:new Uint8Array(b);
 if(dst&&typeof dst.write==="function"){
 if(Array.isArray(dst._buf)){for(var wi=0;wi<u8.length;wi++){dst._buf.push(u8[wi]);}}
@@ -6830,15 +6896,16 @@ var sp=pStr(src),dp=pStr(dst),o=ioCopyOpts(arguments,2);
 var inVfs=VFS.isFile(sp);
 var isDir=!inVfs&&(VFS.isDirectory(sp)||jarResHasDir(src));
 var b=(inVfs||isDir)?null:jarResBytes(src);
-if(!inVfs&&!isDir&&b===null){throw rt.makeException(_JN+"file/NoSuchFileException",sp);}
+if(!inVfs&&!isDir&&b===null){throw fsEx("NoSuchFileException",src);}
 if(sp===dp&&(inVfs||isDir)){return dst&&dst._path?dst:makePathObj(dp);}
 if(VFS.exists(dp)){
-if(!o.replace){throw rt.makeException(_JN+"file/FileAlreadyExistsException",dp);}
-if(ioDirNonEmpty(dp)){throw rt.makeException(_JN+"file/DirectoryNotEmptyException",dp);}
+if(!o.replace){throw fsEx("FileAlreadyExistsException",dst);}
+if(ioDirNonEmpty(dp)){throw fsEx("DirectoryNotEmptyException",dst);}
 VFS.deleteEntry(dp);}
 if(isDir){VFS.mkdirs(dp);}
 else if(inVfs){VFS.copyRaw(sp,dp);}
 else{VFS.writeBytes(dp,b,false);}
+if(o.attrs){VFS.setModified(dp,pTime(src));}
 return dst&&dst._path?dst:makePathObj(dp);};
 filesStatics.copy=function(src,dst){
 if(src&&typeof src==="object"&&src._path===undefined&&(src._bytes||typeof src.read==="function"||typeof src.readAllBytes==="function"||(src.__cls&&rt&&rt.isInstance(src,_JI+"InputStream")))){
@@ -6848,12 +6915,12 @@ return filesStatics["copy(Ljava/nio/file/Path;Ljava/io/OutputStream;)J"](src,dst
 return filesStatics["copy(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;"].apply(null,arguments);};
 filesStatics.move=function(src,dst){
 var sp=pStr(src),dp=pStr(dst),o=ioCopyOpts(arguments,2);
-if(!VFS.exists(sp)){throw rt.makeException(_JN+"file/NoSuchFileException",sp);}
+if(!VFS.exists(sp)){throw fsEx("NoSuchFileException",src);}
 if(sp!==dp){
 if(VFS.exists(dp)){
 // ATOMIC_MOVE renames over an existing target, as rename(2)/MoveFileEx do
-if(!o.replace&&!o.atomic){throw rt.makeException(_JN+"file/FileAlreadyExistsException",dp);}
-if(ioDirNonEmpty(dp)){throw rt.makeException(_JN+"file/DirectoryNotEmptyException",dp);}
+if(!o.replace&&!o.atomic){throw fsEx("FileAlreadyExistsException",dst);}
+if(ioDirNonEmpty(dp)){throw fsEx("DirectoryNotEmptyException",dst);}
 VFS.deleteEntry(dp);}
 if(VFS.isDirectory(sp)){ioMoveTree(sp,dp);}else{VFS.renameRaw(sp,dp);}}
 return dst&&dst._path?dst:makePathObj(dp);};
@@ -6878,28 +6945,20 @@ var base=pStr(p);
 var names=modJarList(base,false)||VFS.list(base),items=[];
 for(var i=0;i<names.length;i++){items.push(makePathObj(base+"/"+names[i]));}
 return _O(_JN+"file/DirectoryStream",{_arr:items});};
-var _tempFileSeq=1;
+// A random number between prefix and suffix, as the JDK has it: a counter would meet last session's files.
+function pTemp(a,pref,suff,make,attrs){
+var given=!!(a&&typeof a==="object"&&a._path!==undefined);
+if(!given){VFS.mkdirs("/tmp");}
+for(var i=0;i<64;i++){
+var q=pathMethods.resolve.call(given?a:makePathObj("/tmp"),(pref==null?"":toJsStr(pref))+String(Math.floor(Math.random()*9007199254740991))+(suff==null?"":toJsStr(suff)));
+if(pKind(q)===0){return make(q,attrs);}}
+throw fsEx("FileAlreadyExistsException",a);}
 filesStatics.createTempFile=function(a,b,c){
-var dir="/tmp",pref="tmp",suff=".tmp";
-if(a&&typeof a==="object"&&a._path!==undefined){
-dir=pStr(a);
-pref=(b!==undefined&&b!==null)?toJsStr(b):"tmp";
-suff=(c!==undefined&&c!==null)?toJsStr(c):".tmp";}else{
-pref=(a!==undefined&&a!==null)?toJsStr(a):"tmp";
-suff=(b!==undefined&&b!==null)?toJsStr(b):".tmp";}
-VFS.mkdirs(dir);
-var tp=VFS.normalize(dir+"/"+pref+(_tempFileSeq++)+suff);
-VFS.writeBytes(tp,new Uint8Array(0),false);
-return makePathObj(tp);};
+var given=!!(a&&typeof a==="object"&&a._path!==undefined),suff=given?c:b;
+return pTemp(a,given?b:a,suff==null?".tmp":suff,filesStatics.createFile,arguments[given?3:2]);};
 filesStatics.createTempDirectory=function(a,b){
-var dir="/tmp",pref="tmp";
-if(a&&typeof a==="object"&&a._path!==undefined){
-dir=pStr(a);
-pref=(b!==undefined&&b!==null)?toJsStr(b):"tmp";}else{
-pref=(a!==undefined&&a!==null)?toJsStr(a):"tmp";}
-var tp=VFS.normalize(dir+"/"+pref+(_tempFileSeq++));
-VFS.mkdirs(tp);
-return makePathObj(tp);};
+var given=!!(a&&typeof a==="object"&&a._path!==undefined);
+return pTemp(a,given?b:a,null,filesStatics.createDirectory,arguments[given?2:1]);};
 _R(_JN+"file/attribute/FileTime",{
 methods:{
 toMillis(){return makeLong(ctx,this._ms||0);},
@@ -6911,38 +6970,121 @@ toString(){return new Date(this._ms||0).toISOString();}},
 staticMethods:{
 fromMillis(ms){return _O(_JN+"file/attribute/FileTime",{_ms:toNum(ms)});},
 from(val){return _O(_JN+"file/attribute/FileTime",{_ms:(val&&val._ms)?val._ms:toNum(val)});}}});
-_R(_JN+"file/attribute/BasicFileAttributes",{
-isInterface:true,
-methods:{
+function pFileTime(ms){return _O(_JN+"file/attribute/FileTime",{_ms:ms});}
+function pMillis(ft){if(ft===null||ft===undefined){throw rt.makeException(_JL+"NullPointerException",null);}return Number(rt.invokeVirtual(ft,"toMillis","()J",[]));}
+function pSetTime(p,ft){var ms=pMillis(ft);pNeed(p);VFS.setModified(pStr(p),ms);}
+filesStatics.getLastModifiedTime=function(p){pNeed(p);return pFileTime(pTime(p));};
+filesStatics.setLastModifiedTime=function(p,ft){pSetTime(p,ft);return p;};
+// The browser's store keeps the basic attributes only, no owners, rights, access lists, DOS flags or links. So it answers
+// like a file system without them: no view, and UnsupportedOperationException where the JDK throws it then.
+var ATTR="file/attribute/";
+function unsup(m){return rt.makeException(_JL+"UnsupportedOperationException",m===undefined?null:m);}
+function pInitAttrs(args,from){
+var as=args[from];
+if(as&&as.length){throw unsup("'"+toJsStr(rt.invokeInterface(as[0],_JN+ATTR+"FileAttribute","name","()Ljava/lang/String;",[]))+"' not supported as initial attribute");}}
+function attrCls(c){return String((c&&(c._internalName||c._name||c.name))||"").replace(/\./g,"/").replace(/^.*\//,"");}
+function pAttrs(p){var k=pNeed(p);return _O(_JN+ATTR+"BasicFileAttributes",{_path:pStr(p),_isDir:k===2,_size:pSize(p),_ms:pTime(p)});}
+var ATTR_NAMES=["lastModifiedTime","lastAccessTime","creationTime","size","isRegularFile","isDirectory","isSymbolicLink","isOther","fileKey"];
+function pAttr(name,at){
+switch(name){
+case"lastModifiedTime":case"lastAccessTime":case"creationTime":return pFileTime(at._ms);
+case"size":return makeLong(ctx,at._size);
+case"isRegularFile":return makeBoolean(!at._isDir);
+case"isDirectory":return makeBoolean(at._isDir);
+case"fileKey":return null;
+default:return makeBoolean(false);}}
+function makeBoolean(b){return rt.invokeStatic(_JL+"Boolean","valueOf","(Z)Ljava/lang/Boolean;",[b?1:0]);}
+function attrSpec(spec){
+var s=toJsStr(spec),c=s.indexOf(":");
+if(c>=0&&s.slice(0,c)!=="basic"){throw unsup("View '"+s.slice(0,c)+"' not available");}
+return s.slice(c+1);}
+function pAttrMap(p,spec,one){
+var s=attrSpec(spec),want=s.split(",");
+if(one&&(want.length!==1||s.indexOf("*")>=0)){throw rt.makeException(_JL+"IllegalArgumentException",toJsStr(spec));}
+if(want.indexOf("*")>=0){want=ATTR_NAMES;}
+want.forEach(function(n){if(ATTR_NAMES.indexOf(n)<0){throw rt.makeException(_JL+"IllegalArgumentException","'"+n+"' not recognized");}});
+var at=pAttrs(p);
+if(one){return pAttr(s,at);}
+var m=rt.newInstance(_JU+"HashMap","()V",[]);
+want.forEach(function(n){rt.invokeVirtual(m,"put","(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",[n,pAttr(n,at)]);});
+return m;}
+filesStatics["readAttributes(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/BasicFileAttributes;"]=function(p,cls){
+if(cls===null||cls===undefined){throw ioNpe();}
+if(attrCls(cls)!=="BasicFileAttributes"){throw unsup();}
+return pAttrs(p);};
+filesStatics["readAttributes(Ljava/nio/file/Path;Ljava/lang/String;[Ljava/nio/file/LinkOption;)Ljava/util/Map;"]=function(p,s){return pAttrMap(p,s,false);};
+filesStatics.readAttributes=function(p,x){return isJavaString(x)?pAttrMap(p,x,false):filesStatics["readAttributes(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/BasicFileAttributes;"](p,x);};
+filesStatics.getAttribute=function(p,s){return pAttrMap(p,s,true);};
+filesStatics.setAttribute=function(p,s,v){
+var n=attrSpec(s);
+if(n==="lastModifiedTime"){pSetTime(p,v);}
+else if(n==="lastAccessTime"||n==="creationTime"){pNeed(p);}
+else{throw rt.makeException(_JL+"IllegalArgumentException","'"+n+"' not recognized");}
+return p;};
+filesStatics.getFileAttributeView=function(p,cls){return attrCls(cls)==="BasicFileAttributeView"?_O(_JN+ATTR+"BasicFileAttributeView",{_file:p}):null;};
+["getPosixFilePermissions","setPosixFilePermissions","getOwner","setOwner","createSymbolicLink","createLink"].forEach(function(n){filesStatics[n]=function(){throw unsup();};});
+filesStatics.readSymbolicLink=function(p){pNeed(p);throw fsEx("NotLinkException",p);};
+filesStatics.getFileStore=function(p){pNeed(p);return fileStore;};
+var fileStore=_O(_JN+"file/FileStore",{});ctx._fileStore=fileStore;
+filesStatics.mismatch=function(a,b){
+var x=VFS.readBytes(pStr(a))||jarResBytes(a),y=VFS.readBytes(pStr(b))||jarResBytes(b);
+if(pMsg(a)===pMsg(b)){return makeLong(ctx,-1);}
+if(!x){throw pNoRead(a);}
+if(!y){throw pNoRead(b);}
+var n=Math.min(x.length,y.length),i=0;
+while(i<n&&x[i]===y[i]){i++;}
+return makeLong(ctx,i===n&&x.length===y.length?-1:i);};
+filesStatics.probeContentType=function(p){return rt.invokeStatic("java/net/URLConnection","guessContentTypeFromName","(Ljava/lang/String;)Ljava/lang/String;",[pMsg(p).replace(/^.*\//,"")]);};
+ctx.regEnum(_JN+ATTR+"PosixFilePermission",["OWNER_READ","OWNER_WRITE","OWNER_EXECUTE","GROUP_READ","GROUP_WRITE","GROUP_EXECUTE","OTHERS_READ","OTHERS_WRITE","OTHERS_EXECUTE"]);
+_R(_JN+ATTR+"PosixFilePermissions",{staticMethods:{
+toString(set){
+var have=collectIterable(set,rt),l=ctx.nativeDefs[_JN+ATTR+"PosixFilePermission"]._enumList,s="";
+for(var i=0;i<9;i++){s+=have.indexOf(l[i])>=0?"rwx".charAt(i%3):"-";}
+return s;},
+fromString(str){
+var s=toJsStr(str),l=ctx.nativeDefs[_JN+ATTR+"PosixFilePermission"]._enumList,out=[];
+if(s.length!==9||/[^rwx-]/.test(s)){throw rt.makeException(_JL+"IllegalArgumentException","Invalid mode");}
+for(var i=0;i<9;i++){
+if(s.charAt(i)==="rwx".charAt(i%3)){out.push(l[i]);}
+else if(s.charAt(i)!=="-"){throw rt.makeException(_JL+"IllegalArgumentException","Invalid mode");}}
+return makeJavaSet(ctx,out);},
+asFileAttribute(set){return _O(_JN+ATTR+"FileAttribute",{_name:"posix:permissions",_value:makeJavaSet(ctx,collectIterable(set,rt))});}}});
+_R(_JN+ATTR+"FileAttribute",{isInterface:true,methods:{name(){return this._name;},value(){return this._value;}}});
+_R(_JN+"file/FileStore",{methods:{
+name(){return"browser storage";},type(){return"indexeddb";},isReadOnly:RET_FALSE,
+getTotalSpace(){return makeLong(ctx,VFS.space().total);},
+getUsableSpace(){return makeLong(ctx,VFS.space().free);},
+getUnallocatedSpace(){return makeLong(ctx,VFS.space().free);},
+getBlockSize(){return makeLong(ctx,4096);},
+supportsFileAttributeView:_B(function(v){return(isJavaString(v)?toJsStr(v)==="basic":attrCls(v)==="BasicFileAttributeView");}),
+getAttribute(a){
+var n=toJsStr(a);
+if(!/^(total|usable|unallocated)Space$/.test(n)){throw rt.makeException(_JL+"UnsupportedOperationException","'"+n+"' not recognized");}
+return makeLong(ctx,VFS.space()[n==="totalSpace"?"total":"free"]);},
+toString(){return"/ (browser storage)";}}});
+_R("java/security/Principal",{isInterface:true});
+_R(_JN+ATTR+"UserPrincipal",{isInterface:true,interfaces:["java/security/Principal"]});
+_R(_JN+ATTR+"GroupPrincipal",{isInterface:true,interfaces:[_JN+ATTR+"UserPrincipal"]});
+_R(_JN+ATTR+"AttributeView",{isInterface:true});
+_R(_JN+ATTR+"FileAttributeView",{isInterface:true,interfaces:[_JN+ATTR+"AttributeView"]});
+_R(_JN+ATTR+"BasicFileAttributeView",{isInterface:true,interfaces:[_JN+ATTR+"FileAttributeView"],methods:{
+name(){return"basic";},readAttributes(){return pAttrs(this._file);},
+setTimes(m){if(m!==null&&m!==undefined){pSetTime(this._file,m);}else{pNeed(this._file);}}}});
+// Types mods name in casts and instanceof; nothing here is ever one of them.
+[["FileOwnerAttributeView","FileAttributeView"],["PosixFileAttributeView","BasicFileAttributeView","FileOwnerAttributeView"],["AclFileAttributeView","FileOwnerAttributeView"],["DosFileAttributeView","BasicFileAttributeView"]].forEach(function(r){
+_R(_JN+ATTR+r[0],{isInterface:true,interfaces:r.slice(1).map(function(n){return _JN+ATTR+n;})});});
+_R(_JN+"file/SecureDirectoryStream",{isInterface:true,interfaces:[_JN+"file/DirectoryStream"]});
+var basicAttrs={
 isDirectory:_B(function(){return!!this._isDir;}),
 isRegularFile:_B(function(){return!this._isDir;}),
 isSymbolicLink:RET_FALSE,
 isOther:RET_FALSE,
 size(){return makeLong(ctx,this._size||0);},
-lastModifiedTime(){return _O(_JN+"file/attribute/FileTime",{_ms:this._ms||Date.now()});},
-lastAccessTime(){return _O(_JN+"file/attribute/FileTime",{_ms:this._ms||Date.now()});},
-creationTime(){return _O(_JN+"file/attribute/FileTime",{_ms:this._ms||Date.now()});},
-fileKey(){return this._path||"/";}}});
-_R(_JN+"file/attribute/FileAttributeView",{isInterface:true,methods:{name(){return this._name||"basic";}}});
-_R(_JN+"file/attribute/BasicFileAttributeView",{isInterface:true,interfaces:[_JN+"file/attribute/FileAttributeView"],methods:{readAttributes(){return _O(_JN+"file/attribute/BasicFileAttributes",{_path:this._path||"/",_isDir:VFS.isDirectory(this._path||"/"),_size:0,_ms:Date.now()});},setTimes:NOOP_FN}});
-_R(_JN+"file/attribute/DosFileAttributes",{isInterface:true,interfaces:[_JN+"file/attribute/BasicFileAttributes"],methods:{isReadOnly:RET_FALSE,isHidden:RET_FALSE,isArchive:RET_FALSE,isSystem:RET_FALSE}});
-_R(_JN+"file/attribute/DosFileAttributeView",{isInterface:true,interfaces:[_JN+"file/attribute/BasicFileAttributeView",_JN+"file/attribute/FileAttributeView"],methods:{readAttributes(){return _O(_JN+"file/attribute/DosFileAttributes",{_path:this._path||"/",_isDir:VFS.isDirectory(this._path||"/"),_size:0,_ms:Date.now()});},setReadOnly:NOOP_FN,setHidden:NOOP_FN,setSystem:NOOP_FN,setArchive:NOOP_FN}});
-filesStatics.getLastModifiedTime=function(p){
-var ps=pStr(p);
-if(!VFS.exists(ps)&&!jarResBytes(p)&&!jarResHasDir(p)){throw rt.makeException(_JN+"file/NoSuchFileException",ps);}
-return _O(_JN+"file/attribute/FileTime",{_ms:Date.now()});};
-filesStatics.setLastModifiedTime=function(p){return p&&p._path?p:makePathObj(pStr(p));};
-filesStatics.readAttributes=function(p){
-var ps=pStr(p);
-var isDir=VFS.isDirectory(ps)||jarResHasDir(p);
-var b=isDir?null:(VFS.readBytes(ps)||jarResBytes(p));
-if(!isDir&&b===null&&!VFS.exists(ps)){throw rt.makeException(_JN+"file/NoSuchFileException",ps);}
-return _O(_JN+"file/attribute/BasicFileAttributes",{_path:ps,_isDir:isDir,_size:b?b.length:0,_ms:Date.now()});};
-filesStatics.getFileAttributeView=function(p,cls){
-var cn=cls&&(cls._name||cls.name||"");
-if(String(cn).indexOf("BasicFileAttributeView")>=0){
-return _O(_JN+"file/attribute/BasicFileAttributeView",{_path:pStr(p),_name:"basic"});}
-return null;};
+fileKey(){return null;}};
+addOverloads(basicAttrs,function(){return pFileTime(this._ms);},["lastModifiedTime","lastAccessTime","creationTime"]);
+_R(_JN+ATTR+"BasicFileAttributes",{isInterface:true,methods:basicAttrs});
+_R(_JN+ATTR+"PosixFileAttributes",{isInterface:true,interfaces:[_JN+ATTR+"BasicFileAttributes"]});
+_R(_JN+ATTR+"DosFileAttributes",{isInterface:true,interfaces:[_JN+ATTR+"BasicFileAttributes"]});
 // MessageDigest/Mac: real digests
 function mdReadBuf(bb){
 var pos=bb._pos|0,lim=bb._limit|0,rem=lim-pos;
@@ -7120,9 +7262,7 @@ getLength(a){var u=unwrapArray(a);return u?(u.length|0):0;},
 clone(a){if(a==null){return null;}var u=unwrapArray(a);return u?makeTypedCopyArr(u,(a.__cls||a.$cls)||null):a;},
 reverse(a){var u=unwrapArray(a);if(u&&typeof u.reverse==="function"){u.reverse();}},
 subarray(a,s,e){if(a==null){return null;}var u=unwrapArray(a)||[];return makeTypedCopyArr(u.slice(Math.max(0,toInt(s)),Math.min(u.length,toInt(e))),(a.__cls||a.$cls)||null);}}});
-addOverloads(filesStatics,RET_TRUE,["isWritable","isReadable","isExecutable"]);
-addOverloads(filesStatics,RET_FALSE,["isSymbolicLink","isHidden"]);
-filesStatics.isSameFile=_B(function(a,b){return pStr(a)===pStr(b);});
+filesStatics.isSymbolicLink=RET_FALSE;
 filesStatics.newByteChannel=function(p,opts){return makeFileChannelObj(p,opts);};
 _R(_JN+"file/Files",{staticMethods:filesStatics});
 _R(_JN+"channels/FileLock",{
@@ -11487,6 +11627,10 @@ var p=toJsStr(first||"/");
 var arr=unwrapArray(more);
 if(arr&&arr.length){for(var i=0;i<arr.length;i++){p=p+"/"+toJsStr(arr[i]);}}
 return _O(_JN+"file/Path",{_path:p.replace(/\/+/g,"/")});},
+supportedFileAttributeViews(){return makeJavaSet(ctx,["basic"]);},
+getRootDirectories(){return makeJavaList(ctx,[rt.invokeStatic(_JN+"file/Paths","get","(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;",["/",[]])]);},
+getFileStores(){return makeJavaList(ctx,[ctx._fileStore]);},
+getUserPrincipalLookupService(){throw rt.makeException(_JL+"UnsupportedOperationException",null);},
 newWatchService(){return _O(_JN+"file/WatchService",{});},
 close:NOOP_FN}});
 var defaultFs=_O(_JN+"file/FileSystem",{});

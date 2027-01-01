@@ -21496,7 +21496,32 @@ const raw=urlObj?(urlObj._raw||urlObj._str||urlObj._uri||urlObj._url||""):"";
 if(isAuthProtectedUrl(raw)){
 reportAuthBlock("network",raw,op);
 throw _mEx(_JL+"SecurityException","Access to protected auth domain blocked: "+scrubAuthText(raw));}}
+// What URLConnection.guessContentTypeFromName knows: the JDK's content-types.properties, by file ending.
+const MIME_TABLE="application/bz2 bz2|gzip gz|java-archive jar|json json|msword doc|octet-stream a arc bin dump exe hqx o saveme z|oda oda|pdf pdf|postscript ai eps ps|rtf rtf|vnd.ms-excel xls|"+
+"vnd.ms-powerpoint ppt|~presentation odp|~spreadsheet ods|~text odt|&presentationml.presentation pptx|&spreadsheetml.sheet xlsx|&wordprocessingml.document docx|vnd.rar rar|"+
+"wasm wasm|x-7z-compressed 7z|x-bcpio bcpio|x-cpio cpio|x-dvi dvi|x-gtar gtar|x-hdf hdf|x-latex latex|x-netcdf cdf nc|x-shar sh shar|x-sv4cpio sv4cpio|x-sv4crc sv4crc|x-tar tar|"+
+"x-tex tex|x-texinfo texi texinfo|x-troff roff t tr|x-troff-man man|x-troff-me me|x-troff-ms ms|x-troff-msvideo avi|x-ustar ustar|x-wais-source src wsrc|xml xml|zip zip;"+
+"audio/aac aac|basic au snd|flac flac|mp4 m4a|mpeg mp2 mp3|ogg oga ogg opus spx|x-aiff aif aifc aiff|x-wav wav;image/bmp bmp|gif gif|ief ief|jpeg jfif jfif-tbnl jpe jpeg jpg|"+
+"png png|svg+xml svg svgz|tiff tif tiff|vnd.fpx fpix fpx|webp webp|x-cmu-rast ras|x-portable-anymap pnm|x-portable-bitmap pbm|x-portable-graymap pgm|x-portable-pixmap ppm|x-rgb rgb|"+
+"x-xbitmap xbm xpm|x-xwindowdump xwd;message/rfc822 mime;text/css css|csv csv|html htm html|javascript js|markdown markdown md|plain adoc c c++ cc el h java php pl py text txt|"+
+"tab-separated-values tsv|x-setext etx;video/mp4 m4v mp4|mpeg mpe mpeg mpg|ogg ogv|quicktime mov qt|webm webm|x-sgi-movie movie mv";
+let mimeByExt=null;
+const guessMime=function(name){
+if(!mimeByExt){
+mimeByExt=new Map();
+for(const g of MIME_TABLE.split(";")){
+const at=g.indexOf("/"),top=g.slice(0,at+1);
+for(const row of g.slice(at+1).split("|")){
+const c=row.split(" "),ty=top+c[0].replace("&","vnd.openxmlformats-officedocument.").replace("~","vnd.oasis.opendocument.");
+for(let i=1;i<c.length;i++)mimeByExt.set(c[i],ty);}}}
+const h=name.lastIndexOf("#");
+if(h>0)name=name.slice(0,h);
+const d=name.lastIndexOf(".");
+return d<0||name.indexOf("/",d)>=0?null:mimeByExt.get(name.slice(d+1).toLowerCase())||null;};
 regNew("java/net/URLConnection",{
+staticMethods:{"guessContentTypeFromName(Ljava/lang/String;)Ljava/lang/String;"(n){
+if(n==null)throw _mEx(_NPE,'Cannot invoke "String.lastIndexOf(int)" because "fname" is null');
+return guessMime(_js(n));}},
 methods:{
 "<init>(Ljava/net/URL;)V"(u){checkAuthUrlObj(u,"URLConnection.<init>");this._url=u;this._headers=Object.create(null);},
 "connect()V"(){checkAuthUrlObj(this._url,"URLConnection.connect");},
@@ -29188,6 +29213,8 @@ return _getDefFs();},
 "newFileSystem(Ljava/net/URI;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(uri){if(!uri)throw _mEx(_NPE,"uri");return _getDefFs();},
 "newFileSystem(Ljava/nio/file/Path;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(p){if(!p)throw _mEx(_NPE,"path");return _getDefFs();},
 "getPath(Ljava/net/URI;)Ljava/nio/file/Path;"(uri){return _pathFromUri(uri);},
+"getFileAttributeView(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/FileAttributeView;"(p,c,o){return _is(_JNF+"Files","getFileAttributeView","(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/FileAttributeView;",[p,c,o]);},
+"readAttributes(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/BasicFileAttributes;"(p,c,o){return _is(_JNF+"Files","readAttributes","(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/BasicFileAttributes;",[p,c,o]);},
 "isHidden(Ljava/nio/file/Path;)Z"(p){if(!p)throw _mEx(_NPE,"path");const s=pathStrOf(p),b=s.slice(s.lastIndexOf("/")+1);return(b.length>1&&b.charCodeAt(0)===46)?1:0;},
 "isSameFile(Ljava/nio/file/Path;Ljava/nio/file/Path;)Z"(a,b){if(!a||!b)throw _mEx(_NPE,"path");return pathStrOf(a)===pathStrOf(b)?1:0;},
 "checkAccess(Ljava/nio/file/Path;[Ljava/nio/file/AccessMode;)V"(p){
@@ -34183,6 +34210,7 @@ _reg("java/text/SimpleDateFormat",{methods:{
 _reg(_OBJ,{methods:{"finalize()V"(){}}});
 // ---- java.io.File: temp files, modification times
 if(!rt._ioMtimes)rt._ioMtimes=new Map();
+const _fsNow=function(){const b=getBridge();return b&&b.fs&&typeof b.fs.modified==="function"?b.fs:null;};
 const _fAbs=function(f){return _js(_iv(f,"getAbsolutePath","()Ljava/lang/String;",_EA));};
 const _fExists=function(f){return!!_iv(f,"exists","()Z",_EA);};
 const _mkFile=function(a,b){
@@ -34209,16 +34237,22 @@ methods:{
 const ms=Number(t);
 if(ms<0)throw _mEx(_IAE,"Negative time");
 if(!_fExists(this))return 0;
+const fs=_fsNow();
+if(fs)return fs.setModified(_fAbs(this),ms)?1:0;
 rt._ioMtimes.set(_fAbs(this),ms);
 return 1;},
 // a file's time stays put until something sets it: a fresh Date.now() on every call made config watchers reload each tick
 "lastModified()J"(){
 if(!_fExists(this))return 0n;
-const k=_fAbs(this);
+const k=_fAbs(this),fs=_fsNow();
+if(fs)return BigInt(Math.floor(fs.modified(k)));
 let v=rt._ioMtimes.get(k);
 if(v===undefined){v=Date.now();rt._ioMtimes.set(k,v);}
 return BigInt(Math.floor(v));},
 "setReadOnly()Z"(){return _fExists(this)?1:0;},
+"getTotalSpace()J"(){const fs=_fsNow();return fs&&_fExists(this)?BigInt(fs.space().total):0n;},
+"getFreeSpace()J"(){const fs=_fsNow();return fs&&_fExists(this)?BigInt(fs.space().free):0n;},
+"getUsableSpace()J"(){const fs=_fsNow();return fs&&_fExists(this)?BigInt(fs.space().free):0n;},
 "toURL()Ljava/net/URL;"(){return _iv(_iv(this,"toURI","()Ljava/net/URI;",_EA),"toURL","()Ljava/net/URL;",_EA);}},
 staticMethods:{
 "createTempFile(Ljava/lang/String;Ljava/lang/String;)Ljava/io/File;"(p,s){return _mkTemp(p,s,null);},
@@ -42746,17 +42780,9 @@ const ok=(typeof matcher.__jsCallable==="function")?matcher.__jsCallable.call(ma
 if(ok)out.push(p);}
 const oa=_oa(_JNF+"Path",out.length);for(let i=0;i<out.length;i++)oa[i]=out[i];
 return _is(_JUS+"Stream","of","([Ljava/lang/Object;)Ljava/util/stream/Stream;",[oa]);};
-const _r5FilesSetAttr=function(path,attr){
-if(path==null)throw _mEx(_NPE,"path");
-if(attr==null)throw _mEx(_NPE,"attribute");
-return path;};
 _reg(_JNF+"Files",{
 staticMethods:{
-"find(Ljava/nio/file/Path;ILjava/util/function/BiPredicate;[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;":_r5FilesFind,
-"setAttribute(Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/Object;[Ljava/nio/file/LinkOption;)Ljava/nio/file/Path;":_r5FilesSetAttr},
-methods:{
-"find(Ljava/nio/file/Path;ILjava/util/function/BiPredicate;[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;":_r5FilesFind,
-"setAttribute(Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/Object;[Ljava/nio/file/LinkOption;)Ljava/nio/file/Path;":_r5FilesSetAttr}});
+"find(Ljava/nio/file/Path;ILjava/util/function/BiPredicate;[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;":_r5FilesFind}});
 const _r5ColSens=["base","accent","variant","variant"];
 const _r5MkCollator=function(loc){
 const tag=loc?(loc._tag||loc._lang||undefined):undefined;
