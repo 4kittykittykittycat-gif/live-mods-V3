@@ -137,6 +137,10 @@ async function player(name, hz, relays) {
 		if (p.gone) throw new Error("Chrome ended"); if (crashed) throw crashed;
 		const s = await ev("(() => { const s = window.EaglerMods && EaglerMods.getState && EaglerMods.getState(); return s ? String(s.screenName || s.screen || '-') + ' ' + !!s.inWorld : 'loading'; })()").catch(() => "-");
 		if (s !== last) { last = s; note("[test] screen " + s); say(name + ": " + s); }
+		// On a busy machine the game can miss the time it gives the relay. Only that is tried again, and result.retries says so.
+		if (/^DisconnectedScreen/.test(s) && lines.slice(-40).some((l) => /relay socket connect timed out/.test(l)) && (result.retries = (result.retries || 0) + 1) <= 3) {
+			say(name + " missed the relay's time, joins again"); lines.length = 0; await send("Page.navigate", { url: url + "?webgl&server=127.0.0.1:25565" }); await sleep(5000); return false;
+		}
 		return ev(inWorld).catch(() => false);
 	}).catch(async (e) => { await shot("failed").catch(() => {}); throw e; });
 	const key = async (key, code, vk, ms = 90) => {
