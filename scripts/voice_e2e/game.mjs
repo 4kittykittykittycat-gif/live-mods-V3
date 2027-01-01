@@ -12,7 +12,7 @@ const args = process.argv.slice(2), opt = (n, d) => { const i = args.indexOf("--
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../.."), W = path.resolve(opt("out", path.join(REPO, "build/voice-game")));
 const SITE = path.resolve(opt("site", path.join(REPO, "site"))), JAVA = opt("java", "java"), VEX = opt("relay", "vex"), GAME = opt("game", "26.3"), LOADER = opt("loader", "0.20.0");
 const CHROME = process.env.CHROME_PATH || "google-chrome", FLAGS = (process.env.CHROME_FLAGS || "").split(" ").filter(Boolean);
-const LISTEN_S = Number(opt("listen", 40)), DRIVE_S = Number(opt("drive", 0)), ALONE = args.includes("--alone"), JOIN_MS = Number(process.env.WORLD_MS || 600000);
+const LISTEN_S = Number(opt("listen", 40)), DRIVE_S = Number(opt("drive", 0)), ALONE = args.includes("--alone"), SIZE = opt("size", "800x600").split("x").map(Number), JOIN_MS = Number(process.env.WORLD_MS || 600000);
 const corpus = Object.values(JSON.parse(fs.readFileSync(path.join(REPO, "build/mod-corpus/corpus.json"), "utf8")).targets);
 const jarsOf = (slug) => corpus.find((t) => t.slug === slug).items.map((i) => ({ name: i.filename, file: path.join(REPO, "build/mod-corpus/jars", i.sha1 + ".jar") }));
 const mods = jarsOf("simple-voice-chat"), sleep = (ms) => new Promise((ok) => setTimeout(ok, ms)), children = [];
@@ -53,6 +53,8 @@ async function server() {
 	return p;
 }
 
+// Cheap pictures: this is about sound, and the two games may have to share a small machine without a graphics card.
+const OPTIONS = ["version:5023", "maxFps:20", "renderDistance:2", "simulationDistance:5", "renderClouds:\"false\"", "tutorialStep:none", ""].join("\n");
 const TAP = `(() => { // hears what the page plays
 	const connect = AudioNode.prototype.connect, taps = globalThis.__taps = [];
 	AudioNode.prototype.connect = function (to, ...rest) {
@@ -80,7 +82,7 @@ const LISTEN = (S) => `(async (seconds) => {
 
 async function player(name, hz, relays) {
 	const dir = path.join(W, name); fs.mkdirSync(dir, { recursive: true }); wav(path.join(W, name + ".wav"), hz);
-	const p = start("chrome-" + name, CHROME, ["--user-data-dir=" + dir, "--remote-debugging-port=0", "--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--window-size=800,600",
+	const p = start("chrome-" + name, CHROME, ["--user-data-dir=" + dir, "--remote-debugging-port=0", "--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--window-size=" + SIZE.join(),
 		"--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture=" + path.join(W, name + ".wav"), "--autoplay-policy=no-user-gesture-required",
 		"--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", ...FLAGS, "about:blank"], {});
 	const port = await until("Chrome", 60000, () => { try { return fs.readFileSync(dir + "/DevToolsActivePort", "utf8").split("\n")[0]; } catch { return 0; } });
@@ -103,7 +105,7 @@ async function player(name, hz, relays) {
 	const ev = async (expression) => { const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception && r.exceptionDetails.exception.description || r.exceptionDetails.text); return r.result.value; };
 	const shot = async (what) => fs.writeFileSync(path.join(W, name + "-" + what + ".jpg"), Buffer.from((await send("Page.captureScreenshot", { format: "jpeg", quality: 80 })).data, "base64"));
 	await send("Inspector.enable"); await send("Runtime.enable"); await send("Page.enable"); await send("DOM.enable");
-	await send("Emulation.setDeviceMetricsOverride", { width: 800, height: 600, deviceScaleFactor: 1, mobile: false }); await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+	await send("Emulation.setDeviceMetricsOverride", { width: SIZE[0], height: SIZE[1], deviceScaleFactor: 1, mobile: false }); await send("Emulation.setFocusEmulationEnabled", { enabled: true });
 	await send("Page.addScriptToEvaluateOnNewDocument", { source: TAP });
 	const url = "http://127.0.0.1:8264/";
 	await send("Page.navigate", { url: url + "webcraft-version.json" }); await until("the site", 20000, () => ev("location.origin==='http://127.0.0.1:8264'&&!!document.body").catch(() => false));
@@ -117,6 +119,7 @@ async function player(name, hz, relays) {
 		const files = []; for (const f of document.getElementById("f").files) files.push([f.name, await f.arrayBuffer()]);
 		const tx = db.transaction("files", "readwrite"), os = tx.objectStore("files"); for (const [n, b] of files) os.put(b, "/config/mods/" + n);
 		for (const [k, v] of ${JSON.stringify(Object.entries(settings))}) os.put(new TextEncoder().encode(v).buffer, "/config/" + k);
+		os.put(new TextEncoder().encode(${JSON.stringify(OPTIONS)}).buffer, "/options.txt");
 		await new Promise((ok, bad) => { tx.oncomplete = ok; tx.onerror = () => bad(tx.error); }); db.close();
 		for (const [k, v] of ${JSON.stringify(Object.entries({ "minecraft.webmods.hasJavaMods": "1", "minecraft_web:username": name, "minecraft_web:relays.custom": relays.tcp, "minecraft_web:relay.selected": relays.tcp, "webcraft.voiceRelay": relays.udp }))}) localStorage.setItem(k, v);
 		return files.length; })()`);
@@ -166,7 +169,8 @@ try {
 	start("site", "python3", [path.join(REPO, "scripts/serve_minecraft_web.py"), "--web", SITE, "--port", "8264"], {});
 	await until("the site's server", 60000, async () => { try { return (await fetch("http://127.0.0.1:8264/webcraft-version.json")).ok; } catch { return false; } });
 	const relays = { tcp: "ws://127.0.0.1:8080/socket/", udp: "ws://127.0.0.1:8090" }, players = [];
-	for (const [name, hz] of ALONE ? [["Alice", 440]] : [["Alice", 440], ["Bob", 660]]) { const p = await player(name, hz, relays); players.push(p); await p.join; say(name + " is in the world"); }
+	for (const [name, hz] of ALONE ? [["Alice", 440]] : [["Alice", 440], ["Bob", 660]]) { const p = await player(name, hz, relays); players.push(p); await p.join; say(name + " is in the world");
+		await p.key("Shift", "ShiftLeft", 16); } // browsers play nothing before the player has touched the page, so the game waits for it
 	await sleep(5000); for (const p of players) await p.shot("world");
 	srv.stdin.write(ALONE ? "list\n" : "list\ntp Bob Alice\n");
 	await until("both voice connections", 120000, () => (srv.text.match(/Successfully validated connection of player/g) || srv.text.match(/Successfully connected/g) || []).length >= players.length).catch((e) => { say(String(e)); });
