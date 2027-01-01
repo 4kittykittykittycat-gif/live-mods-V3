@@ -850,7 +850,7 @@ public class WebPackResources implements PackResources {
 		}
 		String root = type.getDirectory() + "/" + namespace + "/";
 		int rootLen = root.length();
-		String prefix = root + directory + "/";
+		String prefix = directory.isEmpty() ? root : root + directory + "/";
 		String[] paths = index();
 		for (int i = lowerBoundIn(paths, prefix); i < paths.length && paths[i].startsWith(prefix); i++) {
 			Identifier id = Identifier.tryBuild(namespace, paths[i].substring(rootLen));

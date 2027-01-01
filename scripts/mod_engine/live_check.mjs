@@ -19,6 +19,7 @@ import {craftRecipes,readRecipes} from "./crafting.mjs";
 import {readScenario,runScenario} from "./scenario.mjs";
 import {screenProbe,openingState,answerWelcome,experimentalWorldButton,hoverSlot,tapSlot,pressButton,withModifiers} from "./screen_probe.mjs";
 import {playerSetup,virtualPad} from "./player_setup.mjs";
+import {checkFullscreen} from "./fullscreen.mjs";
 import {readMenus,runMenus} from "./menus.mjs";
 import {canvasFrame,displayedFrame,frameCapture} from "./frame_capture.mjs";
 import {recordCPU} from "./recording.mjs";
@@ -331,7 +332,7 @@ const chrome = spawn(chromePath, [`--user-data-dir=${profile}`, inspectorPipe?"-
 	...(process.env.CHROME_FLAGS || "").split(" ").filter(Boolean), "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "about:blank"], { stdio: inspectorPipe?pipeStdio:"ignore" });
 const result = { name: runName, slugs, jars: jars.length, phases: {}, ok: false, finished: false };
 result.archives = Object.fromEntries(archives);
-if (setup.libraries.length || setup.voiceRelay || setup.gamepad || setup.titleClicks.length) result.playerSetup = setup;
+if (setup.libraries.length || setup.voiceRelay || setup.gamepad || setup.fullscreen || setup.titleClicks.length) result.playerSetup = setup;
 const relay = setup.voiceRelay && spawn(process.execPath, [join(repo, "scripts/voice_relay.mjs"), "--allow", "127.0.0.1", "--allow-private"], {stdio:"ignore"});
 result.check = {url, build:opt("build", ""), settle:settle / 1000, interact, play, storage, requestedItem, probe, visits, surveyDaylight:surveyDaylight||undefined, recipes,
     recipeProgress:recipes.length?true:undefined,
@@ -880,6 +881,8 @@ try {
 		await shot("pad-moved");
 	}
 
+	if (setup.fullscreen) result.fullscreen = await checkFullscreen({ev,waitEv,click,key,sleep,shot}, setup.fullscreen);
+
 	// 5. what the game registered for the mods' namespaces
 	if (interact) {
 		if (profileInteractions) await startProfile("interactions");
@@ -1120,7 +1123,7 @@ try {
 		.map(m => ({side, id:m.id, missing:m.missing, errors:m.errors})));
 	if (registryCheck && !(result.registryCheck.matched && result.finalRegistryCheck?.matched))
 		throw Error("Client and server numeric registries differ");
-	result.ok = !(result.gamepad && !(result.gamepad.moved > 1)) && !result.loaderFailures.length && result.site.mode === "engine" && !result.inactive.length && !result.dropped.length &&
+	result.ok = !(result.gamepad && !(result.gamepad.moved > 1)) && !(result.fullscreen && !result.fullscreen.works) && !result.loaderFailures.length && result.site.mode === "engine" && !result.inactive.length && !result.dropped.length &&
 		!result.entityFailures.length && !result.serializationFailures.length && !result.hookFailures.length && !result.loopFailures.length &&
 		!result.storageFailures.length && !result.workerBootFailures.length && !result.workerCrashes.length && !result.meshFailures.length && !result.packFailures.length && !result.shaderFailures.length &&
 		!result.unhooked.length && !result.unverified.length && !result.left.length &&

@@ -262,6 +262,7 @@ jobs:
       - name: Minecraft from Mojang's servers
         run: python3 scripts/fetch_minecraft.py --out "$MC_DIR" --assets
       - name: Optimize, pack
+        env: { LINKS: "${{ needs.plan.outputs.links }}" }
         run: |
           mkdir -p "$RUNNER_TEMP/mixin" "$RUNNER_TEMP/libs"
           central=https://repo.maven.apache.org/maven2
@@ -279,6 +280,13 @@ jobs:
           engine_cache.process_engine(".", "build", "build/links/plain",
                                       lambda a, **k: subprocess.run([str(x) for x in a], check=True, **k))
           PY
+          # The class pack shows mods this class as it is now; the linked game keeps its own until the next build.
+          if [ "$LINKS" != "$GITHUB_SHA" ]; then
+            f=target_teavm_263/src/main/java/net/minecraft/server/packs/FixedPathPackResources.java
+            git checkout -q "$GITHUB_SHA" -- "$f"
+            "$JDK25_HOME/bin/javac" --release 24 -g -nowarn -proc:none -implicit:none -d target_teavm_263/build/classes/java/main \
+              -cp "target_teavm_263/build/classes/java/main:game263/build/libs/game263-reconstructed-flipped.jar:$(find "$MC_DIR/libraries" -name '*.jar' | tr '\n' ':')" "$f"
+          fi
           python3 -I scripts/mod_engine/prepare.py --jdk "$JDK25_HOME" --jar "$MC_DIR/versions/26.3/26.3.jar" \
             --libraries "$RUNNER_TEMP/libs" --mixin-libs "$RUNNER_TEMP/mixin" --fabric-api "$RUNNER_TEMP/fabric-api.jar" --out build/mod-engine
       - name: Stage
