@@ -3868,6 +3868,8 @@ if(method._unsplit)return rt._engine.compileSplit(cls,method);
 const isStatic=(method.accessFlags&ACC_STATIC)!==0;
 if(!method.code){
 if((method.accessFlags&ACC_NATIVE)!==0){
+const own=rt._jniFunction&&rt._jniFunction(cls,method);
+if(own)return own;
 return makeNativeUnimplementedStub(rt,cls.name+"."+method.name+method.descriptor,defaultValueForDesc(parseMethodDescriptor(method.descriptor).ret));}
 if((method.accessFlags&ACC_ABSTRACT)!==0){
 return makeAbstractMethodTrap(rt,cls.name+"."+method.name+method.descriptor);}
@@ -34561,6 +34563,7 @@ const _sysLoadLib=function(n){
 if(n==null)throw _mEx(_NPE,null);
 const s=_js(n);
 if(s.indexOf("/")>=0)throw _mEx(_JL+"UnsatisfiedLinkError","Directory separator should not appear in library name: "+s);
+if(rt._jniLibrary&&rt._jniLibrary(s))return;
 throw _mEx(_JL+"UnsatisfiedLinkError","no "+s+" in java.library.path: "+_sysProp("java.library.path",""));};
 if(_sysCls&&_sysCls.staticFields&&_sysCls.staticFields.in==null)_setSysStream("in",{__cls:_JI+"ByteArrayInputStream",_bytes:new Uint8Array(0),_pos:0});
 _reg(_JL+"System",{staticMethods:{
@@ -34982,6 +34985,78 @@ staticMethods:{
 const s=rt.newInstance(_JU+"HashSet",_EA);
 for(const k of Object.keys(_CUR))_iv(s,"add","(Ljava/lang/Object;)Z",[_curOf(k)]);
 return s;}}});
+// java.sql itself: the interfaces, the exceptions with their SQL state, and the manager that asks the drivers.
+{
+const _SQ="java/sql/",_WR=_SQ+"Wrapper",_ACL=_JL+"AutoCloseable",_SXE=_SQ+"SQLException",_STR="Ljava/lang/String;",_THR="Ljava/lang/Throwable;";
+const uns=function(){throw _mEx(_JL+"UnsupportedOperationException",null);};
+const noFeature=function(){throw rt.newInstance(_SQ+"SQLFeatureNotSupportedException","("+_STR+")V",["not implemented"]);};
+const itf=function(names,sup,methods){for(const n of names.split(" "))_newIfMissing(_SQ+n,{isInterface:true,interfaces:sup||[],methods:methods||{}});};
+itf("Wrapper Array Blob Clob Driver DriverAction Ref RowId SQLData SQLType SQLXML Savepoint ShardingKey Struct");
+itf("NClob",[_SQ+"Clob"]);
+itf("DatabaseMetaData ParameterMetaData ResultSetMetaData",[_WR]);
+itf("ResultSet",[_WR,_ACL],{"updateObject(ILjava/lang/Object;Ljava/sql/SQLType;)V":noFeature,"updateObject(ILjava/lang/Object;Ljava/sql/SQLType;I)V":noFeature,"updateObject(Ljava/lang/String;Ljava/lang/Object;Ljava/sql/SQLType;)V":noFeature});
+itf("Connection",[_WR,_ACL],{"beginRequest()V":_NOOP,"endRequest()V":_NOOP});
+const quoted=function(s){if(s==null)throw _mEx(_NPE,null);return"'"+_js(s).split("'").join("''")+"'";};
+itf("Statement",[_WR,_ACL],{"getLargeUpdateCount()J":uns,"setLargeMaxRows(J)V":uns,"getLargeMaxRows()J"(){return 0n;},"executeLargeBatch()[J":uns,"executeLargeUpdate(Ljava/lang/String;)J":uns,
+"enquoteLiteral(Ljava/lang/String;)Ljava/lang/String;":quoted,"enquoteNCharLiteral(Ljava/lang/String;)Ljava/lang/String;"(s){return"N"+quoted(s);},
+"isSimpleIdentifier(Ljava/lang/String;)Z"(s){const v=_js(s);return v.length<=128&&/^[A-Za-z][A-Za-z0-9_]*$/.test(v)?1:0;}});
+itf("PreparedStatement",[_SQ+"Statement"],{"executeLargeUpdate()J":uns,"setObject(ILjava/lang/Object;Ljava/sql/SQLType;)V":noFeature,"setObject(ILjava/lang/Object;Ljava/sql/SQLType;I)V":noFeature});
+itf("CallableStatement",[_SQ+"PreparedStatement"]);
+const init=rt._throwableCtors,sqlCtors={},fields=function(e,state,code){e._sqlState=state===undefined?null:state;e._sqlCode=code|0;e._sqlNext=null;};
+for(const[d,f]of[["()V",function(){init["<init>()V"].call(this);fields(this);}],["("+_STR+")V",function(m){init["<init>("+_STR+")V"].call(this,m);fields(this);}],["("+_THR+")V",function(t){init["<init>("+_THR+")V"].call(this,t);fields(this);}],
+["("+_STR+_THR+")V",function(m,t){init["<init>("+_STR+_THR+")V"].call(this,m,t);fields(this);}],["("+_STR+_STR+")V",function(m,s){init["<init>("+_STR+")V"].call(this,m);fields(this,s);}],["("+_STR+_STR+"I)V",function(m,s,c){init["<init>("+_STR+")V"].call(this,m);fields(this,s,c);}],
+["("+_STR+_STR+_THR+")V",function(m,s,t){init["<init>("+_STR+_THR+")V"].call(this,m,t);fields(this,s);}],["("+_STR+_STR+"I"+_THR+")V",function(m,s,c,t){init["<init>("+_STR+_THR+")V"].call(this,m,t);fields(this,s,c);}]])sqlCtors["<init>"+d]=f;
+_reg(_SXE,{superName:_JL+"Exception",interfaces:[_ITB],methods:_OA({},sqlCtors,{
+["getSQLState()"+_STR](){return this._sqlState==null?null:this._sqlState;},
+"getErrorCode()I"(){return this._sqlCode|0;},
+"getNextException()Ljava/sql/SQLException;"(){return this._sqlNext||null;},
+"setNextException(Ljava/sql/SQLException;)V"(e){let c=this;while(c._sqlNext)c=c._sqlNext;c._sqlNext=e;},
+"iterator()Ljava/util/Iterator;"(){
+const l=rt.newInstance(_JU+"ArrayList","()V",_EA);
+for(let e=this;e;e=e._sqlNext)for(let t=e;t;t=_iv(t,"getCause","()"+_THR,_EA))_iv(l,"add","(Ljava/lang/Object;)Z",[t]);
+return _iv(l,"iterator","()Ljava/util/Iterator;",_EA);}})});
+for(const[n,sup]of[["SQLNonTransientException","SQLException"],["SQLTransientException","SQLException"],["SQLRecoverableException","SQLException"],["SQLWarning","SQLException"],["SQLDataException","SQLNonTransientException"],["SQLFeatureNotSupportedException","SQLNonTransientException"],["SQLIntegrityConstraintViolationException","SQLNonTransientException"],["SQLInvalidAuthorizationSpecException","SQLNonTransientException"],["SQLNonTransientConnectionException","SQLNonTransientException"],["SQLSyntaxErrorException","SQLNonTransientException"],["SQLTimeoutException","SQLTransientException"],["SQLTransactionRollbackException","SQLTransientException"],["SQLTransientConnectionException","SQLTransientException"]])
+_reg(_SQ+n,{superName:_SQ+sup,methods:_OA({},sqlCtors,n==="SQLWarning"?{"getNextWarning()Ljava/sql/SQLWarning;"(){return this._sqlNext||null;},"setNextWarning(Ljava/sql/SQLWarning;)V"(w){let c=this;while(c._sqlNext)c=c._sqlNext;c._sqlNext=w;}}:{})});
+const counts="[I";
+_reg(_SQ+"BatchUpdateException",{superName:_SXE,methods:_OA({},Object.fromEntries(Object.keys(sqlCtors).map(function(k){
+const d=k.slice(7),at=d.indexOf(_THR),own=at<0?d.slice(0,-2)+counts+")V":d.slice(0,at)+counts+d.slice(at),i=parseMethodDescriptor(own).params.indexOf(counts);
+return["<init>"+own,function(){const a=Array.from(arguments),c=a.splice(i,1)[0];sqlCtors[k].apply(this,a);this._counts=c==null?null:c.slice();if(c&&c.__cls)this._counts.__cls=c.__cls;}];})),{
+"getUpdateCounts()[I"(){const c=this._counts;if(c==null)return null;const o=c.slice();if(c.__cls)o.__cls=c.__cls;return o;}})});
+const types={BIT:-7,TINYINT:-6,SMALLINT:5,INTEGER:4,BIGINT:-5,FLOAT:6,REAL:7,DOUBLE:8,NUMERIC:2,DECIMAL:3,CHAR:1,VARCHAR:12,LONGVARCHAR:-1,DATE:91,TIME:92,TIMESTAMP:93,BINARY:-2,VARBINARY:-3,LONGVARBINARY:-4,NULL:0,OTHER:1111,JAVA_OBJECT:2000,DISTINCT:2001,STRUCT:2002,ARRAY:2003,BLOB:2004,CLOB:2005,REF:2006,DATALINK:70,BOOLEAN:16,ROWID:-8,NCHAR:-15,NVARCHAR:-9,LONGNVARCHAR:-16,NCLOB:2011,SQLXML:2009,REF_CURSOR:2012,TIME_WITH_TIMEZONE:2013,TIMESTAMP_WITH_TIMEZONE:2014};
+_newIfMissing(_SQ+"Types",{staticFields:types,fieldDescriptors:Object.fromEntries(Object.keys(types).map(function(k){return[k,"I"];}))});
+const info={name:null,description:null,required:0,value:null,choices:null};
+_newIfMissing(_SQ+"DriverPropertyInfo",{fields:info,fieldDescriptors:{name:_STR,description:_STR,required:"Z",value:_STR,choices:"["+_STR},methods:{
+["<init>("+_STR+_STR+")V"](n,v){_OA(this,info);this.name=n;this.value=v;}}});
+const drivers=[],_DRV="Ljava/sql/Driver;",_CONN="Ljava/sql/Connection;";
+let asked=false,timeout=0,logWriter=null;
+const allDrivers=function(){
+if(!asked){
+asked=true;
+const it=_iv(_is(_JU+"ServiceLoader","load","(Ljava/lang/Class;)Ljava/util/ServiceLoader;",[_gco(_SQ+"Driver")]),"iterator","()Ljava/util/Iterator;",_EA);
+// Loading a driver makes it register itself. One that cannot be loaded does not stop the others.
+try{while(_iv(it,"hasNext","()Z",_EA))_iv(it,"next",_DO,_EA);}catch(e){if(e===BG_YIELD_SIGNAL){asked=false;throw e;}}}
+return drivers.map(function(d){return d.d;});};
+const sqlErr=function(m,state){return rt.newInstance(_SXE,"("+_STR+_STR+")V",[m,state]);};
+const connect=function(url,props){
+if(url==null)throw sqlErr("The url cannot be null","08001");
+let why=null;
+for(const d of allDrivers()){
+try{const c=_ii(d,_SQ+"Driver","connect","("+_STR+"Ljava/util/Properties;)"+_CONN,[url,props]);if(c)return c;
+}catch(e){if(!e||!e.__cls||!rt.isInstanceOf(e,_SXE))throw e;if(!why)why=e;}}
+throw why||sqlErr("No suitable driver found for "+_js(url),"08001");};
+const newProps=function(){return rt.newInstance(_JU+"Properties","()V",_EA);};
+_newIfMissing(_SQ+"DriverManager",{staticMethods:{
+["registerDriver("+_DRV+")V"](d){if(!d)throw _mEx(_NPE,null);if(!drivers.some(function(x){return x.d===d;}))drivers.push({d,a:null});},
+["registerDriver("+_DRV+"Ljava/sql/DriverAction;)V"](d,a){if(!d)throw _mEx(_NPE,null);if(!drivers.some(function(x){return x.d===d;}))drivers.push({d,a});},
+["deregisterDriver("+_DRV+")V"](d){const i=drivers.findIndex(function(x){return x.d===d;});if(i<0)return;const a=drivers.splice(i,1)[0].a;if(a)_ii(a,_SQ+"DriverAction","deregister","("+_DRV+")V",[d]);},
+["getConnection("+_STR+")"+_CONN](u){return connect(u,newProps());},
+["getConnection("+_STR+"Ljava/util/Properties;)"+_CONN](u,p){return connect(u,p||newProps());},
+["getConnection("+_STR+_STR+_STR+")"+_CONN](u,user,pw){const p=newProps();for(const[k,v]of[["user",user],["password",pw]])if(v!=null)_iv(p,"put","(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",[k,v]);return connect(u,p);},
+["getDriver("+_STR+")"+_DRV](u){for(const d of allDrivers())if(_ii(d,_SQ+"Driver","acceptsURL","("+_STR+")Z",[u]))return d;throw sqlErr("No suitable driver","08001");},
+"getDrivers()Ljava/util/Enumeration;"(){return _is(_JU+"Collections","enumeration","(Ljava/util/Collection;)Ljava/util/Enumeration;",[_is(_JU+"Arrays","asList","([Ljava/lang/Object;)Ljava/util/List;",[_OA(_oa(_LO,0),allDrivers())])]);},
+"setLoginTimeout(I)V"(s){timeout=s|0;},"getLoginTimeout()I"(){return timeout;},"println(Ljava/lang/String;)V":_NOOP,
+"setLogWriter(Ljava/io/PrintWriter;)V"(w){logWriter=w;},"getLogWriter()Ljava/io/PrintWriter;"(){return logWriter;}}});
+}
 // java.sql date/time types (java.sql module classes some mods use for timestamps)
 const _p2=function(n){return(n<10?"0":"")+n;};
 const _tsNanoStr=function(n){if(!n)return"0";let s=String(n).padStart(9,"0");while(s.length>1&&s.charAt(s.length-1)==="0")s=s.slice(0,-1);return s;};
