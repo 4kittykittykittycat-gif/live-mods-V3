@@ -141,8 +141,20 @@ public final class ValueExports {
 			case EngineExports.BIG_INTEGER -> new java.math.BigInteger(s);
 			case EngineExports.BIG_DECIMAL -> new java.math.BigDecimal(s);
 			case EngineExports.CHARSET -> java.nio.charset.Charset.forName(s);
+			case EngineExports.SOCKET_ADDRESS -> new java.net.InetSocketAddress(s.substring(s.indexOf(' ') + 1),
+				Integer.parseInt(s.substring(0, s.indexOf(' '))));
+			case EngineExports.URL -> url(s);
+			case EngineExports.PROXY -> java.net.Proxy.NO_PROXY;
 			default -> null;
 		});
+	}
+
+	private static java.net.URL url(String text) {
+		try {
+			return URI.create(text).toURL();
+		} catch (java.net.MalformedURLException e) {
+			throw new IllegalArgumentException(e.getMessage());
+		}
 	}
 
 	private static Locale locale(String text) {

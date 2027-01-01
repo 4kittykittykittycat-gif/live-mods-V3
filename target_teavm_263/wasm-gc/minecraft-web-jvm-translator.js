@@ -2650,6 +2650,10 @@ const LOOP_CHECK_MS=100;
 const LOOP_POISON_STEPS=65536;
 const LOOP_POISON_MS=100;
 const LOOP_POISON_CHUNK=64;
+// A loop whose every pass does real work (a file read, a recipe indexed) is slow, not stuck: one that waits for what never
+// comes makes its passes in microseconds. Such a loop gets this many times the budget.
+const LOOP_WORK_PASS_MS=0.1;
+const LOOP_WORK_FACTOR=10;
 const ACC_PUBLIC=0x0001;
 const ACC_PRIVATE=0x0002;
 const ACC_PROTECTED=0x0004;
@@ -4286,9 +4290,9 @@ function cSlot(id){
 return id<HOIST_LIMIT?("_c"+id):("C["+id+"]");}
 function stepStartSrc(){
 const id=addConst({cls:cls.name,m:method.name+method.descriptor,poison:0,modId:cls._ownerModId||null});
-return"const _stepMeta = C["+id+"]; let _stepLim = H.stepFirst(rt, _stepMeta), _stepT0 = _stepMeta.poison ? H.nowMs() : -1;";}
+return"const _stepMeta = C["+id+"]; let _stepLim = H.stepFirst(rt, _stepMeta), _stepT0 = _stepMeta.poison ? H.nowMs() : -1, _stepB0 = 0;";}
 function stepTripSrc(sdExpr){
-return"{ if (_stepT0 < 0) _stepT0 = H.nowMs(); _stepLim = H.stepTrip(rt, steps, _stepT0, _stepMeta"+(sdExpr?(", "+sdExpr):"")+"); }";}
+return"{ if (_stepT0 < 0) { _stepT0 = H.nowMs(); _stepB0 = rt._bgSpentMs; } _stepLim = H.stepTrip(rt, steps, _stepT0, _stepMeta, "+(sdExpr||"undefined")+", _stepB0); }";}
 const usePooledStack=!scalarStackMode&&maxStack<=STACK_POOL_SIZE;
 const exTableId=hasExTable?addConst(exTable):-1;
 let mCtxMetaCid=-1;
@@ -8265,7 +8269,7 @@ stepFirst(rt,meta){
 const hard=rt.stepLimit||DEFAULT_STEP_LIMIT;
 const first=meta&&meta.poison?LOOP_POISON_CHUNK:STEP_FIRST_CHUNK;
 return hard<first?hard:first;},
-stepTrip(rt,steps,t0,meta,sd){
+stepTrip(rt,steps,t0,meta,sd,b0){
 const hard=rt.stepLimit||DEFAULT_STEP_LIMIT;
 if(steps>hard){if(sd!==undefined)_CH.sd=sd;throw _CH.stepLimitError();}
 let bgStepped=0;
@@ -8289,7 +8293,9 @@ bgStepped=rt.stepBackgroundThreads(4);}}
 }finally{rt._bgSteppingInSpin=false;}}
 const el=_CH.nowMs()-t0;
 const poisoned=!!(meta&&meta.poison);
-const budget=poisoned?LOOP_POISON_MS:((rt.loopBudgetMs>0)?rt.loopBudgetMs:LOOP_BUDGET_MS);
+let budget=poisoned?LOOP_POISON_MS:((rt.loopBudgetMs>0)?rt.loopBudgetMs:LOOP_BUDGET_MS);
+// What background threads did in the meantime is not this loop's work.
+if(!poisoned&&el>budget&&el-(rt._bgSpentMs-b0)>(steps-STEP_FIRST_CHUNK)*LOOP_WORK_PASS_MS)budget*=LOOP_WORK_FACTOR;
 if(el>budget||(poisoned&&steps>LOOP_POISON_STEPS)){
 if(sd!==undefined)_CH.sd=sd;
 throw _CH.loopBudgetError(rt,meta,el,steps);}
@@ -13040,9 +13046,7 @@ const AUTH_MIXINS_NOT_NEEDED=new Map([
 ["org/embeddedt/modernfix/common/mixin/feature/remove_chat_signing/ProfileKeyPairManagerMixin",null], // off by default
 // It only reads the player's name, which any mod may ask for.
 ["dev/imb11/sounds/mixin/UserMixin",rt=>{
-const mc=rt.invokeStatic("net/minecraft/client/Minecraft","getInstance","()Lnet/minecraft/client/Minecraft;",_EA);
-const user=rt.invokeVirtual(mc,"getUser","()Lnet/minecraft/client/User;",_EA);
-rt.putStatic("dev/imb11/sounds/SoundsClient","username","Ljava/lang/String;",rt.invokeVirtual(user,"getName","()Ljava/lang/String;",_EA));}]]);
+rt.putStatic("dev/imb11/sounds/SoundsClient","username","Ljava/lang/String;",rt.invokeVirtual({__cls:"net/minecraft/client/User"},"getName","()Ljava/lang/String;",_EA));}]]);
 const AUTH_PROTECTED_CLASSES=Object.freeze(new Set([
 "net/minecraft/client/web/WebProfile",
 "net/minecraft/client/web/ProfileScreen",
@@ -13477,6 +13481,12 @@ let s="(";
 for(let i=0;i<paramClasses.length;i++){
 s+=classObjToDescriptor(paramClasses[i]);}
 return s+")";}
+const isHiddenNative=function(c,mn){return c.name===_JL+"Class"&&/^getDeclared(?:Fields|Methods|Constructors|Classes)0$/.test(mn);};
+function onlyPublic(arr,pub){
+if(!pub)return arr;
+const list=arr.filter(function(m){return(m._accessFlags&0x0001)!==0;}),out=_oa(arr.__elemType||_OBJ,list.length);
+for(let i=0;i<list.length;i++)out[i]=list[i];
+return out;}
 function collectMethods(cls,publicOnly){
 if(cls&&isAuthHardHiddenClassName(cls.name,rt)){
 reportAuthBlock("reflect",cls.name,publicOnly?"getMethods":"getDeclaredMethods");
@@ -13526,6 +13536,9 @@ const isStat=!!(sm&&(_HOP.call(sm,k)||_HOP.call(sm,mn)));
 if(publicOnly&&isStat&&c.isInterface&&c!==cls)continue;
 if(seen.has(k))continue;
 seen.add(k);
+if(isHiddenNative(c,mn)){
+if(!publicOnly)out.push(rt._makeReflectMethod(c.name,{name:mn,descriptor:k.slice(p),accessFlags:ACC_PRIVATE|0x0100,annotations:[]}));
+continue;}
 const fnRef=c.methods[k];
 const isAbsIface=!!(c.isInterface&&!isStat&&!hasExplicitAbs&&mn!=="equals"&&mn!=="hashCode"&&mn!=="toString"&&!(fnRef&&fnRef.__isDefaultMethod));
 out.push(rt._makeReflectMethod(c.name,{name:mn,descriptor:k.slice(p),accessFlags:isStat?(0x0001|ACC_STATIC):(isAbsIface?0x0401:0x0001),annotations:[]}));}}
@@ -13588,7 +13601,7 @@ if(publicOnly&&(m.accessFlags&0x0001)===0)continue;
 if(publicOnly&&cur.isInterface&&cur!==cls&&(m.accessFlags&ACC_STATIC)!==0)continue;
 if(m.descriptor.startsWith(prefix)||rt.canonicalizeDescriptor(m.descriptor).startsWith(canonPrefix)){
 return rt._makeReflectMethod(cur.name,m);}}
-}else if(cur.isNative){
+}else if(cur.isNative&&!(publicOnly&&isHiddenNative(cur,name))){
 const tblAbs=cur.isInterface?NATIVE_IFACE_ABSTRACT_METHODS[cur.name]:null;
 const dynAbs=(cur.isInterface&&_IA(cur.abstractMethods)&&cur.abstractMethods.length)?cur.abstractMethods:null;
 const hasExplicitAbs=!!(tblAbs||dynAbs);
@@ -13614,6 +13627,7 @@ const md=k.slice(p);
 if(md.startsWith(prefix)||rt.canonicalizeDescriptor(md).startsWith(canonPrefix)){
 const isStat=!!(sm&&(_HOP.call(sm,k)||_HOP.call(sm,name)));
 if(publicOnly&&isStat&&cur.isInterface&&cur!==cls)continue;
+if(isHiddenNative(cur,name))return rt._makeReflectMethod(cur.name,{name,descriptor:md,accessFlags:ACC_PRIVATE|0x0100,annotations:[]});
 const fnRef=cur.methods[k];
 const isAbsIface=!!(cur.isInterface&&!isStat&&!hasExplicitAbs&&name!=="equals"&&name!=="hashCode"&&name!=="toString"&&!(fnRef&&fnRef.__isDefaultMethod));
 return rt._makeReflectMethod(cur.name,{name,descriptor:md,accessFlags:isStat?(0x0001|ACC_STATIC):(isAbsIface?0x0401:0x0001),annotations:[]});}}
@@ -14118,6 +14132,12 @@ return collectConstructors(getCls(this),true);},
 return findConstructor(getCls(this),paramTypes,false);},
 "getConstructor([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;"(paramTypes){
 return findConstructor(getCls(this),paramTypes,true);},
+// The private natives behind the lists above, which libraries call to get past the JDK's own filter (Reflect, LibJF).
+// The login guard sits in the lists themselves, so it holds here too.
+"getDeclaredFields0(Z)[Ljava/lang/reflect/Field;"(pub){return onlyPublic(collectFields(getCls(this),false),pub);},
+"getDeclaredMethods0(Z)[Ljava/lang/reflect/Method;"(pub){return onlyPublic(collectMethods(getCls(this),false),pub);},
+"getDeclaredConstructors0(Z)[Ljava/lang/reflect/Constructor;"(pub){return onlyPublic(collectConstructors(getCls(this),false),pub);},
+"getDeclaredClasses0()[Ljava/lang/Class;"(){return methods["getDeclaredClasses()[Ljava/lang/Class;"].call(this);},
 "newInstance()Ljava/lang/Object;"(){
 const cn=getInternal(this);
 if(isAuthProtectedClassName(cn,rt)){
@@ -18273,6 +18293,7 @@ _iv(os,"write","([BII)V",[jb,0,u8.length]);};
 const pathStrOf=function(p){
 if(p==null)return"";
 if(typeof p==="string")return p;
+if(p._zfs)return p._zfs.at(p._path);
 if(typeof p._path==="string")return p._path;
 try{return _js(_iv(p,"toString",_DS,_EA));}catch(_e){return String(p);}};
 const readVfsBytes=function(p){
@@ -21498,7 +21519,32 @@ const raw=urlObj?(urlObj._raw||urlObj._str||urlObj._uri||urlObj._url||""):"";
 if(isAuthProtectedUrl(raw)){
 reportAuthBlock("network",raw,op);
 throw _mEx(_JL+"SecurityException","Access to protected auth domain blocked: "+scrubAuthText(raw));}}
+// What URLConnection.guessContentTypeFromName knows: the JDK's content-types.properties, by file ending.
+const MIME_TABLE="application/bz2 bz2|gzip gz|java-archive jar|json json|msword doc|octet-stream a arc bin dump exe hqx o saveme z|oda oda|pdf pdf|postscript ai eps ps|rtf rtf|vnd.ms-excel xls|"+
+"vnd.ms-powerpoint ppt|~presentation odp|~spreadsheet ods|~text odt|&presentationml.presentation pptx|&spreadsheetml.sheet xlsx|&wordprocessingml.document docx|vnd.rar rar|"+
+"wasm wasm|x-7z-compressed 7z|x-bcpio bcpio|x-cpio cpio|x-dvi dvi|x-gtar gtar|x-hdf hdf|x-latex latex|x-netcdf cdf nc|x-shar sh shar|x-sv4cpio sv4cpio|x-sv4crc sv4crc|x-tar tar|"+
+"x-tex tex|x-texinfo texi texinfo|x-troff roff t tr|x-troff-man man|x-troff-me me|x-troff-ms ms|x-troff-msvideo avi|x-ustar ustar|x-wais-source src wsrc|xml xml|zip zip;"+
+"audio/aac aac|basic au snd|flac flac|mp4 m4a|mpeg mp2 mp3|ogg oga ogg opus spx|x-aiff aif aifc aiff|x-wav wav;image/bmp bmp|gif gif|ief ief|jpeg jfif jfif-tbnl jpe jpeg jpg|"+
+"png png|svg+xml svg svgz|tiff tif tiff|vnd.fpx fpix fpx|webp webp|x-cmu-rast ras|x-portable-anymap pnm|x-portable-bitmap pbm|x-portable-graymap pgm|x-portable-pixmap ppm|x-rgb rgb|"+
+"x-xbitmap xbm xpm|x-xwindowdump xwd;message/rfc822 mime;text/css css|csv csv|html htm html|javascript js|markdown markdown md|plain adoc c c++ cc el h java php pl py text txt|"+
+"tab-separated-values tsv|x-setext etx;video/mp4 m4v mp4|mpeg mpe mpeg mpg|ogg ogv|quicktime mov qt|webm webm|x-sgi-movie movie mv";
+let mimeByExt=null;
+const guessMime=function(name){
+if(!mimeByExt){
+mimeByExt=new Map();
+for(const g of MIME_TABLE.split(";")){
+const at=g.indexOf("/"),top=g.slice(0,at+1);
+for(const row of g.slice(at+1).split("|")){
+const c=row.split(" "),ty=top+c[0].replace("&","vnd.openxmlformats-officedocument.").replace("~","vnd.oasis.opendocument.");
+for(let i=1;i<c.length;i++)mimeByExt.set(c[i],ty);}}}
+const h=name.lastIndexOf("#");
+if(h>0)name=name.slice(0,h);
+const d=name.lastIndexOf(".");
+return d<0||name.indexOf("/",d)>=0?null:mimeByExt.get(name.slice(d+1).toLowerCase())||null;};
 regNew("java/net/URLConnection",{
+staticMethods:{"guessContentTypeFromName(Ljava/lang/String;)Ljava/lang/String;"(n){
+if(n==null)throw _mEx(_NPE,'Cannot invoke "String.lastIndexOf(int)" because "fname" is null');
+return guessMime(_js(n));}},
 methods:{
 "<init>(Ljava/net/URL;)V"(u){checkAuthUrlObj(u,"URLConnection.<init>");this._url=u;this._headers=Object.create(null);},
 "connect()V"(){checkAuthUrlObj(this._url,"URLConnection.connect");},
@@ -21785,19 +21831,28 @@ if(p4)return _mkIa(p4,null,null);
 const p6=_parseV6(s,allowScope);
 if(p6)return _mkIa(p6.bytes,null,p6.scope);
 return null;};
+const _iaStandIns=new Map();
 const _iaByName=function(host){
 if(host==null)return _iaLoopback();
 const s=_js(host);
 if(s.length===0)return _iaLoopback();
 if(s.toLowerCase()==="localhost")return _iaLoopback();
 const lit=_iaParseLiteral(s,true,true);
-if(lit)return lit;
+if(lit){
+// A stand-in written out as text and read back (voice mods pass the server's address on that way) keeps its name.
+if(lit._bytes.length===4)lit._hostName=_iaStandIns.get(_fmtV4(lit._bytes))||null;
+return lit;}
 // The voice relay resolves names itself. The address is a stand-in from 198.18.0.0/15, which nothing else uses.
 const udp=globalThis.WebcraftUdp;
 if(udp&&udp.available()&&/^[a-z0-9_]([a-z0-9_.-]{0,252}[a-z0-9_])?\.?$/i.test(s)){
+const name=s.toLowerCase();
 let h=0;
-for(let i=0;i<s.length;i++)h=(Math.imul(h,31)+(s.charCodeAt(i)|32))|0;
-return _mkIa(new Uint8Array([198,18+(h>>>16&1),h>>>8&255,h&255]),s,null);}
+for(let i=0;i<name.length;i++)h=(Math.imul(h,31)+name.charCodeAt(i))|0;
+for(;;h++){
+const o=_mkIa(new Uint8Array([198,18+(h>>>16&1),h>>>8&255,h&255]),s,null),ip=_fmtV4(o._bytes),held=_iaStandIns.get(ip);
+if(held!==undefined&&held!==name)continue;
+_iaStandIns.set(ip,name);
+return o;}}
 throw _mEx(_uhe,s+": offline DNS disabled");};
 const _iaOfLit=function(ip){
 if(ip==null)throw _mEx(_NPE,"ipAddressLiteral");
@@ -29142,6 +29197,7 @@ const raw=String(uri._raw||uri._str||_js(_iv(uri,"toString",_DS,_EA))||"");
 const ci=raw.indexOf(":");
 if(ci<=0)throw _mEx(_IAE,"Missing scheme: "+raw);
 const sch=raw.slice(0,ci).toLowerCase();
+if(sch==="jar"&&rt._zipFs)return rt._zipFs.path(uri);
 if(sch!=="file")throw _mEx(_JNF+"FileSystemNotFoundException","Provider \""+sch+"\" not installed");
 let p=raw.slice(ci+1);
 if(p.startsWith("//")){const sl=p.indexOf("/",2);p=sl>=0?p.slice(sl):"/";}
@@ -29160,7 +29216,7 @@ regNew(_JNF+"NoSuchFileException",{
 superName:_JNF+"FileSystemException",
 methods:{"<init>(Ljava/lang/String;)V"(f){_isp(this,_JNF+"FileSystemException","<init>","(Ljava/lang/String;)V",[f]);}}});
 const _fspCls=_JNF+"spi/FileSystemProvider";
-const _defFsp={__cls:_fspCls,_scheme:"file"};
+const _defFsp={__cls:_fspCls,_scheme:"file"},_zipFsp={__cls:_fspCls,_scheme:"jar"};
 const _defFsObj={__cls:_JNF+"FileSystem",_provider:_defFsp};
 const _getDefFs=function(){
 const fss=rt.nativeClasses.get(_JNF+"FileSystems");
@@ -29168,7 +29224,7 @@ if(fss&&fss.staticMethods&&typeof fss.staticMethods.getDefault==="function"&&fss
 return _defFsObj;};
 regNew(_fspCls,{
 staticMethods:withBare({
-"installedProviders()Ljava/util/List;"(){return _is(_JU+"Collections","unmodifiableList","(Ljava/util/List;)Ljava/util/List;",[{__cls:_JU+"ArrayList",_items:[_defFsp]}]);}}),
+"installedProviders()Ljava/util/List;"(){return _is(_JU+"Collections","unmodifiableList","(Ljava/util/List;)Ljava/util/List;",[{__cls:_JU+"ArrayList",_items:[_defFsp,_zipFsp]}]);}}),
 methods:withBare({
 "getScheme()Ljava/lang/String;"(){return this._scheme||"file";},
 "getFileSystem(Ljava/net/URI;)Ljava/nio/file/FileSystem;"(uri){
@@ -29176,17 +29232,20 @@ if(!uri)throw _mEx(_NPE,"uri");
 const raw=String(uri._raw||uri._str||_js(_iv(uri,"toString",_DS,_EA))||"");
 const ci=raw.indexOf(":"),sch=ci>0?raw.slice(0,ci).toLowerCase():"";
 const want=this._scheme||"file";
+if(sch==="jar"&&want==="jar")return rt._zipFs.find(uri);
 if(sch!==want)throw _mEx(_IAE,"URI scheme is not '"+want+"'");
 return _getDefFs();},
-"newFileSystem(Ljava/net/URI;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(uri){if(!uri)throw _mEx(_NPE,"uri");return _getDefFs();},
-"newFileSystem(Ljava/nio/file/Path;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(p){if(!p)throw _mEx(_NPE,"path");return _getDefFs();},
+"newFileSystem(Ljava/net/URI;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(uri,env){if(!uri)throw _mEx(_NPE,"uri");const f=this._scheme==="jar"?rt._zipFs.byUri(uri,env):null;if(f)return f;throw this._scheme==="jar"?_mEx(_IAE,"URI scheme is not 'jar'"):_mEx(_JNF+"FileSystemAlreadyExistsException",null);},
+"newFileSystem(Ljava/nio/file/Path;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(p,env){if(!p)throw _mEx(_NPE,"path");if(this._scheme==="jar")return rt._zipFs.byPath(p,env,true);throw _mEx(_JL+"UnsupportedOperationException",null);},
 "getPath(Ljava/net/URI;)Ljava/nio/file/Path;"(uri){return _pathFromUri(uri);},
+"getFileAttributeView(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/FileAttributeView;"(p,c,o){return _is(_JNF+"Files","getFileAttributeView","(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/FileAttributeView;",[p,c,o]);},
+"readAttributes(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/BasicFileAttributes;"(p,c,o){return _is(_JNF+"Files","readAttributes","(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/BasicFileAttributes;",[p,c,o]);},
 "isHidden(Ljava/nio/file/Path;)Z"(p){if(!p)throw _mEx(_NPE,"path");const s=pathStrOf(p),b=s.slice(s.lastIndexOf("/")+1);return(b.length>1&&b.charCodeAt(0)===46)?1:0;},
 "isSameFile(Ljava/nio/file/Path;Ljava/nio/file/Path;)Z"(a,b){if(!a||!b)throw _mEx(_NPE,"path");return pathStrOf(a)===pathStrOf(b)?1:0;},
 "checkAccess(Ljava/nio/file/Path;[Ljava/nio/file/AccessMode;)V"(p){
 if(!p)throw _mEx(_NPE,"path");
 if(rt.nativeClasses.has(_JNF+"Files")&&!_is(_JNF+"Files","exists","(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z",[p,_oa(_JNF+"LinkOption",0)])){
-throw _mEx(_JNF+"NoSuchFileException",pathStrOf(p));}},
+throw _mEx(_JNF+"NoSuchFileException",_js(_iv(p,"toString",_DS,_EA)));}},
 "toString()Ljava/lang/String;"(){return"sun.nio.fs.DefaultFileSystemProvider[scheme="+(this._scheme||"file")+"]";}})});
 // Round 45: VFS-backed java/nio/channels/AsynchronousFileChannel + CompletionHandler + FileLock
 {const _JNC="java/nio/channels/";
@@ -29367,7 +29426,7 @@ else _ii(hdl,_CH_IF,"completed","(Ljava/lang/Object;Ljava/lang/Object;)V",[_afcM
 regAugment(_JNF+"FileSystem",{
 interfaces:[_JI+"Closeable",_JL+"AutoCloseable"],
 methods:withBare({
-"provider()Ljava/nio/file/spi/FileSystemProvider;"(){return this._provider||_defFsp;},
+"provider()Ljava/nio/file/spi/FileSystemProvider;"(){return this._zip?_zipFsp:this._provider||_defFsp;},
 "getSeparator()Ljava/lang/String;"(){return"/";},
 "isOpen()Z":_RET1,
 "isReadOnly()Z":_RET0,
@@ -29375,7 +29434,10 @@ methods:withBare({
 regAugment(_JNF+"FileSystems",{
 staticMethods:withBare({
 "getDefault()Ljava/nio/file/FileSystem;":_getDefFs,
-"getFileSystem(Ljava/net/URI;)Ljava/nio/file/FileSystem;"(uri){return _iv(_defFsp,"getFileSystem","(Ljava/net/URI;)Ljava/nio/file/FileSystem;",[uri]);}})},false,true);}
+"getFileSystem(Ljava/net/URI;)Ljava/nio/file/FileSystem;"(uri){
+if(uri==null)throw _mEx(_NPE,null);
+const jar=/^jar:/i.test(_js(_iv(uri,"toString",_DS,_EA)));
+return _iv(jar?_zipFsp:_defFsp,"getFileSystem","(Ljava/net/URI;)Ljava/nio/file/FileSystem;",[uri]);}})},false,true);}
 // org/apache/commons/codec/digest/DigestUtils (fallbackOnly, pure FIPS 180-4 SHA-256 & SHA-1)
 if(!rt.nativeClasses.has("org/apache/commons/codec/digest/DigestUtils")){
 const _K256=new Uint32Array([
@@ -34176,6 +34238,7 @@ _reg("java/text/SimpleDateFormat",{methods:{
 _reg(_OBJ,{methods:{"finalize()V"(){}}});
 // ---- java.io.File: temp files, modification times
 if(!rt._ioMtimes)rt._ioMtimes=new Map();
+const _fsNow=function(){const b=getBridge();return b&&b.fs&&typeof b.fs.modified==="function"?b.fs:null;};
 const _fAbs=function(f){return _js(_iv(f,"getAbsolutePath","()Ljava/lang/String;",_EA));};
 const _fExists=function(f){return!!_iv(f,"exists","()Z",_EA);};
 const _mkFile=function(a,b){
@@ -34202,16 +34265,22 @@ methods:{
 const ms=Number(t);
 if(ms<0)throw _mEx(_IAE,"Negative time");
 if(!_fExists(this))return 0;
+const fs=_fsNow();
+if(fs)return fs.setModified(_fAbs(this),ms)?1:0;
 rt._ioMtimes.set(_fAbs(this),ms);
 return 1;},
 // a file's time stays put until something sets it: a fresh Date.now() on every call made config watchers reload each tick
 "lastModified()J"(){
 if(!_fExists(this))return 0n;
-const k=_fAbs(this);
+const k=_fAbs(this),fs=_fsNow();
+if(fs)return BigInt(Math.floor(fs.modified(k)));
 let v=rt._ioMtimes.get(k);
 if(v===undefined){v=Date.now();rt._ioMtimes.set(k,v);}
 return BigInt(Math.floor(v));},
 "setReadOnly()Z"(){return _fExists(this)?1:0;},
+"getTotalSpace()J"(){const fs=_fsNow();return fs&&_fExists(this)?BigInt(fs.space().total):0n;},
+"getFreeSpace()J"(){const fs=_fsNow();return fs&&_fExists(this)?BigInt(fs.space().free):0n;},
+"getUsableSpace()J"(){const fs=_fsNow();return fs&&_fExists(this)?BigInt(fs.space().free):0n;},
 "toURL()Ljava/net/URL;"(){return _iv(_iv(this,"toURI","()Ljava/net/URI;",_EA),"toURL","()Ljava/net/URL;",_EA);}},
 staticMethods:{
 "createTempFile(Ljava/lang/String;Ljava/lang/String;)Ljava/io/File;"(p,s){return _mkTemp(p,s,null);},
@@ -42739,17 +42808,9 @@ const ok=(typeof matcher.__jsCallable==="function")?matcher.__jsCallable.call(ma
 if(ok)out.push(p);}
 const oa=_oa(_JNF+"Path",out.length);for(let i=0;i<out.length;i++)oa[i]=out[i];
 return _is(_JUS+"Stream","of","([Ljava/lang/Object;)Ljava/util/stream/Stream;",[oa]);};
-const _r5FilesSetAttr=function(path,attr){
-if(path==null)throw _mEx(_NPE,"path");
-if(attr==null)throw _mEx(_NPE,"attribute");
-return path;};
 _reg(_JNF+"Files",{
 staticMethods:{
-"find(Ljava/nio/file/Path;ILjava/util/function/BiPredicate;[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;":_r5FilesFind,
-"setAttribute(Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/Object;[Ljava/nio/file/LinkOption;)Ljava/nio/file/Path;":_r5FilesSetAttr},
-methods:{
-"find(Ljava/nio/file/Path;ILjava/util/function/BiPredicate;[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;":_r5FilesFind,
-"setAttribute(Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/Object;[Ljava/nio/file/LinkOption;)Ljava/nio/file/Path;":_r5FilesSetAttr}});
+"find(Ljava/nio/file/Path;ILjava/util/function/BiPredicate;[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;":_r5FilesFind}});
 const _r5ColSens=["base","accent","variant","variant"];
 const _r5MkCollator=function(loc){
 const tag=loc?(loc._tag||loc._lang||undefined):undefined;
@@ -49968,8 +50029,11 @@ fM.compareTo=fM["compareTo(Ljava/lang/Object;)I"];fM.equals=fM["equals(Ljava/lan
 fM.list=function(flt){return flt===undefined?fM["list()[Ljava/lang/String;"].call(this):fM["list(Ljava/io/FilenameFilter;)[Ljava/lang/String;"].call(this,flt);};
 fM.listFiles=function(flt){if(flt===undefined||flt===null)return fM["listFiles()[Ljava/io/File;"].call(this);return _iio(flt,_JI+"FileFilter")?fM["listFiles(Ljava/io/FileFilter;)[Ljava/io/File;"].call(this,flt):fM["listFiles(Ljava/io/FilenameFilter;)[Ljava/io/File;"].call(this,flt);};
 _reg(_JIF,{methods:fM});
-// Path.toFile keeps a relative path relative
-if(NC(_PTH))_reg(_PTH,{methods:{"toFile()Ljava/io/File;"(){return mkF(fnorm(S(_iv(this,"toString","()Ljava/lang/String;",_EA))));},toFile(){return mkF(fnorm(S(_iv(this,"toString","()Ljava/lang/String;",_EA))));}}});
+// Path.toFile keeps a relative path relative; a path in a zip has no File
+const pToFile=function(){
+if(this._zfs)throw _mEx(_JL+"UnsupportedOperationException",null);
+return mkF(fnorm(S(_iv(this,"toString","()Ljava/lang/String;",_EA))));};
+if(NC(_PTH))_reg(_PTH,{methods:{"toFile()Ljava/io/File;":pToFile,toFile:pToFile}});
 // ---- java.nio.file.Files: children resolve against the directory as given, walks are depth-first pre-order
 const pstr=(p)=>S(_iv(p,"toString","()Ljava/lang/String;",_EA));
 const pIsDir=(p)=>_toZ(_is(_FSS,"isDirectory","(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z",[p,noLinks()]));
@@ -50781,6 +50845,12 @@ _reg(_JIF,{methods:{"<init>(Ljava/net/URI;)V":fileFromUri,"<init>":fileInitAny,"
 // String.getBytes(UTF_8): an unpaired surrogate becomes '?'
 const utf8Bytes=(s)=>{const out=[];for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);if(c<0x80){out.push(c);continue;}if(c<0x800){out.push(0xC0|(c>>6),0x80|(c&63));continue;}if(c>=0xD800&&c<=0xDFFF){const d=i+1<s.length?s.charCodeAt(i+1):0;if(c<=0xDBFF&&d>=0xDC00&&d<=0xDFFF){const cp=((c-0xD800)<<10)+(d-0xDC00)+0x10000;i++;out.push(0xF0|(cp>>18),0x80|((cp>>12)&63),0x80|((cp>>6)&63),0x80|(cp&63));}else out.push(0x3F);continue;}out.push(0xE0|(c>>12),0x80|((c>>6)&63),0x80|(c&63));}return out;};
 const pathToUri=function(){
+if(this._zfs){
+const z=this._zfs,f=_is(_JNF+"Path","of","(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;",[z.host,_oa(_STR,0)]);
+const q=utf8Bytes(_js(_iv(_iv(this,"toAbsolutePath","()Ljava/nio/file/Path;",_EA),"toString","()Ljava/lang/String;",_EA)));
+let t="";
+for(let i=0;i<q.length;i++)t+=mt(q[i],UP_PATH)?String.fromCharCode(q[i]):esc2(q[i]);
+return fromStr(rt.newInstance(UC,undefined),"jar:"+_js(_iv(pathToUri.call(f),"toString","()Ljava/lang/String;",_EA))+"!"+t,false);}
 const abs=_iv(this,"toAbsolutePath","()Ljava/nio/file/Path;",_EA);
 const s=_js(_iv(abs,"toString","()Ljava/lang/String;",_EA));
 let sb="file:///";
@@ -50799,6 +50869,7 @@ if(uri==null)throw _mEx(_NPE,"Cannot invoke \"java.net.URI.getScheme()\" because
 const U=st(uri);
 if(U.scheme===null)throw iae("Missing scheme");
 if(!eqIC(U.scheme,"file")){
+if(eqIC(U.scheme,"jar")&&rt._zipFs)return rt._zipFs.path(uri);
 if(oldPfu)return oldPfu.call(this,uri);
 throw _mEx(_JNF+"FileSystemNotFoundException","Provider \""+U.scheme+"\" not installed");}
 if(U.path===null)throw iae("URI is not hierarchical");
@@ -51898,6 +51969,7 @@ installJdkRegex(rt);
 installJdkScan(rt);
 installJdkZip(rt);
 installJdkUtil(rt);
+installJdkRest(rt);
 if(rt._installJdkExceptions)rt._installJdkExceptions();
 installSupertypes(rt);
 }finally{
@@ -52788,6 +52860,7 @@ _bgActiveFiber:null,
 _bgNativeDepth:0,
 _bgVirtualNowMs:0,
 _bgLastWallMs:0,
+_bgSpentMs:0,
 _bgRoundRobinIdx:0,
 _bgLoggedErrors:new Set(),
 _bgPendingExecs:new Set(),
@@ -53068,6 +53141,7 @@ if(this._bgPendingExecs&&this._bgPendingExecs.size>0&&bgNowMs()<deadline){
 const pend=Array.from(this._bgPendingExecs);
 for(let pi=0;pi<pend.length&&bgNowMs()<deadline;pi++){
 totalOps+=drainExecQueue(this,pend[pi],8,deadline);}}
+this._bgSpentMs+=bgNowMs()-wallNow;
 return totalOps;},
 parseMethodDescriptor,
 _invalidateCaches:invalidateCaches,
@@ -76316,6 +76390,691 @@ fresh(SLS,AST,[...SQALL,CLN,SER],withBare(Object.assign(kSLS,ssM)));
 reg(SIE,{methods:entM(true)});
 reg(SME,{methods:entM(false)});
 Object.assign(K,{tmM,tsM,slM,smM,tmInit,slInit,tsInit,ssInit});}
+/*jdk-rest*/
+// The rest of the JDK that mods name (scripts/mod_engine/jdk_scan.mjs lists it): what the layers above lack or have only
+// in simple mode. Groups few mods touch are put together when the first of their classes is asked for. Written from the
+// documented and observed behaviour of JDK 25; what a page cannot do fails as on a headless system that refuses it.
+function installJdkRest(rt){
+const J=rt._jio,K=rt.__ju;
+if(!J||!K)return;
+const JL=_JL,JU=_JU,JUC=_JUC,JI=_JI,JN=_JN,JT="java/net/",OBJ=_OBJ,STR=_STR,LO="Ljava/lang/Object;",LS="Ljava/lang/String;";
+const{ex,iv,isA,npe,own,big,newB,copyOf,rdN,wrN}=J;
+const IAE=_IAE,ISE=_ISE,NPE=_NPE,UOE=_UOE,IOE=JI+"IOException",EA=Object.freeze([]),B=v=>v?1:0;
+const ii=(o,c,n,d,a)=>rt.invokeInterface(o,c,n,d,a||EA),is=(c,n,d,a)=>rt.invokeStatic(c,n,d,a||EA);
+const make=(c,d,a)=>rt.newInstance(c,d||"()V",a||EA),str=v=>v==null?null:rt.asJsString(v);
+const uoe=m=>ex(UOE,m),iae=m=>ex(IAE,m),ise=m=>ex(ISE,m);
+const need=(v,m)=>{if(v==null)throw npe(m);return v;};
+// what string concatenation makes of a value
+const show=v=>v==null?"null":typeof v==="string"?v:str(iv(v,"toString","()"+LS));
+const same=(a,b)=>K.oeq(a,b),hash=o=>K.hashOf(o);
+const objs=(type,list)=>{const a=rt._newObjectArray(type,list.length);for(let i=0;i<list.length;i++)a[i]=list[i];return a;};
+const listOf=list=>{const l=make(JU+"ArrayList");l._items=list;l._arr=list;return l;};
+const fixed=l=>is(JU+"Collections","unmodifiableList","(Ljava/util/List;)Ljava/util/List;",[l]);
+const fixedMap=m=>is(JU+"Collections","unmodifiableMap","(Ljava/util/Map;)Ljava/util/Map;",[m]);
+const put=(m,k,v)=>ii(m,JU+"Map","put","("+LO+LO+")"+LO,[k,v]),get=(m,k)=>ii(m,JU+"Map","get","("+LO+")"+LO,[k]);
+// the elements of any Iterable
+const all=it=>{const out=[],i=ii(it,JL+"Iterable","iterator","()Ljava/util/Iterator;");while(ii(i,JU+"Iterator","hasNext","()Z"))out.push(ii(i,JU+"Iterator","next","()"+LO));return out;};
+const opt=v=>is(JU+"Optional","ofNullable","("+LO+")Ljava/util/Optional;",[v===undefined?null:v]);
+const u8=(b,o,n)=>{const r=new Uint8Array(n===undefined?b.length:n),from=o|0;for(let i=0;i<r.length;i++)r[i]=b[from+i];return r;};
+const jb=u=>{const a=newB(u.length);for(let i=0;i<u.length;i++)a[i]=(u[i]<<24)>>24;return a;};
+const nat=n=>rt.nativeClasses.get(n);
+// adds to a class that is there already; whole classes go through own()
+const more=(name,def)=>{if(def.methods)def.methods=withBare(def.methods);return rt.registerNativeClass(name,def);};
+const iface=(name,methods,supers,statics)=>own(name,{isInterface:true,interfaces:supers||[],methods:methods||{},...statics});
+/** An enum: its constants by name, in order. */
+function enumOf(name,names,def){
+const sf=Object.create(null),fd=Object.create(null),list=names.map((n,i)=>sf[n]={__cls:name,_enumName:n,_ordinal:i}),L="L"+name+";";
+for(const n of names)fd[n]=L;
+own(name,{superName:JL+"Enum",...def,staticFields:sf,fieldDescriptors:fd,staticMethods:{
+["values()["+L](){return objs(name,list);},
+["valueOf("+LS+")"+L](n){const v=sf[str(need(n,"Name is null"))];if(!v)throw iae("No enum constant "+name.replace(/[/$]/g,".")+"."+str(n));return v;},
+...(def&&def.staticMethods)}});
+return sf;}
+// groups of classes that come when one of them is named
+const groups=[];
+const lazy=(names,install)=>groups.push({names,install,done:false});
+rt.registerLazyNativeResolver(canon=>{
+for(const g of groups)if(!g.done&&(typeof g.names==="object"&&g.names instanceof RegExp?g.names.test(canon):g.names.includes(canon))){
+g.done=true;
+g.install();}
+return null;});
+// ---- java.net
+const URLC=JT+"URL",UC=JT+"URLConnection",HUC=JT+"HttpURLConnection",SUC="javax/net/ssl/HttpsURLConnection",INA=JT+"InetAddress",ISA=JT+"InetSocketAddress";
+const MUE=JT+"MalformedURLException",HANDLER=JT+"URLStreamHandler";
+{
+// An address made elsewhere in this runtime may carry only _host and _port.
+const settle=a=>{
+if(a._addr===undefined){
+a._addr=null;
+if(a._host==null)a._addr=is(INA,"getByAddress","([B)L"+INA+";",[newB(4)]);
+else try{a._addr=is(INA,"getByName","("+LS+")L"+INA+";",[a._host]);}catch(e){if(!isA(e,IOE))throw e;}}
+return a._addr;};
+const ckPort=n=>{if(n<0||n>65535)throw iae("port out of range:"+n);return n;};
+const ipOf=a=>str(iv(a,"getHostAddress","()"+LS));
+const wildcard=()=>{const a=is(INA,"getByAddress","([B)L"+INA+";",[newB(4)]);a._hostName="0.0.0.0";return a;};
+const init=(a,host,addr,port)=>{a._host=host;a._addr=addr;a._port=port;a._addrStr=(host||"")+":"+port;};
+const nameOf=a=>{const d=settle(a);return d===null?a._host:a._host!=null&&a._host!==ipOf(d)?a._host:str(iv(d,"getHostName","()"+LS));};
+own(ISA,{superName:JT+"SocketAddress",methods:{
+"<init>(I)V"(port){init(this,null,wildcard(),ckPort(port|0));},
+"<init>(Ljava/net/InetAddress;I)V"(addr,port){init(this,null,addr==null?wildcard():addr,ckPort(port|0));},
+"<init>(Ljava/lang/String;I)V"(host,port){
+if(host==null)throw iae("hostname can't be null");
+ckPort(port|0);
+this._addr=undefined;this._host=str(host);
+if(settle(this)===null)init(this,this._host,null,port|0);else init(this,null,this._addr,port|0);},
+"getPort()I"(){return this._port|0;},
+"getAddress()Ljava/net/InetAddress;"(){return settle(this);},
+"getHostName()Ljava/lang/String;"(){return nameOf(this);},
+"getHostString()Ljava/lang/String;"(){const d=settle(this);return this._host!=null?this._host:d._hostName||ipOf(d);},
+"isUnresolved()Z"(){return B(settle(this)===null);},
+"toString()Ljava/lang/String;"(){
+const d=settle(this);
+if(d===null)return this._host+"/<unresolved>:"+this._port;
+const s=show(d),i=s.lastIndexOf("/")+1;
+return(isA(d,JT+"Inet6Address")?s.slice(0,i)+"["+s.slice(i)+"]":s)+":"+this._port;},
+"equals(Ljava/lang/Object;)Z"(o){
+if(!isA(o,ISA)||(o._port|0)!==(this._port|0))return 0;
+const a=settle(this),b=settle(o);
+return B(a===null?b===null&&this._host.toLowerCase()===o._host.toLowerCase():b!==null&&same(a,b));},
+"hashCode()I"(){const d=settle(this);return((d===null?javaStringHashCode(this._host.toLowerCase()):hash(d))+(this._port|0))|0;}},
+staticMethods:{"createUnresolved(Ljava/lang/String;I)Ljava/net/InetSocketAddress;"(host,port){
+if(host==null)throw iae("hostname can't be null");
+const a={__cls:ISA};
+init(a,str(host),null,ckPort(port|0));
+return a;}}});
+more(JT+"SocketAddress",{methods:{"<init>()V"(){}}});
+if(nat(JT+"DatagramSocket"))for(const c of[JT+"DatagramSocket",JT+"MulticastSocket"])more(c,{methods:{"getLocalAddress()Ljava/net/InetAddress;"(){return this._closed?null:wildcard();},
+"getLocalSocketAddress()Ljava/net/SocketAddress;"(){return this._closed?null:make(ISA,"(I)V",[this._lport|0]);}}});
+more(JT+"Inet6Address",{methods:{"getScopedInterface()Ljava/net/NetworkInterface;"(){return null;}}});}
+iface(JT+"ProtocolFamily",{"name()Ljava/lang/String;":null});
+enumOf(JT+"StandardProtocolFamily",["INET","INET6","UNIX"],{interfaces:[JT+"ProtocolFamily"]});
+own(JT+"PasswordAuthentication",{methods:{
+"<init>(Ljava/lang/String;[C)V"(u,p){need(p,"Cannot invoke \"[C.clone()\" because \"password\" is null");this._user=u;this._pass=p.slice();this._pass.__cls="[C";this._pass.__elemType="C";},
+"getUserName()Ljava/lang/String;"(){return this._user;},
+"getPassword()[C"(){return this._pass;}}});
+{
+// Nothing asks for a login here: there is no connection that could answer 401.
+const A=JT+"Authenticator",TYPE=A+"$RequestorType",types=enumOf(TYPE,["PROXY","SERVER"]);
+let current=null;
+const field=(n,k)=>({["get"+n](){return this[k]===undefined?null:this[k];}})["get"+n];
+own(A,{methods:{
+"<init>()V"(){},
+"getPasswordAuthentication()Ljava/net/PasswordAuthentication;"(){return null;},
+"requestPasswordAuthenticationInstance(Ljava/lang/String;Ljava/net/InetAddress;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/net/URL;Ljava/net/Authenticator$RequestorType;)Ljava/net/PasswordAuthentication;"(host,addr,port,protocol,prompt,scheme,url,type){
+this._rhost=host;this._raddr=addr;this._rport=port|0;this._rproto=protocol;this._rprompt=prompt;this._rscheme=scheme;this._rurl=url;this._rtype=type;
+return iv(this,"getPasswordAuthentication","()Ljava/net/PasswordAuthentication;");},
+"getRequestingHost()Ljava/lang/String;":field("RequestingHost","_rhost"),"getRequestingSite()Ljava/net/InetAddress;":field("RequestingSite","_raddr"),
+"getRequestingPort()I"(){return this._rport|0;},"getRequestingProtocol()Ljava/lang/String;":field("RequestingProtocol","_rproto"),
+"getRequestingPrompt()Ljava/lang/String;":field("RequestingPrompt","_rprompt"),"getRequestingScheme()Ljava/lang/String;":field("RequestingScheme","_rscheme"),
+"getRequestingURL()Ljava/net/URL;":field("RequestingURL","_rurl"),"getRequestorType()Ljava/net/Authenticator$RequestorType;"(){return this._rtype||types.SERVER;}},
+staticMethods:{"setDefault(Ljava/net/Authenticator;)V"(a){current=a===undefined?null:a;},"getDefault()Ljava/net/Authenticator;"(){return current;}}});}
+// A page knows no network cards; the loopback one is always there.
+lazy([JT+"NetworkInterface"],()=>{
+const NI=JT+"NetworkInterface",lo={__cls:NI},addr=()=>is(INA,"getLoopbackAddress","()L"+INA+";");
+const en=l=>is(JU+"Collections","enumeration","(Ljava/util/Collection;)Ljava/util/Enumeration;",[listOf(l)]),st=l=>is(JU+"Arrays","stream","(["+LO+")Ljava/util/stream/Stream;",[objs(OBJ,l)]);
+own(NI,{methods:{
+"getName()Ljava/lang/String;"(){return"lo";},"getDisplayName()Ljava/lang/String;"(){return"lo";},"getIndex()I"(){return 1;},
+"getInetAddresses()Ljava/util/Enumeration;"(){return en([addr()]);},"inetAddresses()Ljava/util/stream/Stream;"(){return st([addr()]);},
+"getInterfaceAddresses()Ljava/util/List;"(){return listOf([]);},"getSubInterfaces()Ljava/util/Enumeration;"(){return en([]);},"subInterfaces()Ljava/util/stream/Stream;"(){return st([]);},"getParent()Ljava/net/NetworkInterface;"(){return null;},
+"isUp()Z"(){return 1;},"isLoopback()Z"(){return 1;},"isPointToPoint()Z"(){return 0;},"isVirtual()Z"(){return 0;},"supportsMulticast()Z"(){return 0;},
+"getHardwareAddress()[B"(){return null;},"getMTU()I"(){return 65536;},"equals(Ljava/lang/Object;)Z"(o){return B(o===this);},"hashCode()I"(){return 3459;},"toString()Ljava/lang/String;"(){return"name:lo (lo)";}},
+staticMethods:{
+"getNetworkInterfaces()Ljava/util/Enumeration;"(){return en([lo]);},"networkInterfaces()Ljava/util/stream/Stream;"(){return st([lo]);},
+"getByName(Ljava/lang/String;)Ljava/net/NetworkInterface;"(n){return str(need(n))==="lo"?lo:null;},"getByIndex(I)Ljava/net/NetworkInterface;"(i){if((i|0)<0)throw iae("Interface index can't be negative");return(i|0)===1?lo:null;},
+"getByInetAddress(Ljava/net/InetAddress;)Ljava/net/NetworkInterface;"(a){return iv(need(a),"isLoopbackAddress","()Z")?lo:null;}}});});
+
+// ---- URLs. The stand-in's own way to open one stays: it holds the guard, the jars and the files.
+{
+const oldU=nat(URLC).methods,open0=oldU["openConnection()Ljava/net/URLConnection;"],stream0=oldU["openStream()Ljava/io/InputStream;"];
+// "memory" is this runtime's own, for files in jars
+const KNOWN={http:80,https:443,ftp:21,file:-1,jar:-1,jrt:-1,jmod:-1,mailto:-1,memory:-1};
+let factory=null;
+const made=new Map();
+const handlerOf=p=>{
+if(factory!==null){
+if(!made.has(p))made.set(p,ii(factory,JT+"URLStreamHandlerFactory","createURLStreamHandler","("+LS+")L"+HANDLER+";",[p]));
+if(made.get(p)!==null)return made.get(p);}
+return null;};
+const bad=m=>ex(MUE,m);
+// u: {p protocol, a authority, i user info, h host, n port, f path, q query, r ref}
+const form=u=>u.p+":"+(u.a?"//"+u.a:"")+(u.f||"")+(u.q!=null?"?"+u.q:"")+(u.r!=null?"#"+u.r:"");
+const store=(o,u,handler)=>{
+o._protocol=u.p;o._host=u.h||"";o._port=u.n;o._path=u.f||"";o._query=u.q==null?null:u.q;o._ref=u.r==null?null:u.r;
+o._auth=u.a==null?null:u.a;o._info=u.i==null?null:u.i;o._raw=form(u);o._handler=handler||null;};
+const load=o=>{
+if(o._auth===undefined){
+const s=o._raw||o._url||"",m=/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(s);
+o._auth=m&&o._protocol!=="jar"?m[1]:null;
+o._info=o._auth!==null&&o._auth.includes("@")?o._auth.slice(0,o._auth.indexOf("@")):null;}
+return{p:o._protocol||"",a:o._auth,i:o._info,h:o._host||"",n:o._port===undefined?-1:o._port|0,f:o._path||"",q:o._query,r:o._ref};};
+const number=s=>{if(!/^[+-]?\d+$/.test(s)||Math.abs(+s)>2147483647)throw ex(JL+"NumberFormatException","For input string: \""+s+"\"");return+s;};
+const tidy=f=>{
+let i;
+while((i=f.indexOf("/./"))>=0)f=f.slice(0,i)+f.slice(i+2);
+for(i=0;(i=f.indexOf("/../",i))>=0;){
+const k=i>0?f.lastIndexOf("/",i-1):-1;
+if(k>=0&&f.indexOf("/../",k)!==k){f=f.slice(0,k)+f.slice(i+3);i=0;}else i+=3;}
+while(f.endsWith("/..")){
+const e=f.length-3,k=e>0?f.lastIndexOf("/",e-1):-1;
+if(k<0)break;
+f=f.slice(0,k+1);}
+if(f.startsWith("./")&&f.length>2)f=f.slice(2);
+return f.endsWith("/.")?f.slice(0,-1):f;};
+const parseJar=(u,s)=>{
+const at=s.indexOf("#");
+if(at>=0){u.r=s.slice(at+1);s=s.slice(0,at);}
+if(/^[a-z][a-z0-9+.-]*:/i.test(s)){
+if(!s.includes("!/")){
+if(!s.startsWith("memory:"))throw bad("no !/ in spec");
+}
+}else{
+const c=u.f,bang=c.lastIndexOf("!/");
+if(s.startsWith("/")){
+if(bang<0)throw bad("no !/ in context URL");
+s=c.slice(0,bang+1)+s;
+}else{
+if(!c.endsWith("/")&&c.lastIndexOf("/")<0)throw bad("no !/ in context URL");
+s=c.slice(0,c.lastIndexOf("/")+1)+s;}
+const b2=s.lastIndexOf("!/");
+if(b2>=0)s=s.slice(0,b2+1)+tidy(s.slice(b2+1));}
+u.f=s;u.q=null;};
+const parse=(u,s)=>{
+let t=s;
+const at=t.indexOf("#");
+if(at>=0){u.r=t.slice(at+1);t=t.slice(0,at);}
+let onlyQuery=false;
+const k=t.indexOf("?");
+if(k>=0){onlyQuery=k===0;u.q=t.slice(k+1);t=t.slice(0,k);}
+if(t.startsWith("//")&&!t.startsWith("////")){
+t=t.slice(2);
+const e=t.indexOf("/"),a=e<0?t:t.slice(0,e);
+t=e<0?"":t.slice(e);
+u.a=a;u.i=null;
+let h=a;
+const c=a.indexOf("@");
+if(c>=0){if(c!==a.lastIndexOf("@"))h="";else{u.i=a.slice(0,c);h=a.slice(c+1);}}
+u.n=-1;
+if(h.startsWith("[")){
+const z=h.indexOf("]");
+if(z<=2||z+1<h.length&&h[z+1]!==":")throw iae("Invalid authority field: "+a);
+if(z+2<h.length)u.n=number(h.slice(z+2));
+h=h.slice(0,z+1);
+}else if(h.includes(":")){
+const z=h.indexOf(":");
+if(z+1<h.length)u.n=number(h.slice(z+1));
+h=h.slice(0,z);}
+if(u.n<-1)throw iae("Invalid port number :"+u.n);
+u.h=h;
+if(a.length>0)u.f="";}
+if(t.length>0){
+if(t[0]==="/")u.f=t;
+else if(u.f){
+const c=u.f.lastIndexOf("/");
+u.f=(c<0&&u.a!=null?"/":u.f.slice(0,c+1))+t;
+}else u.f=(u.a!=null?"/":"")+t;
+}else if(onlyQuery&&u.f!=null){
+const c=u.f.lastIndexOf("/");
+u.f=u.f.slice(0,c<0?0:c)+"/";}
+u.f=tidy(u.f||"");};
+const build=(self,context,spec,handler)=>{
+if(spec==null)throw bad("Cannot invoke \"String.length()\" because \"spec\" is null");
+const original=str(spec);
+let s=original.replace(/^[\0- ]+|[\0- ]+$/g,""),proto=null;
+if(/^url:/i.test(s))s=s.slice(4);
+const m=/^([^/:#]*):/.exec(s);
+if(m&&/^[a-z][a-z0-9.+-]*$/i.test(m[1])){proto=m[1].toLowerCase();s=s.slice(m[0].length);}
+let u={p:proto,a:null,i:null,h:"",n:-1,f:"",q:null,r:null};
+if(context!=null){
+const c=load(context);
+if(proto===null||proto===c.p){
+if(handler==null)handler=context._handler||null;
+if(proto===null||c.f.startsWith("/")){
+u={...c,q:null,r:null};
+if(s===""||s[0]==="#"){u.q=c.q;if(s==="")u.r=c.r;}}}}
+if(u.p===null)throw bad("no protocol: "+original);
+if(handler==null){
+handler=handlerOf(u.p);
+if(handler===null&&!_HOP.call(KNOWN,u.p))throw bad("unknown protocol: "+u.p);}
+try{
+if(u.p==="jar")parseJar(u,s);
+else if(handler!=null&&handler.__cls!==HANDLER&&rt.definedClasses.has(handler.__cls)){
+// The handler may parse for itself, and then says setURL.
+store(self,u,handler);
+iv(handler,"parseURL","(Ljava/net/URL;"+LS+"II)V",[self,s,0,s.indexOf("#")<0?s.length:s.indexOf("#")]);
+if(s.indexOf("#")>=0){self._ref=s.slice(s.indexOf("#")+1);self._raw=form(load(self));}
+return;
+}else parse(u,s);
+}catch(e){
+if(isA(e,MUE)||!isA(e,JL+"Exception"))throw e;
+const x=bad(e.detailMessage);
+x.cause=e;
+throw x;}
+store(self,u,handler);};
+const fromParts=(self,proto,host,port,file,handler)=>{
+const p=str(need(proto)).toLowerCase();
+let h=str(host),f=str(file),r=null,q=null,a=null;
+if(h!==null){
+if(h.includes(":")&&!h.startsWith("["))h="["+h+"]";
+if(port<-1)throw bad("Invalid port number :"+port);
+a=port===-1?h:h+":"+port;}
+need(f);
+const at=f.indexOf("#");
+if(at>=0){r=f.slice(at+1);f=f.slice(0,at);}
+const k=f.lastIndexOf("?");
+if(k>=0){q=f.slice(k+1);f=f.slice(0,k);}
+if(handler==null){handler=handlerOf(p);if(handler===null&&!_HOP.call(KNOWN,p))throw bad("unknown protocol: "+p);}
+store(self,{p,a,i:null,h:h===null?"":h,n:port,f,q,r},handler);};
+const defPort=o=>o._handler?iv(o._handler,"getDefaultPort","()I")|0:_HOP.call(KNOWN,o._protocol)?KNOWN[o._protocol]:-1;
+const sameFile=(a,b)=>{
+const x=load(a),y=load(b),port=(o,u)=>u.n!==-1?u.n:defPort(o);
+return x.p===y.p&&x.f===y.f&&(x.q==null?null:x.q)===(y.q==null?null:y.q)&&port(a,x)===port(b,y)&&x.h.toLowerCase()===y.h.toLowerCase();};
+const urlHash=o=>{
+const u=load(o),p=u.n!==-1?u.n:defPort(o);
+return(javaStringHashCode(u.p)+javaStringHashCode(u.h.toLowerCase())+javaStringHashCode(u.f+(u.q!=null?"?"+u.q:""))+p+(u.r==null?0:javaStringHashCode(u.r)))|0;};
+const connect=(u,proxy)=>{
+if(u._handler){
+const c=proxy?iv(u._handler,"openConnection","(Ljava/net/URL;Ljava/net/Proxy;)Ljava/net/URLConnection;",[u,proxy]):iv(u._handler,"openConnection","(Ljava/net/URL;)Ljava/net/URLConnection;",[u]);
+return c;}
+const c=open0.call(u);
+if(c&&c.__cls===HUC&&u._protocol==="https")c.__cls=SUC;
+return c;};
+more(URLC,{interfaces:[JI+"Serializable"],methods:{
+"<init>(Ljava/lang/String;)V"(s){build(this,null,s,null);},
+"<init>(Ljava/net/URL;Ljava/lang/String;)V"(c,s){build(this,c,s,null);},
+"<init>(Ljava/net/URL;Ljava/lang/String;Ljava/net/URLStreamHandler;)V"(c,s,h){build(this,c,s,h);},
+"<init>(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)V"(p,h,n,f){fromParts(this,p,h,n|0,f,null);},
+"<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"(p,h,f){fromParts(this,p,h,-1,f,null);},
+"<init>(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/net/URLStreamHandler;)V"(p,h,n,f,x){fromParts(this,p,h,n|0,f,x);},
+"getAuthority()Ljava/lang/String;"(){const a=load(this).a;return a==null?null:a;},
+"getUserInfo()Ljava/lang/String;"(){const a=load(this).i;return a==null?null:a;},
+"getDefaultPort()I"(){return defPort(this);},
+"getQuery()Ljava/lang/String;"(){return this._query==null?null:this._query;},
+"getRef()Ljava/lang/String;"(){return this._ref==null?null:this._ref;},
+"sameFile(Ljava/net/URL;)Z"(o){return B(sameFile(this,need(o)));},
+"equals(Ljava/lang/Object;)Z"(o){return B(o===this||isA(o,URLC)&&sameFile(this,o)&&(this._ref==null?null:this._ref)===(o._ref==null?null:o._ref));},
+"hashCode()I"(){return urlHash(this);},
+"openConnection()Ljava/net/URLConnection;"(){return connect(this,null);},
+"openConnection(Ljava/net/Proxy;)Ljava/net/URLConnection;"(p){if(p==null)throw iae("proxy can not be null");return connect(this,this._handler?p:null);},
+"openStream()Ljava/io/InputStream;"(){return this._handler?iv(connect(this,null),"getInputStream","()Ljava/io/InputStream;"):stream0.call(this);},
+"getContent()Ljava/lang/Object;"(){return iv(connect(this,null),"getContent","()"+LO);}},
+staticMethods:{
+"of(Ljava/net/URI;Ljava/net/URLStreamHandler;)Ljava/net/URL;"(uri,h){
+need(uri,"Cannot invoke \"java.net.URI.isAbsolute()\" because \"uri\" is null");
+if(!iv(uri,"isAbsolute","()Z"))throw iae("URI is not absolute");
+return make(URLC,"(Ljava/net/URL;"+LS+"L"+HANDLER+";)V",[null,show(uri),h]);},
+"setURLStreamHandlerFactory(Ljava/net/URLStreamHandlerFactory;)V"(f){if(factory!==null)throw ex(JL+"Error","factory already defined");factory=f==null?null:f;made.clear();}}});
+if(!nat(JT+"URLStreamHandlerFactory"))iface(JT+"URLStreamHandlerFactory",{"createURLStreamHandler(Ljava/lang/String;)Ljava/net/URLStreamHandler;":null});
+more(HANDLER,{methods:{
+"<init>()V"(){},
+"openConnection(Ljava/net/URL;Ljava/net/Proxy;)Ljava/net/URLConnection;"(){throw uoe("Method not implemented.");},
+"parseURL(Ljava/net/URL;Ljava/lang/String;II)V"(u,s,from,to){const p=load(u);parse(p,str(s).slice(from|0,to|0));iv(this,"setURL","(Ljava/net/URL;"+LS+LS+"I"+LS+LS+LS+LS+LS+")V",[u,p.p,p.h,p.n,p.a,p.i,p.f,p.q,p.r]);},
+"setURL(Ljava/net/URL;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"(u,p,h,n,a,i,f,q,r){store(u,{p:str(p),h:str(h),n:n|0,a:str(a),i:str(i),f:str(f),q:str(q),r:str(r)},this);},
+"getDefaultPort()I"(){return-1;},
+"equals(Ljava/net/URL;Ljava/net/URL;)Z"(a,b){return B(sameFile(a,b)&&a._ref===b._ref);},
+"sameFile(Ljava/net/URL;Ljava/net/URL;)Z"(a,b){return B(sameFile(a,b));},
+"hashCode(Ljava/net/URL;)I"(u){return urlHash(u);},
+"toExternalForm(Ljava/net/URL;)Ljava/lang/String;"(u){return form(load(u));}}});
+
+// Connections keep what was set on them. A request is a list of [name, values], names without regard to case.
+const requests=c=>{
+if(c._req===undefined){
+c._req=[];
+if(c._headers)for(const k in c._headers)c._req.push([k,[c._headers[k]]]);}
+return c._req;};
+const find=(c,k)=>requests(c).find(e=>e[0].toLowerCase()===k.toLowerCase());
+const setReq=(c,k,v,add)=>{
+need(k,"key is null");
+if(c._connected)throw ise("Already connected");
+const key=str(k),val=str(v),e=find(c,key);
+if(!e)c._req.push([key,[val]]);
+else if(add)e[1].push(val);
+else e[1][e[1].length-1]=val;
+if(!c._headers)c._headers=Object.create(null);
+c._headers[key]=val;};
+// The answer's headers, as [name, value]; the status line has no name.
+const answer=c=>{
+const h=[];
+if(isA(c,HUC))h.push([null,"HTTP/1.1 "+(iv(c,"getResponseCode","()I")|0)+" "+str(iv(c,"getResponseMessage","()"+LS))]);
+if(c._responseHeaders)for(const k of _OK(c._responseHeaders))h.push([k,c._responseHeaders[k]]);
+return h;};
+const grouped=l=>{
+const m=make(JU+"LinkedHashMap"),seen=new Map();
+for(const[k,v]of l){if(!seen.has(k))seen.set(k,[]);seen.get(k).push(...(_IA(v)?v:[v]));}
+for(const[k,v]of seen)put(m,k,fixed(listOf(v)));
+return fixedMap(m);};
+const header=(c,k)=>iv(c,"getHeaderField","("+LS+")"+LS,[k]);
+const date=(c,k,d)=>iv(c,"getHeaderFieldDate","("+LS+"J)J",[k,d]);
+const flag=(key,dflt,name)=>({
+["get"+name+"()Z"](){return B(this[key]===undefined?dflt:this[key]);},
+["set"+name+"(Z)V"](v){if(this._connected)throw ise("Already connected");this[key]=!!v;}});
+const wait=(key,name)=>({
+["get"+name+"()I"](){return this[key]|0;},
+["set"+name+"(I)V"](v){if((v|0)<0)throw iae("timeouts can't be negative");this[key]=v|0;}});
+const conn={
+...flag("_doIn",true,"DoInput"),...flag("_doOut",false,"DoOutput"),...flag("_ask",false,"AllowUserInteraction"),...flag("_caches",true,"UseCaches"),
+...wait("_connectTimeout","ConnectTimeout"),...wait("_readTimeout","ReadTimeout"),
+"getIfModifiedSince()J"(){return big(this._since||0n);},
+"setIfModifiedSince(J)V"(v){if(this._connected)throw ise("Already connected");this._since=big(v);},
+"setRequestProperty(Ljava/lang/String;Ljava/lang/String;)V"(k,v){setReq(this,k,v,false);},
+"addRequestProperty(Ljava/lang/String;Ljava/lang/String;)V"(k,v){setReq(this,k,v,true);},
+"getRequestProperty(Ljava/lang/String;)Ljava/lang/String;"(k){if(this._connected)throw ise("Already connected");if(k==null)return null;const e=find(this,str(k));return e?e[1][e[1].length-1]:null;},
+"getRequestProperties()Ljava/util/Map;"(){if(this._connected)throw ise("Already connected");return grouped(requests(this));},
+"getHeaderField(I)Ljava/lang/String;"(n){const e=answer(this)[n|0];return e?_IA(e[1])?e[1][e[1].length-1]:str(e[1]):null;},
+"getHeaderFieldKey(I)Ljava/lang/String;"(n){const e=answer(this)[n|0];return e?e[0]:null;},
+"getHeaderFields()Ljava/util/Map;"(){return grouped(answer(this));},
+"getHeaderFieldInt(Ljava/lang/String;I)I"(k,d){const v=header(this,k);return v!=null&&/^[+-]?\d+$/.test(v)&&Math.abs(+v)<=2147483647?+v|0:d|0;},
+"getHeaderFieldLong(Ljava/lang/String;J)J"(k,d){const v=header(this,k);return v!=null&&/^[+-]?\d+$/.test(v)?BigInt.asIntN(64,BigInt(v.replace("+",""))):big(d);},
+"getHeaderFieldDate(Ljava/lang/String;J)J"(k,d){const v=header(this,k),t=v==null?NaN:Date.parse(v);return Number.isNaN(t)?big(d):BigInt(t);},
+"getDate()J"(){return date(this,"date",0n);},"getExpiration()J"(){return date(this,"expires",0n);},"getLastModified()J"(){return date(this,"last-modified",0n);},
+"getContent()Ljava/lang/Object;"(){return iv(this,"getInputStream","()Ljava/io/InputStream;");},
+"getContent([Ljava/lang/Class;)Ljava/lang/Object;"(cs){const o=iv(this,"getInputStream","()Ljava/io/InputStream;");for(let i=0;i<cs.length;i++)if(iv(cs[i],"isInstance","("+LO+")Z",[o]))return o;return null;},
+"getPermission()Ljava/security/Permission;"(){return make("java/security/AllPermission");},
+"toString()Ljava/lang/String;"(){return show(iv(this,"getClass","()Ljava/lang/Class;")).replace(/^class /,"")+":"+show(this._url);},
+// ready when a mod's own connection class reads them
+};
+let defaultCaches=true;
+const caches={"getDefaultUseCaches()Z"(){return B(defaultCaches);},"setDefaultUseCaches(Z)V"(v){defaultCaches=!!v;}};
+more(UC,{methods:{...conn,...caches},fields:{
+url:{get(){return this._url===undefined?null:this._url;},set(v){this._url=v;}},connected:{get(){return B(this._connected);},set(v){this._connected=!!v;}},
+doInput:{get(){return B(this._doIn===undefined||this._doIn);},set(v){this._doIn=!!v;}},doOutput:{get(){return B(this._doOut);},set(v){this._doOut=!!v;}},
+useCaches:{get(){return B(this._caches===undefined||this._caches);},set(v){this._caches=!!v;}},allowUserInteraction:{get(){return B(this._ask);},set(v){this._ask=!!v;}},
+ifModifiedSince:{get(){return big(this._since||0n);},set(v){this._since=big(v);}}},
+fieldDescriptors:{url:"Ljava/net/URL;",connected:"Z",doInput:"Z",doOutput:"Z",useCaches:"Z",allowUserInteraction:"Z",ifModifiedSince:"J"}});
+let follow=true;
+const METHODS=["GET","POST","HEAD","OPTIONS","PUT","DELETE","TRACE"];
+more(HUC,{methods:{...conn,
+"<init>(Ljava/net/URL;)V"(u){rt.invokeSpecial(this,UC,"<init>","(Ljava/net/URL;)V",[u]);},
+"setRequestMethod(Ljava/lang/String;)V"(m){if(this._connected)throw ex(JT+"ProtocolException","Can't reset method: already connected");const s=str(need(m));if(!METHODS.includes(s))throw ex(JT+"ProtocolException","Invalid HTTP method: "+s);this._method=s;},
+"setFixedLengthStreamingMode(I)V"(n){if(this._connected)throw ise("Already connected");if(this._chunk)throw ise("Chunked encoding streaming mode set");if((n|0)<0)throw iae("invalid content length");this._fixed=true;},
+"setFixedLengthStreamingMode(J)V"(n){if(this._connected)throw ise("Already connected");if(this._chunk)throw ise("Chunked encoding streaming mode set");if(big(n)<0n)throw iae("invalid content length");this._fixed=true;},
+"setChunkedStreamingMode(I)V"(){if(this._connected)throw ise("Can't set streaming mode: already connected");if(this._fixed)throw ise("Fixed length streaming mode set");this._chunk=true;},
+"getInstanceFollowRedirects()Z"(){return B(this._follow===undefined?follow:this._follow);},"setInstanceFollowRedirects(Z)V"(v){this._follow=!!v;},
+"usingProxy()Z"(){return 0;}},
+staticMethods:{"getFollowRedirects()Z"(){return B(follow);},"setFollowRedirects(Z)V"(v){follow=!!v;}}});
+if(nat(JT+"JarURLConnection"))more(JT+"JarURLConnection",{methods:{...conn}});
+const HV="javax/net/ssl/HostnameVerifier",SF="javax/net/ssl/SSLSocketFactory",notOpen=()=>ise("connection not yet open");
+// The verifier of java.base refuses every name; https checks the certificate itself.
+let verifier={__cls:HV,__interfaces:[HV],__samName:"verify",__jsCallable:()=>0,["verify("+LS+"Ljavax/net/ssl/SSLSession;)Z"]:()=>0,verify:()=>0},sockets=null;
+const defSockets=()=>sockets||(sockets=is(SF,"getDefault","()Ljavax/net/SocketFactory;"));
+own(SUC,{superName:HUC,methods:{
+"<init>(Ljava/net/URL;)V"(u){rt.invokeSpecial(this,HUC,"<init>","(Ljava/net/URL;)V",[u]);},
+["getHostnameVerifier()L"+HV+";"](){return this._verifier||verifier;},["setHostnameVerifier(L"+HV+";)V"](v){if(v==null)throw iae("no HostnameVerifier specified");this._verifier=v;},
+["getSSLSocketFactory()L"+SF+";"](){return this._sockets||defSockets();},["setSSLSocketFactory(L"+SF+";)V"](f){if(f==null)throw iae("no SSLSocketFactory specified");this._sockets=f;},
+"getCipherSuite()Ljava/lang/String;"(){throw notOpen();},"getServerCertificates()[Ljava/security/cert/Certificate;"(){throw notOpen();},"getLocalCertificates()[Ljava/security/cert/Certificate;"(){throw notOpen();},
+"getPeerPrincipal()Ljava/security/Principal;"(){throw notOpen();},"getLocalPrincipal()Ljava/security/Principal;"(){throw notOpen();},"getSSLSession()Ljava/util/Optional;"(){throw notOpen();}},
+staticMethods:{
+["getDefaultHostnameVerifier()L"+HV+";"](){return verifier;},["setDefaultHostnameVerifier(L"+HV+";)V"](v){if(v==null)throw iae("no default HostnameVerifier specified");verifier=v;},
+["getDefaultSSLSocketFactory()L"+SF+";"](){return defSockets();},["setDefaultSSLSocketFactory(L"+SF+";)V"](f){if(f==null)throw iae("no default SSLSocketFactory specified");sockets=f;}}});}
+// ---- files
+const FC=JN+"channels/FileChannel",FL=JN+"channels/FileLock",RAF=JI+"RandomAccessFile",FDC=JI+"FileDescriptor",NF=JN+"file/",ATT=NF+"attribute/",FILES=NF+"Files";
+const BUF="Ljava/nio/ByteBuffer;",PATH="Ljava/nio/file/Path;",LINKS="[Ljava/nio/file/LinkOption;",CHX=JN+"channels/",CCE=CHX+"ClosedChannelException";
+const fs=()=>{const b=getBridge();return b?b.fs:null;},io=()=>J.io();
+const fits=(v,m)=>{const n=Number(big(v));if(n<0)throw iae(m);return n;};
+// One record for every open file, whoever has it open. Bytes added at the end go to the store at once; other changes go
+// when the file is forced or closed, or at the latest when the code that made them has returned.
+const openFiles=new Map();
+class OpenFile{
+constructor(path,bytes,fixed){this.path=path;this.busy=false;this.b=bytes;this.n=bytes.length;this.fixed=fixed;this.users=0;this.dirty=false;this.timer=false;this.maps=[];this.locks=[];this.mark();}
+mark(){if(!this.fixed){this.seen=fs().modified(this.path);this.count=fs().changes(this.path);}}
+/** Takes in what somebody wrote to the file another way. */
+look(){
+if(this.fixed)return this;
+this.join();
+if(this.dirty)return this;
+const f=fs(),n=f.size(this.path);
+if(n>=0&&(n!==this.n||f.changes(this.path)!==this.count||f.modified(this.path)!==this.seen)){
+this.b=f.readBytes(this.path)||new Uint8Array(0);this.n=this.b.length;this.mark();}
+return this;}
+join(){for(const m of this.maps)if(m.dirty){m.dirty=false;this.room(m.at+m.u.length);this.b.set(m.u,m.at);this.dirty=true;}}
+room(n){
+if(n>this.b.length){const b=new Uint8Array(Math.max(n,this.b.length*2,256));b.set(this.b.subarray(0,this.n));this.b=b;}
+if(n>this.n){this.b.fill(0,this.n,n);this.n=n;}}
+write(at,u){
+if(u.length===0)return;
+const old=this.n,atEnd=at===old&&!this.dirty;
+this.room(at+u.length);
+this.b.set(u,at);
+if(atEnd&&fs().writeBytes(this.path,u,true))this.mark();
+else this.later();}
+cut(n){if(n<this.n){this.n=n;this.later();}else if(n>this.n){this.room(n);this.later();}}
+later(){
+this.dirty=true;
+if(this.timer)return;
+this.timer=true;
+const run=()=>{this.timer=false;this.flush();};
+if(typeof setTimeout==="function")setTimeout(run,0);else queueMicrotask(run);}
+flush(){
+this.join();
+if(!this.dirty||this.fixed)return;
+this.dirty=false;
+fs().writeBytes(this.path,this.b.subarray(0,this.n),false);
+this.mark();}
+release(){this.users--;this.flush();if(this.users<=0&&openFiles.get(this.path)===this)openFiles.delete(this.path);}}
+const openFile=(path,bytes)=>{
+fs().onRead=settled;
+let f=bytes?null:openFiles.get(path);
+if(!f){
+f=new OpenFile(path,bytes||fs().readBytes(path)||new Uint8Array(0),!!bytes);
+if(!bytes)openFiles.set(path,f);}
+f.users++;
+return f;};
+
+const settled=path=>{const f=openFiles.get(path);if(f&&(f.dirty||f.maps.length)&&!f.busy){f.busy=true;try{f.flush();}finally{f.busy=false;}}};
+
+// A channel keeps its place in {pos}, which it shares with the stream or RandomAccessFile it came from.
+const chFile=c=>{
+if(c._closed)throw ex(CCE);
+if(c._of===undefined){c._of=openFile(c._path,c._ro);c._at={pos:c._pos|0};}
+return c._of.look();};
+const canRead=c=>{chFile(c);if(c._read===false)throw ex(CHX+"NonReadableChannelException");};
+const canWrite=c=>{chFile(c);if(c._write===false)throw ex(CHX+"NonWritableChannelException");};
+const channelOf=(owner,file,at,read,write,append)=>{file.users++;return{__cls:FC,_path:file.path,_of:file,_at:at,_read:read,_write:write,_append:!!append,_closed:false,_owner:owner};};
+const readAt=(c,bb,at)=>{
+const f=c._of,room=iv(need(bb),"remaining","()I")|0;
+if(iv(bb,"isReadOnly","()Z"))throw iae("Read-only buffer");
+if(room===0)return 0;
+if(at>=f.n)return -1;
+const n=Math.min(room,f.n-at);
+rt._buffers.fill(bb,f.b.subarray(at,at+n));
+return n;};
+const writeAt=(c,bb,at)=>{const u=rt._buffers.drain(need(bb));c._of.write(at,u);return u.length;};
+const spread=(a,from,n)=>{need(a);if((from|n)<0||n>a.length-from)throw ex(JL+"IndexOutOfBoundsException","Range ["+from+", "+from+" + "+n+") out of bounds for length "+a.length);return Array.prototype.slice.call(a,from,from+n);};
+const WBC=CHX+"WritableByteChannel",RBC=CHX+"ReadableByteChannel";
+const isOpen=c=>!!ii(c,CHX+"Channel","isOpen","()Z");
+const lockAt=(c,at,size,shared)=>{
+chFile(c);
+if(shared&&c._read===false)throw ex(CHX+"NonReadableChannelException");
+if(!shared&&c._write===false)throw ex(CHX+"NonWritableChannelException");
+const p=big(at),n=big(size);
+if(p<0n)throw iae("Negative position");
+if(n<0n)throw iae("Negative size");
+if(p+n>0x7fffffffffffffffn)throw iae("Position + size overflow");
+const l=c._of.locks;
+// This page is one JVM, and there is no other program to lose the lock to.
+if(l.some(x=>over(x,p,n)))throw ex(CHX+"OverlappingFileLockException");
+const k={__cls:FL,_ch:c,_at:p,_size:n===0n&&p===0n?0x7fffffffffffffffn:n,_shared:!!shared,_released:false};
+l.push(k);
+return k;};
+const over=(x,p,n)=>!(p+n<=x._at||x._at+x._size<=p);
+const unlock=k=>{k._released=true;const l=k._ch._of.locks,i=l.indexOf(k);if(i>=0)l.splice(i,1);};
+own(FL,{interfaces:[JL+"AutoCloseable"],methods:{
+"channel()Ljava/nio/channels/FileChannel;"(){return this._ch;},"acquiredBy()Ljava/nio/channels/Channel;"(){return this._ch;},
+"position()J"(){return this._at;},"size()J"(){return this._size;},"isShared()Z"(){return B(this._shared);},
+"overlaps(JJ)Z"(p,n){return B(big(n)>=0n&&over(this,big(p),big(n)));},
+"isValid()Z"(){return B(!this._released&&!this._ch._closed);},
+"release()V"(){if(this._ch._closed)throw ex(CCE);if(!this._released)unlock(this);},
+"close()V"(){iv(this,"release","()V");},
+"toString()Ljava/lang/String;"(){return"sun.nio.ch.FileLockImpl["+this._at+":"+this._size+" "+(this._shared?"shared":"exclusive")+" "+(iv(this,"isValid","()Z")?"valid":"invalid")+"]";}}});
+const MODE=FC+"$MapMode",modes={};
+for(const n of["READ_ONLY","READ_WRITE","PRIVATE"])modes[n]={__cls:MODE,_mode:n};
+own(MODE,{staticFields:modes,fieldDescriptors:{READ_ONLY:"L"+MODE+";",READ_WRITE:"L"+MODE+";",PRIVATE:"L"+MODE+";"},methods:{"toString()Ljava/lang/String;"(){return this._mode;}}});
+const old=nat(FC).staticMethods,openChannel=old.open||old["open("+PATH+"[Ljava/nio/file/OpenOption;)L"+FC+";"];
+own(FC,{superName:CHX+"spi/AbstractInterruptibleChannel",interfaces:[CHX+"SeekableByteChannel",CHX+"GatheringByteChannel",CHX+"ScatteringByteChannel"],methods:{
+"<init>()V"(){},
+"isOpen()Z"(){return B(!this._closed);},
+"close()V"(){
+if(this._closed)return;
+const f=this._of===undefined?null:this._of,o=this._owner;
+if(f)for(const k of f.locks.slice())if(k._ch===this)unlock(k);
+this._closed=true;
+if(f)f.release();
+if(this._del&&this._ro===undefined)fs().deleteEntry(this._path);
+if(o)iv(o,"close","()V");},
+"size()J"(){return BigInt(chFile(this).n);},
+"position()J"(){chFile(this);return BigInt(this._append?this._of.n:this._at.pos);},
+["position(J)L"+FC+";"](n){chFile(this);this._at.pos=fits(n);return this;},
+["truncate(J)L"+FC+";"](n){const to=fits((chFile(this),n),"Negative size");canWrite(this);if(to<this._of.n)this._of.cut(to);if(this._at.pos>to)this._at.pos=to;return this;},
+"force(Z)V"(){chFile(this).flush();},
+"read(Ljava/nio/ByteBuffer;)I"(b){canRead(this);const n=readAt(this,b,this._at.pos);if(n>0)this._at.pos+=n;return n;},
+"read(Ljava/nio/ByteBuffer;J)I"(b,at){need(b);const p=fits(at,"Negative position");canRead(this);return readAt(this,b,p);},
+"read([Ljava/nio/ByteBuffer;II)J"(a,from,n){
+canRead(this);
+let sum=0;
+for(const b of spread(a,from|0,n|0)){
+if(iv(b,"remaining","()I")===0)continue;
+const k=readAt(this,b,this._at.pos);
+if(k<0)return sum===0?-1n:BigInt(sum);
+sum+=k;this._at.pos+=k;}
+return BigInt(sum);},
+"read([Ljava/nio/ByteBuffer;)J"(a){return iv(this,"read","([Ljava/nio/ByteBuffer;II)J",[a,0,need(a).length]);},
+"write(Ljava/nio/ByteBuffer;)I"(b){canWrite(this);const p=this._append?this._of.n:this._at.pos,n=writeAt(this,b,p);this._at.pos=p+n;return n;},
+"write(Ljava/nio/ByteBuffer;J)I"(b,at){need(b);const p=fits(at,"Negative position");canWrite(this);return writeAt(this,b,this._append?this._of.n:p);},
+"write([Ljava/nio/ByteBuffer;II)J"(a,from,n){canWrite(this);let sum=0;for(const b of spread(a,from|0,n|0))sum+=iv(this,"write","("+BUF+")I",[b]);return BigInt(sum);},
+"write([Ljava/nio/ByteBuffer;)J"(a){return iv(this,"write","([Ljava/nio/ByteBuffer;II)J",[a,0,need(a).length]);},
+"transferTo(JJLjava/nio/channels/WritableByteChannel;)J"(at,count,to){
+chFile(this);
+if(!isOpen(need(to)))throw ex(CCE);
+canRead(this);
+if(to._write===false&&to.__cls===FC)throw ex(CHX+"NonWritableChannelException");
+if(big(at)<0n||big(count)<0n)throw iae();
+const from=Number(big(at)),n=Math.min(Number(big(count)),this._of.n-from);
+if(n<=0)return 0n;
+let done=0;
+while(done<n){
+const b=rt._buffers.over(this._of.b.slice(from+done,from+Math.min(n,done+65536)),false,false,null),k=ii(to,WBC,"write","("+BUF+")I",[b])|0;
+if(k<=0)break;
+done+=k;}
+return BigInt(done);},
+"transferFrom(Ljava/nio/channels/ReadableByteChannel;JJ)J"(src,at,count){
+chFile(this);
+if(!isOpen(need(src)))throw ex(CCE);
+canWrite(this);
+if(big(at)<0n||big(count)<0n)throw iae();
+const from=Number(big(at)),n=Number(big(count));
+let done=0;
+while(done<n){
+const b=rt._buffers.allocate(0,Math.min(65536,n-done)),k=ii(src,RBC,"read","("+BUF+")I",[b])|0;
+if(k<=0)break;
+iv(b,"flip","()"+BUF);
+done+=writeAt(this,b,from+done);}
+return BigInt(done);},
+["map(L"+MODE+";JJ)Ljava/nio/MappedByteBuffer;"](mode,at,size){
+chFile(this);
+need(mode,"Mode is null");
+const from=fits(at,"Negative position"),n=fits(size,"Negative size");
+if(from+n>Number.MAX_SAFE_INTEGER)throw iae("Position + size overflow");
+if(n>2147483647)throw iae("Size exceeds Integer.MAX_VALUE");
+const rw=mode===modes.READ_WRITE;
+if(mode!==modes.READ_ONLY)canWrite(this);
+canRead(this);
+const f=this._of;
+if(from+n>f.n){if(this._write===false)throw ex(IOE,"Channel not open for writing - cannot extend file to required size");f.cut(from+n);}
+const u=f.b.slice(from,from+n),m=rw?{at:from,u,dirty:false}:null;
+if(m)f.maps.push(m);
+let b=rt._buffers.over(u,true,false,m?()=>{if(!m.dirty){m.dirty=true;f.later();}}:null);
+if(mode===modes.READ_ONLY)b=iv(b,"asReadOnlyBuffer","()"+BUF);
+b._mapped=f;
+return b;},
+["tryLock()L"+FL+";"](){return lockAt(this,0n,0x7fffffffffffffffn,false);},["lock()L"+FL+";"](){return lockAt(this,0n,0x7fffffffffffffffn,false);},
+["tryLock(JJZ)L"+FL+";"](p,n,s){return lockAt(this,p,n,!!s);},["lock(JJZ)L"+FL+";"](p,n,s){return lockAt(this,p,n,!!s);}},
+staticMethods:{
+["open("+PATH+"[Ljava/nio/file/OpenOption;)L"+FC+";"](p,o){return openChannel(need(p),o);},
+["open("+PATH+"Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)L"+FC+";"](p,o){return openChannel(need(p),o);}}});
+more(JN+"MappedByteBuffer",{methods:{"force()Ljava/nio/MappedByteBuffer;"(){if(this._mapped)this._mapped.flush();return this;},"force(II)Ljava/nio/MappedByteBuffer;"(){if(this._mapped)this._mapped.flush();return this;}}});
+// Every direct ByteBuffer is one of a mapped file's class on a JVM, and the code above hands out such.
+more(JN+"ByteBuffer",{});
+more(FDC,{methods:{"sync()V"(){if(this._of)this._of.flush();else if(this._valid===false)throw ex(JI+"SyncFailedException","sync failed");},"valid()Z"(){return B(this._valid!==false);}}});
+
+// RandomAccessFile
+const rafOf=r=>{if(r._shut)throw ex(IOE,"Stream Closed");return r._of;};
+const rafW=r=>{const f=rafOf(r);if(!r._rw)throw ex(IOE,"Bad file descriptor");return f;};
+const rafIn=(r,n)=>{const f=rafOf(r),p=r._at.pos;if(p+n>f.n){r._at.pos=Math.max(p,f.n);throw ex(JI+"EOFException");}r._at.pos=p+n;return new DataView(f.b.buffer,f.b.byteOffset+p,n);};
+const rafOut=(r,n,fill)=>{const f=rafW(r),u=new Uint8Array(n);fill(new DataView(u.buffer),u);f.write(r._at.pos,u);r._at.pos+=n;};
+const rafOpen=(r,path,mode)=>{
+const m=str(mode),k=io();
+if(!["r","rw","rws","rwd"].includes(m))throw iae("Illegal mode \""+m+"\" must be one of \"r\", \"rw\", \"rws\", or \"rwd\"");
+need(path);
+const p=k.pathOf(path),rw=m!=="r";
+if(k.isDir(p))throw ex(JI+"FileNotFoundException",p+" (Is a directory)");
+let fixed=null;
+if(!fs().isFile(p)){
+fixed=k.readFile(p);
+if(fixed===null){
+if(!rw)throw ex(JI+"FileNotFoundException",p+" (No such file or directory)");
+fs().writeBytes(p,new Uint8Array(0),false);
+}else if(rw)throw ex(JI+"FileNotFoundException",p+" (Read-only file system)");}
+r._path=p;r._rw=rw;r._shut=false;r._at={pos:0};r._of=openFile(p,fixed);r._of.look();};
+const rafM={
+"<init>(Ljava/io/File;Ljava/lang/String;)V"(f,m){rafOpen(this,f,m);},"<init>(Ljava/lang/String;Ljava/lang/String;)V"(f,m){rafOpen(this,f,m);},
+"getFD()Ljava/io/FileDescriptor;"(){if(!this._fd){this._fd=make(FDC);this._fd._valid=!this._shut;}this._fd._of=this._of;return this._fd;},
+["getChannel()L"+FC+";"](){if(!this._chan){rafOf(this);this._chan=channelOf(this,this._of,this._at,true,this._rw,false);}return this._chan;},
+"seek(J)V"(p){const n=Number(big(p));if(n<0)throw ex(IOE,"Negative seek offset");rafOf(this).look();this._at.pos=n;},
+"getFilePointer()J"(){rafOf(this);return BigInt(this._at.pos);},
+"length()J"(){return BigInt(rafOf(this).look().n);},
+"setLength(J)V"(n){const k=Number(big(n));if(k<0)throw ex(IOE,"Invalid argument");rafW(this).cut(k);if(this._at.pos>k)this._at.pos=k;},
+"close()V"(){if(this._shut)return;this._shut=true;if(this._fd)this._fd._valid=false;if(this._chan&&!this._chan._closed){this._chan._owner=null;iv(this._chan,"close","()V");}this._of.release();},
+"skipBytes(I)I"(n){const f=rafOf(this);if((n|0)<=0)return 0;const k=Math.max(0,Math.min(n|0,f.n-this._at.pos));this._at.pos+=k;return k;},
+"read()I"(){const f=rafOf(this),p=this._at.pos;if(p>=f.n)return -1;this._at.pos=p+1;return f.b[p];},
+"read([B)I"(b){return rafM["read([BII)I"].call(this,b,0,need(b).length);},
+"read([BII)I"(b,off,len){const f=rafOf(this);J.chk(off|0,len|0,need(b).length);if((len|0)===0)return 0;const p=this._at.pos,n=Math.min(len|0,f.n-p);if(n<=0)return -1;for(let i=0;i<n;i++)b[off+i]=(f.b[p+i]<<24)>>24;this._at.pos=p+n;return n;},
+"readFully([B)V"(b){iv(this,"readFully","([BII)V",[b,0,need(b).length]);},
+"readFully([BII)V"(b,off,len){J.chk(off|0,len|0,need(b).length);for(let n=0;n<(len|0);){const k=iv(this,"read","([BII)I",[b,off+n,len-n])|0;if(k<0)throw ex(JI+"EOFException");n+=k;}},
+"readBoolean()Z"(){return B(rafIn(this,1).getUint8(0));},"readByte()B"(){return rafIn(this,1).getInt8(0);},"readUnsignedByte()I"(){return rafIn(this,1).getUint8(0);},
+"readShort()S"(){return rafIn(this,2).getInt16(0);},"readUnsignedShort()I"(){return rafIn(this,2).getUint16(0);},"readChar()C"(){return rafIn(this,2).getUint16(0);},
+"readInt()I"(){return rafIn(this,4).getInt32(0);},"readLong()J"(){return rafIn(this,8).getBigInt64(0);},"readFloat()F"(){return rafIn(this,4).getFloat32(0);},"readDouble()D"(){return rafIn(this,8).getFloat64(0);},
+"readUTF()Ljava/lang/String;"(){return is(JI+"DataInputStream","readUTF","(Ljava/io/DataInput;)"+LS,[this]);},
+"readLine()Ljava/lang/String;"(){
+let s="",any=false;
+for(;;){
+const c=iv(this,"read","()I")|0;
+if(c===-1)return any?s:null;
+any=true;
+if(c===10)return s;
+if(c===13){const p=iv(this,"getFilePointer","()J");if((iv(this,"read","()I")|0)!==10)iv(this,"seek","(J)V",[p]);return s;}
+s+=String.fromCharCode(c);}},
+"write(I)V"(v){rafOut(this,1,d=>d.setUint8(0,v&255));},
+"write([B)V"(b){rafM["write([BII)V"].call(this,b,0,need(b).length);},
+"write([BII)V"(b,off,len){rafW(this);J.chk(off|0,len|0,need(b).length);rafOut(this,len|0,(d,u)=>{for(let i=0;i<u.length;i++)u[i]=b[off+i];});},
+"writeBoolean(Z)V"(v){rafOut(this,1,d=>d.setUint8(0,v?1:0));},"writeByte(I)V"(v){rafOut(this,1,d=>d.setUint8(0,v&255));},"writeShort(I)V"(v){rafOut(this,2,d=>d.setInt16(0,v));},
+"writeChar(I)V"(v){rafOut(this,2,d=>d.setUint16(0,v));},"writeInt(I)V"(v){rafOut(this,4,d=>d.setInt32(0,v));},"writeLong(J)V"(v){rafOut(this,8,d=>d.setBigInt64(0,big(v)));},
+"writeFloat(F)V"(v){rafOut(this,4,d=>d.setFloat32(0,v));},"writeDouble(D)V"(v){rafOut(this,8,d=>d.setFloat64(0,v));},
+"writeBytes(Ljava/lang/String;)V"(s){const t=str(need(s));rafOut(this,t.length,(d,u)=>{for(let i=0;i<u.length;i++)u[i]=t.charCodeAt(i);});},
+"writeChars(Ljava/lang/String;)V"(s){const t=str(need(s));rafOut(this,t.length*2,d=>{for(let i=0;i<t.length;i++)d.setUint16(i*2,t.charCodeAt(i));});},
+"writeUTF(Ljava/lang/String;)V"(s){
+const out=make(JI+"ByteArrayOutputStream");
+iv(make(JI+"DataOutputStream","(Ljava/io/OutputStream;)V",[out]),"writeUTF","("+LS+")V",[s]);
+iv(this,"write","([B)V",[iv(out,"toByteArray","()[B")]);}};
+own(RAF,{interfaces:[JI+"DataOutput",JI+"DataInput",JI+"Closeable"],methods:rafM});
+// Streams read the whole file when they open and keep what is written in _chunks; their channel shares the place in it.
+more(JI+"FileInputStream",{methods:{["getChannel()L"+FC+";"](){
+if(this._shut)return this._chan||(this._chan={__cls:FC,_closed:true});
+if(!this._chan){
+const self=this,f=openFile(this._path||"",fs().isFile(this._path||"")?null:this._bytes||new Uint8Array(0));
+f.users--;
+this._chan=channelOf(this,f,{get pos(){return self._pos|0;},set pos(v){self._pos=v;}},true,false,false);}
+return this._chan;}}});
+more(JI+"FileOutputStream",{methods:{["getChannel()L"+FC+";"](){
+if(this._closed)return this._chan||(this._chan={__cls:FC,_closed:true});
+if(!this._chan){
+const self=this,f=openFile(this._path||"",null);
+f.users--;
+const at={n:f.look().n,
+get pos(){iv(self,"flush","()V");f.look();return self._append?f.n:Math.max(this.n,0);},set pos(v){this.n=v;}};
+// The stream writes at the end of what it has written, and so does its channel unless it was moved.
+this._chan=channelOf(this,f,{get pos(){iv(self,"flush","()V");f.look();return at.moved===undefined?f.n:at.moved;},set pos(v){f.look();at.moved=v===f.n?undefined:v;}},false,true,!!this._append);}
+return this._chan;}}});
+}
+/*jdk-rest-end*/
 /*jvm-buffers-v1*/
 // java.nio's buffers with the rules of the JDK's own classes: which exception comes first and what it says, what a view
 // shares, what keeps its byte order. A buffer has its memory in _mem: {ab, dv, u8, arr, note}. arr is the Java array it
@@ -77095,7 +77854,41 @@ outBy[_JU+"OptionalInt"]=function(v){const p=call(v,"isPresent","()Z");return E.
 outBy[_JU+"OptionalLong"]=function(v){const p=call(v,"isPresent","()Z");return E.x_optionalLong(p,p?big(call(v,"getAsLong","()J")):0n);};
 outBy[_JU+"OptionalDouble"]=function(v){const p=call(v,"isPresent","()Z");return E.x_optionalDouble(p,p?call(v,"getAsDouble","()D"):0);};
 outBy[_JU+"UUID"]=function(v){return keep(v,E.x_uuid(big(call(v,"getMostSignificantBits","()J")),big(call(v,"getLeastSignificantBits","()J"))));};
-outBy["com/mojang/authlib/GameProfile"]=function(v){return keep(v,E.x_profile(ref(call(v,"id","()Ljava/util/UUID;")),str(call(v,"name","()Ljava/lang/String;"))));};
+// The engine's own way to make a profile takes an id and a name. The textures a mod put into one of its own (a player
+// head) go over with the game's codecs, which read them from JSON.
+const PROPERTY="com/mojang/authlib/properties/Property",PROPERTY_MAP=PROPERTY+"Map",_DFU="com/mojang/serialization/";
+/** What a codec of ExtraCodecs makes of a value: how is parse, from JSON, or encodeStart, to JSON. */
+function codec(name,how,v){
+const c=rt.getStatic("net/minecraft/util/ExtraCodecs",name,"L"+_DFU+"Codec;"),ops=rt.getStatic(_DFU+"JsonOps","INSTANCE","L"+_DFU+"JsonOps;");
+return rt.invokeInterface(rt.invokeInterface(c,_DFU+"Codec",how,"(L"+_DFU+"DynamicOps;Ljava/lang/Object;)L"+_DFU+"DataResult;",[ops,v]),_DFU+"DataResult","getOrThrow",_DO,_EA);}
+const gson=function(v){return rt.invokeStatic("com/google/gson/JsonParser","parseString","(Ljava/lang/String;)Lcom/google/gson/JsonElement;",[JSON.stringify(v)]);};
+/** The properties in a map of JavaScript's, as the codecs want them. */
+function propertyList(map){
+const list=[];
+if(map==null)return list;
+for(let it=rt.invokeInterface(call(map,"values","()Ljava/util/Collection;"),_ITB,"iterator","()Ljava/util/Iterator;",_EA);rt.invokeInterface(it,_JU+"Iterator","hasNext","()Z",_EA);){
+const p=rt.invokeInterface(it,_JU+"Iterator","next",_DO,_EA),o={name:str(call(p,"name",_DS)),value:str(call(p,"value",_DS))},signature=call(p,"signature",_DS);
+if(signature!=null)o.signature=str(signature);
+list.push(o);}
+return list;}
+outBy["com/mojang/authlib/GameProfile"]=function(v){
+const id=call(v,"id","()Ljava/util/UUID;"),name=str(call(v,"name",_DS)),properties=propertyList(call(v,"properties","()L"+PROPERTY_MAP+";"));
+if(properties.length!==0){
+// The codec takes the names players can have: at most 16 characters, no spaces.
+try{return keep(v,codec("AUTHLIB_GAME_PROFILE","parse",gson({id:str(call(id,"toString",_DS)),name:name.replace(/[^!-~]/g,"_").slice(0,16),properties})).__e);}
+catch(x){log("a profile lost its properties: "+formatErrorShort(x));}}
+return keep(v,E.x_profile(ref(id),name));};
+outBy[PROPERTY_MAP]=function(v){
+try{return keep(v,codec("PROPERTY_MAP","parse",gson(propertyList(v))).__e);}
+catch(x){log("properties the game cannot hold: "+formatErrorShort(x));return peerRef(v);}};
+/** A map of properties the game's codecs made, as the class mods know. */
+function PropertyMapIn(e){
+const B=ENGINE_BUILDERS[_GCI0+"Multimap$Builder"],b=rt.invokeStatic(_GCI0+"Multimap","builder","()L"+_GCI0+"Multimap$Builder;",_EA);
+for(const p of JSON.parse(str(call(codec("PROPERTY_MAP","encodeStart",{__cls:_OBJ,__e:e}),"toString",_DS)))){
+rt.invokeVirtual(b,"put",B[2].slice(3),[p.name,rt.newInstance(PROPERTY,"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",[p.name,p.value,p.signature===undefined?null:p.signature])]);}
+const o=rt.newInstance(PROPERTY_MAP,"(Lcom/google/common/collect/Multimap;)V",[rt.invokeVirtual(b,B[0],B[1],_EA)]);
+o.__e=e;
+return o;}
 const textOut=function(kind){return function(v){return keep(v,E.x_parse(kind,str(call(v,"toString","()Ljava/lang/String;"))));};};
 outBy[_JI+"File"]=textOut(-35);
 outBy["java/net/URI"]=textOut(-36);
@@ -77105,6 +77898,9 @@ outBy["java/time/Duration"]=timeOut(-38,"getSeconds");
 outBy["java/time/Instant"]=timeOut(-39,"getEpochSecond");
 outBy[_JU+"Locale"]=textOut(-40);
 outBy[_LPN]=textOut(-43);
+outBy["java/net/InetSocketAddress"]=function(v){return keep(v,E.x_parse(-49,call(v,"getPort","()I")+" "+str(call(v,"getHostString","()Ljava/lang/String;"))));};
+outBy["java/net/URL"]=textOut(-50);
+outBy["java/net/Proxy"]=function(v){return keep(v,E.x_parse(-51,""));}; // a page has no proxies but the browser's own
 outBy["java/math/BigInteger"]=textOut(-44);
 outBy["java/math/BigDecimal"]=textOut(-45);
 outBy["com/google/common/hash/HashCode"]=textOut(-41);
@@ -77575,6 +78371,11 @@ const o=rt.newInstance(_JL+"Thread",_EA);
 o._name=String(E.x_text(e));
 return keep2(o,e);}
 case-48:return bufferIn(e,null);
+case-49:{
+const t=String(E.x_text(e)),i=t.indexOf(" ");
+return keep2(rt.newInstance("java/net/InetSocketAddress","(Ljava/lang/String;I)V",[t.slice(i+1),+t.slice(0,i)]),e);}
+case-50:return keep2(rt.newInstance("java/net/URL","(Ljava/lang/String;)V",[String(E.x_text(e))]),e);
+case-51:return keep2(rt.getStatic("java/net/Proxy","NO_PROXY","Ljava/net/Proxy;"),e);
 default:return unknown(e);}}
 function keep2(o,e){
 if(o!==null&&typeof o==="object")o.__e=e;
@@ -77613,6 +78414,7 @@ let c=unknownOf.get(r);
 if(c===undefined){
 const row=rowOf(e);
 if(row===null&&kind==="Object"&&E.x_is(jdkRef("Ljava/lang/Number;"),e)!==0)c={_engMake:NumberIn};
+else if(row===null&&kind==="Object"&&String(E.x_className(e))==="com.mojang.authlib.properties.PropertyMap")c={_engMake:PropertyMapIn};
 else c=otherClass(e,kind,row);
 unknownOf.set(r,c);}
 return c;}
@@ -83764,6 +84566,24 @@ rt.addMethod(HN,"failed","(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String
 const e={target,mixin,config,modId:modOf.get(config)||null,reason:reasonOf(error)};
 dropped.push(e);
 o.say("Mixin "+config+":"+mixin+(target?" does not fit "+target:" cannot be used")+" and is left out: "+e.reason);});}
+/** A mod's plugin runs in the middle of Mixin's own start, which expects exceptions from it but no errors: a missing class
+    or a failed initializer there would end the start of every mod. Here only the plugin's own configuration is lost. */
+function guardPlugins(){
+const PH="org/spongepowered/asm/mixin/transformer/PluginHandle",MC="org/spongepowered/asm/mixin/transformer/MixinConfig",IP="org/spongepowered/asm/mixin/extensibility/IMixinConfigPlugin";
+for(const[name,desc,none]of[["onLoad","(Ljava/lang/String;)V",undefined],["getMixins","()Ljava/util/List;",null],["shouldApplyMixin","(Ljava/lang/String;Ljava/lang/String;)Z",1]])
+EM.answer(PH,name+desc,function(r,self,...a){
+const plugin=r.getField(self,PH,"plugin","L"+IP+";");
+if(plugin==null)return none;
+try{return r.invokeInterface(plugin,IP,name,desc,a);}catch(x){
+const j=r.wrapException(x);
+if(name==="onLoad"){
+const c=String(r.invokeVirtual(r.getField(self,PH,"parent","L"+MC+";"),"getName","()Ljava/lang/String;",_EA)),m=mixinConfigNames.get(c);
+configErrors++;
+if(m)m.errors.push("Mixin config "+c+" is left out, its plugin failed: "+reasonOf(j));
+}else if(r.isInstanceOf(j,_JL+"Exception"))throw j;
+const e=r.makeException(_JL+"RuntimeException",formatErrorShort(j));
+e.cause=j;
+throw e;}});}
 /** The innermost message, which says what did not fit. */
 function reasonOf(x){
 let r=x;
@@ -84060,6 +84880,7 @@ function ensureLiveMixin(){
 if(liveReady)return;
 liveReady=true;
 installAsmFastPaths(rt);
+guardPlugins();
 java("start","(L"+WM+"$Host;Z)V",[rt.newInstance(HN,_EA),o.side==="client"?1:0]);
 const seen=new Set();
 for(let i=0;i<o.configs.length;i++){
@@ -84844,7 +85665,10 @@ const ENGINE_IMPOSSIBLE_MODS=new Map([
 ["slipstream","Slipstream hooks native macOS Metal/OpenGL frame presentation, which cannot run in a browser"],
 ["irenehotwire","Hotwire live-hotswaps desktop JVM classes and hooks native mod loading, which browsers cannot run"],
 ["hotwire","Hotwire live-hotswaps desktop JVM classes and hooks native mod loading, which browsers cannot run"],
-["polyplus","PolyPlus bundles native desktop EOS, voice (RNNoise), and FFI cosmetic renderer binaries that cannot run in a browser"]]);
+["polyplus","PolyPlus bundles native desktop EOS, voice (RNNoise), and FFI cosmetic renderer binaries that cannot run in a browser"],
+["viafabricplus","ViaFabricPlus needs desktop startup code that never runs here; Webcraft joins other server versions with its own ViaVersion"],
+["chunks-fade-in","Chunks Fade In only works inside Sodium, which cannot run here; use Chunk Fade Time in Video Settings instead"],
+["chunksfadein","Chunks Fade In only works inside Sodium, which cannot run here; use Chunk Fade Time in Video Settings instead"]]);
 function getEngineImpossibleModReason(id){
 const raw=String(id||"").trim().toLowerCase();
 if(!raw)return"";
@@ -85086,6 +85910,8 @@ const custom=m.json&&m.json.custom;
 const hasEp=m.json&&m.json.entrypoints&&Object.keys(m.json.entrypoints).length>0;
 const hasMx=m.json&&_IA(m.json.mixins)&&m.json.mixins.length>0;
 if(custom&&custom["fabric-loom:generated"]===true&&!hasEp&&!hasMx)continue;
+// There because another mod carries or wants it: it has nothing of its own for the server to do.
+if(ldr.looksClientOnly(m))continue;
 if(!modHasServerActivity(m))continue;
 return true;}
 return false;}
@@ -85252,6 +86078,33 @@ if(n!==null){n.inside=path;m.nested.push(n);}}
 return m.nested;}
 const _CO_AC=buildAsciiAc([
 "net/minecraft/","net/fabricmc/fabric/api/","com/mojang/blaze3d/platform/cursor/","org/lwjgl/"]);
+/** Whether a mod's files alone say that it does something on the server: data, a server entrypoint, mixins for both sides. */
+function hasServerParts(m){
+const ep=m.json.entrypoints;
+if(ep&&typeof ep==="object"){
+const srv=ep.server;
+if(_IA(srv)?srv.length>0:!!srv)return true;}
+for(const name of m.dir.entries.keys()){
+if(name.startsWith("data/")&&!name.endsWith("/"))return true;}
+const mxList=_IA(m.json.mixins)?m.json.mixins:[];
+for(let i=0;i<mxList.length;i++){
+const entry=mxList[i],cfgName=typeof entry==="string"?entry:(entry&&typeof entry.config==="string"?entry.config:null);
+if(!cfgName)continue;
+const cfgEnv=entry&&typeof entry==="object"&&entry.environment?String(entry.environment).toLowerCase():"*";
+if(cfgEnv==="client")continue;
+const meta=m.dir.entries.get(cfgName.replace(/^\/+/,""));
+if(!meta)continue;
+try{
+const parsed=JSON.parse(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
+if((_IA(parsed.mixins)&&parsed.mixins.length>0)||(_IA(parsed.server)&&parsed.server.length>0))
+return true;
+}catch(_e){return true;}}
+return false;}
+/** The same for the mods inside a mod's file: a jar around a set of modules (WorldWeaver) has next to nothing itself. */
+function bringsServerParts(m){
+return nestedOf(m).some(function(n){
+if(isEngineFabricApiMod(n)||isEngineClientOrSupportId(n.id)||String(n.json.environment||"*").toLowerCase()==="client")return false;
+return hasServerParts(n)||bringsServerParts(n);});}
 function isDetectedClientOnlyMod(m){
 if(!m||!m.json||!m.dir||!m.dir.entries)return false;
 if(m._detectedClientOnly!==undefined)return m._detectedClientOnly;
@@ -85265,26 +86118,7 @@ d._detectedClientOnlyEntries=d.entries;
 d._detectedClientOnlySize=d.entries.size;
 return v;};
 const env=String(m.json.environment||"*").toLowerCase();
-if(env!=="*"){return finish(false);}
-const ep=m.json.entrypoints;
-if(ep&&typeof ep==="object"){
-const srv=ep.server;
-if(_IA(srv)?srv.length>0:!!srv)return finish(false);}
-for(const name of m.dir.entries.keys()){
-if(name.startsWith("data/")&&!name.endsWith("/"))return finish(false);}
-const mxList=_IA(m.json.mixins)?m.json.mixins:[];
-for(let i=0;i<mxList.length;i++){
-const entry=mxList[i],cfgName=typeof entry==="string"?entry:(entry&&typeof entry.config==="string"?entry.config:null);
-if(!cfgName)continue;
-const cfgEnv=entry&&typeof entry==="object"&&entry.environment?String(entry.environment).toLowerCase():"*";
-if(cfgEnv==="client")continue;
-const meta=m.dir.entries.get(cfgName.replace(/^\/+/,""));
-if(!meta)continue;
-try{
-const parsed=JSON.parse(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
-if((_IA(parsed.mixins)&&parsed.mixins.length>0)||(_IA(parsed.server)&&parsed.server.length>0))
-return finish(false);
-}catch(_e){return finish(false);}}
+if(env!=="*"||hasServerParts(m)||bringsServerParts(m)){return finish(false);}
 let hasClientRef=false;
 for(const[name,meta]of m.dir.entries){
 if(!name.endsWith(".class"))continue;
@@ -85324,9 +86158,27 @@ else if(tag===7||tag===8||tag===16||tag===19||tag===20){p+=3;}
 else if(tag===15){p+=4;}
 else break;}}
 return finish(hasClientRef);}
+// Mods left out of the server on that guess, and the ids of those that load there after all.
+const guessed=new Set(),needed=new Set();
+/** A library that the server's mods depend on is no client mod, whatever it looks like: notes those to keep, with the
+    jars they come in. Says whether there are new ones. */
+function keepNeeded(best){
+const have=new Set(),before=needed.size;
+for(const m of best){have.add(m.id);if(_IA(m.json.provides))for(const p of m.json.provides)have.add(String(p));}
+const way=function(m,id){
+if(m.id===id||_IA(m.json.provides)&&m.json.provides.some(function(p){return String(p)===id;}))return[m.id];
+for(const n of nestedOf(m)){const w=way(n,id);if(w!==null)return[m.id].concat(w);}
+return null;};
+for(const m of best){
+const d=m.json.depends&&typeof m.json.depends==="object"?_OK(m.json.depends):_EA;
+for(const id of d){
+if(have.has(id)||ENGINE_PROVIDED[id]===1)continue;
+for(const g of guessed){const w=way(g,id);if(w!==null){for(const one of w)needed.add(one);break;}}}}
+return needed.size>before;}
 function loads(m){
 const e=String(m.json.environment||"*").toLowerCase();
-if(side==="server"&&e==="*"&&isDetectedClientOnlyMod(m))return false;
+// What a mod carries inside is there because its own code uses it: only a jar on its own is judged by its looks.
+if(side==="server"&&e==="*"&&m.parent===null&&!needed.has(m.id)&&isDetectedClientOnlyMod(m))return false;
 return e==="*"||e===side||e==="dedicated_server"&&side==="server"||e!=="client"&&e!=="server"&&e!=="dedicated_server";}
 function detectEngineNativeModReason(m){
 if(!m||m.bundled===true)return"";
@@ -85374,6 +86226,7 @@ function choose(roots){
 let out=new Set();
 for(let round=0;;round++){
 elsewhere.clear();
+guessed.clear();
 const best=new Map(),all=[],queue=roots.slice();
 for(let i=0;i<queue.length;i++){
 const m=queue[i];
@@ -85388,6 +86241,7 @@ continue;}
 if(!loads(m)){
 // Made for the other side only: it is there for the mods that need it, on its own side.
 elsewhere.add(m.id);
+if(String(m.json.environment||"*").toLowerCase()==="*")guessed.add(m);
 if(_IA(m.json.provides))for(const p of m.json.provides)elsewhere.add(String(p));
 continue;}
 const natImp=detectEngineNativeModReason(m);
@@ -85923,7 +86777,9 @@ const file=String(j.filename||j.name||"mod_"+i+".jar"),m=read(toUint8Array(j.byt
 of.set(i,m);
 if(m!==null)roots.push(m);}
 // What a mod set aside carries inside goes with it, so the choice is made again until nothing more falls out.
-let picked=choose(roots),best=able(picked.best);
+let picked=choose(roots);
+while(guessed.size>0&&keepNeeded(picked.best))picked=choose(roots);
+let best=able(picked.best);
 for(let round=0;round<32&&best.length!==picked.best.length;round++){picked=choose(roots);best=able(picked.best);}
 best.sort(function(a,b){return a.id<b.id?-1:a.id>b.id?1:0;});
 for(let i=0;i<best.length;i++){mods.push(best[i]);byId.set(best[i].id,best[i]);}
@@ -86252,6 +87108,9 @@ let started=false;
 function start(){
 if(started)return 0;
 started=true;
+if(side==="client")for(const[name,tell]of AUTH_MIXINS_NOT_NEEDED){
+const m=tell&&mods.find(function(x){return x.dir.entries.has(name+".class");});
+if(m)try{withEngineMod(rt,m.id,()=>tell(rt));}catch(x){failed(m.id,"Login stand-in",x);}}
 let n=invoke("main","net/fabricmc/api/ModInitializer","onInitialize");
 n+=side==="client"?invoke("client","net/fabricmc/api/ClientModInitializer","onInitializeClient"):invoke("server","net/fabricmc/api/DedicatedServerModInitializer","onInitializeServer");
 const bridge=getBridge();
@@ -86277,7 +87136,7 @@ if(own)failed(own,"Forge lifecycle init",x);
 else{say("Forge lifecycle batch failed",x);if(opts.onError)opts.onError("Mod loader","Forge lifecycle init",x);}}}}
 return n;}
 if(rt)rt._modFiles=files;
-return{load,plan,lacksFabric,again,failed,start,invoke,instance,mods,byId,aside,configs,problems,tweakClass,files,classOwner,records,findDirOwner,findDirOwners,get mixins(){return mixins;},get side(){return side;}};}
+return{load,plan,lacksFabric,again,failed,start,invoke,instance,mods,byId,aside,configs,problems,tweakClass,files,classOwner,records,findDirOwner,findDirOwners,get mixins(){return mixins;},get side(){return side;},looksClientOnly:isDetectedClientOnlyMod};}
 /*engine-boot-v1*/
 // Running the game's engine together with mods. The page and its workers do the same:
 //   const m=T.engineMods({side,table,jars})                        the scripts and both class packs are there by then

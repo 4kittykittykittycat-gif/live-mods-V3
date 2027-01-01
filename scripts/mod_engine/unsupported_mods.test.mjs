@@ -195,6 +195,8 @@ test("expanded impossible mods are flagged cleanly in both translator and modrin
 		["simple-discord-rpc", "ObXSoyrn", "simplerpc", /Discord/i],
 		["discord-rich-presence", "lR1OCEJP", "", /Discord/i],
 		["vulkanmod-extra", "gglzOxJ8", "", /Vulkan/i],
+		["viafabricplus", "rIC2XJV4", "", /ViaVersion/],
+		["chunks-fade-in", "JaNmzvA8", "chunksfadein", /Sodium.*Chunk Fade Time/],
 	];
 
 	for (const [slug, pid, alias, pattern] of mustBlock) {
