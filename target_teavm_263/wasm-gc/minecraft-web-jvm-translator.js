@@ -88035,17 +88035,20 @@ try{const j=parseLenientJson(decodeUtf8Bytes(bytes));return!!j&&typeof j.package
 function ownerOfFile(p){
 for(const c of o.configs)if(c.mod&&c.mod.dir&&c.mod.dir.entries.has(p))return c.mod;
 return null;}
+/** Says whether there were new ones. */
 function adoptAddedConfigs(seen){
+let more=false;
 const ext="org/spongepowered/asm/mixin/extensibility/IMixinConfig",all=rt.getStatic("org/spongepowered/asm/mixin/transformer/Config","allConfigs","Ljava/util/Map;");
-if(!all)return;
+if(!all)return false;
 const known=rt.getStatic(WM,"CONFIGS","Ljava/util/List;");
 for(const x of rt.invokeInterface(rt.invokeInterface(all,_MAP,"values","()Ljava/util/Collection;",_EA),_COL,"toArray","()[Ljava/lang/Object;",_EA)){
 const c=rt.invokeVirtual(x,"getConfig","()L"+ext+";",_EA),name=rt.asJsString(rt.invokeInterface(c,ext,"getName",_DS,_EA)),m=seen.has(name)?null:ownerOfFile(name);
 if(!m)continue;
-seen.add(name);modOf.set(name,m.id);
+more=true;seen.add(name);modOf.set(name,m.id);
 o.configs.push({name,mod:m,level:engineMixinLevel(m.json)});
 rt.invokeInterface(c,ext,"decorate","(Ljava/lang/String;Ljava/lang/Object;)V",[rt.getStatic("org/spongepowered/asm/mixin/FabricUtil","KEY_MOD_ID","Ljava/lang/String;"),m.id]);
-if(!rt.invokeInterface(known,_COL,"contains",_DOZ,[c]))rt.invokeInterface(known,_COL,"add",_DOZ,[c]);}}
+if(!rt.invokeInterface(known,_COL,"contains",_DOZ,[c]))rt.invokeInterface(known,_COL,"add",_DOZ,[c]);}
+return more;}
 for(let ci=0;ci<o.configs.length;ci++)mixinConfigNames.set(o.configs[ci].name,o.configs[ci].mod);
 /** What the port changed in one of Mojang's classes; null for all others. */
 const portOf=function(n){const p=rt.isAuthProtectedClass(n)?null:EM.portOf(n);return p===null||p[3]!==0?null:p;};
@@ -88444,8 +88447,9 @@ c.mod.errors.push("Mixin config "+c.name+": "+reasonOf(x));
 o.say("Mixin config "+c.name+" of "+c.mod.id+" cannot be read",x);}}
 java("finish","()V",_EA);
 const first="net/minecraft/SharedConstants";
-java("transform","(Ljava/lang/String;[B)[B",[first.replace(/\//g,"."),signed(EM.classBytes(first))]);
-adoptAddedConfigs(seen);}
+// Mixin selects its configs at a class, and those a plugin adds meanwhile at the next one. Only then do they have targets.
+do java("transform","(Ljava/lang/String;[B)[B",[first.replace(/\//g,"."),signed(EM.classBytes(first))]);
+while(adoptAddedConfigs(seen));}
 function getEdits(){return lastCacheRec!==undefined?(lastCacheRec?lastCacheRec.edits:null):java("edits","()[Ljava/lang/String;",_EA);}
 function getBase(){
 if(lastCacheRec!==undefined)return lastCacheRec?lastCacheRec.base:null;

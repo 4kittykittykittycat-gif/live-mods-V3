@@ -100,6 +100,7 @@ test("a mixin plugin that fails costs its own mod the mixins, not the whole star
 test("the configs a mixin plugin adds count like those of fabric.mod.json", () => {
 	const ctx = load(source.replace("function createEngineMixins(", "globalThis.createEngineMixins=createEngineMixins; function createEngineMixins("));
 	ctx.__minecraftMixinPack = vm.runInContext("Uint8Array.of(87, 67, 80, 1, 0, 0, 0, 0, 0, 0, 0, 0)", ctx); // empty WCP
+	let classes = 0; // Mixin gives an added config its targets at the second class
 	const config = (name, ...targets) => ({ getName: () => name, targets, marks: {}, decorate(k, v) { this.marks[k] = v; } });
 	const own = config("own.json", "a.One"), added = config("added.json", "a.Two"), foreign = config("nobody.json", "a.Three");
 	const known = [own], all = [own, added, foreign].map(c => ({ getConfig: () => c })), resolved = [];
@@ -110,7 +111,7 @@ test("the configs a mixin plugin adds count like those of fabric.mod.json", () =
 		nativeClasses: new Map(), _registerServiceProvider() {}, addMethod() {}, _invalidateCaches() {}, _resolveClassNoInit: n => { resolved.push(n); }, newInstance: () => ({}), _classExists: () => true,
 		isAuthProtectedClass: n => n === "a/Guarded", getResourceBytes: p => p === "own.json" ? new TextEncoder().encode("{\n// a comment, as Gson allows\n\"package\":\"a.mixin\",}") : null, asJsString: String, wrapException: x => x,
 		getStatic: (o, n) => n === "allConfigs" ? { values: () => ({ toArray: () => all }) } : n === "CONFIGS" ? known : n,
-		invokeStatic: (o, m, d, a) => m === "targets" ? known.flatMap(c => c.targets) : m === "packages" ? [] : m === "transform" ? a[1] : null,
+		invokeStatic: (o, m, d, a) => m === "targets" ? known.flatMap(c => c === own || classes > 1 ? c.targets : []) : m === "packages" ? [] : m === "transform" ? (classes++, a[1]) : null,
 		invokeVirtual: (o, n) => o[n](), invokeInterface: (o, t, n, d, a) => o[n](...a)
 	};
 	const configs = [{ name: "own.json", mod, level: 0 }];
