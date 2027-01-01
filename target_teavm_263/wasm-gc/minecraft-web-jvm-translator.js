@@ -85086,6 +85086,8 @@ const custom=m.json&&m.json.custom;
 const hasEp=m.json&&m.json.entrypoints&&Object.keys(m.json.entrypoints).length>0;
 const hasMx=m.json&&_IA(m.json.mixins)&&m.json.mixins.length>0;
 if(custom&&custom["fabric-loom:generated"]===true&&!hasEp&&!hasMx)continue;
+// There because another mod carries or wants it: it has nothing of its own for the server to do.
+if(ldr.looksClientOnly(m))continue;
 if(!modHasServerActivity(m))continue;
 return true;}
 return false;}
@@ -85252,6 +85254,33 @@ if(n!==null){n.inside=path;m.nested.push(n);}}
 return m.nested;}
 const _CO_AC=buildAsciiAc([
 "net/minecraft/","net/fabricmc/fabric/api/","com/mojang/blaze3d/platform/cursor/","org/lwjgl/"]);
+/** Whether a mod's files alone say that it does something on the server: data, a server entrypoint, mixins for both sides. */
+function hasServerParts(m){
+const ep=m.json.entrypoints;
+if(ep&&typeof ep==="object"){
+const srv=ep.server;
+if(_IA(srv)?srv.length>0:!!srv)return true;}
+for(const name of m.dir.entries.keys()){
+if(name.startsWith("data/")&&!name.endsWith("/"))return true;}
+const mxList=_IA(m.json.mixins)?m.json.mixins:[];
+for(let i=0;i<mxList.length;i++){
+const entry=mxList[i],cfgName=typeof entry==="string"?entry:(entry&&typeof entry.config==="string"?entry.config:null);
+if(!cfgName)continue;
+const cfgEnv=entry&&typeof entry==="object"&&entry.environment?String(entry.environment).toLowerCase():"*";
+if(cfgEnv==="client")continue;
+const meta=m.dir.entries.get(cfgName.replace(/^\/+/,""));
+if(!meta)continue;
+try{
+const parsed=JSON.parse(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
+if((_IA(parsed.mixins)&&parsed.mixins.length>0)||(_IA(parsed.server)&&parsed.server.length>0))
+return true;
+}catch(_e){return true;}}
+return false;}
+/** The same for the mods inside a mod's file: a jar around a set of modules (WorldWeaver) has next to nothing itself. */
+function bringsServerParts(m){
+return nestedOf(m).some(function(n){
+if(isEngineFabricApiMod(n)||isEngineClientOrSupportId(n.id)||String(n.json.environment||"*").toLowerCase()==="client")return false;
+return hasServerParts(n)||bringsServerParts(n);});}
 function isDetectedClientOnlyMod(m){
 if(!m||!m.json||!m.dir||!m.dir.entries)return false;
 if(m._detectedClientOnly!==undefined)return m._detectedClientOnly;
@@ -85265,26 +85294,7 @@ d._detectedClientOnlyEntries=d.entries;
 d._detectedClientOnlySize=d.entries.size;
 return v;};
 const env=String(m.json.environment||"*").toLowerCase();
-if(env!=="*"){return finish(false);}
-const ep=m.json.entrypoints;
-if(ep&&typeof ep==="object"){
-const srv=ep.server;
-if(_IA(srv)?srv.length>0:!!srv)return finish(false);}
-for(const name of m.dir.entries.keys()){
-if(name.startsWith("data/")&&!name.endsWith("/"))return finish(false);}
-const mxList=_IA(m.json.mixins)?m.json.mixins:[];
-for(let i=0;i<mxList.length;i++){
-const entry=mxList[i],cfgName=typeof entry==="string"?entry:(entry&&typeof entry.config==="string"?entry.config:null);
-if(!cfgName)continue;
-const cfgEnv=entry&&typeof entry==="object"&&entry.environment?String(entry.environment).toLowerCase():"*";
-if(cfgEnv==="client")continue;
-const meta=m.dir.entries.get(cfgName.replace(/^\/+/,""));
-if(!meta)continue;
-try{
-const parsed=JSON.parse(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
-if((_IA(parsed.mixins)&&parsed.mixins.length>0)||(_IA(parsed.server)&&parsed.server.length>0))
-return finish(false);
-}catch(_e){return finish(false);}}
+if(env!=="*"||hasServerParts(m)||bringsServerParts(m)){return finish(false);}
 let hasClientRef=false;
 for(const[name,meta]of m.dir.entries){
 if(!name.endsWith(".class"))continue;
@@ -85324,9 +85334,27 @@ else if(tag===7||tag===8||tag===16||tag===19||tag===20){p+=3;}
 else if(tag===15){p+=4;}
 else break;}}
 return finish(hasClientRef);}
+// Mods left out of the server on that guess, and the ids of those that load there after all.
+const guessed=new Set(),needed=new Set();
+/** A library that the server's mods depend on is no client mod, whatever it looks like: notes those to keep, with the
+    jars they come in. Says whether there are new ones. */
+function keepNeeded(best){
+const have=new Set(),before=needed.size;
+for(const m of best){have.add(m.id);if(_IA(m.json.provides))for(const p of m.json.provides)have.add(String(p));}
+const way=function(m,id){
+if(m.id===id||_IA(m.json.provides)&&m.json.provides.some(function(p){return String(p)===id;}))return[m.id];
+for(const n of nestedOf(m)){const w=way(n,id);if(w!==null)return[m.id].concat(w);}
+return null;};
+for(const m of best){
+const d=m.json.depends&&typeof m.json.depends==="object"?_OK(m.json.depends):_EA;
+for(const id of d){
+if(have.has(id)||ENGINE_PROVIDED[id]===1)continue;
+for(const g of guessed){const w=way(g,id);if(w!==null){for(const one of w)needed.add(one);break;}}}}
+return needed.size>before;}
 function loads(m){
 const e=String(m.json.environment||"*").toLowerCase();
-if(side==="server"&&e==="*"&&isDetectedClientOnlyMod(m))return false;
+// What a mod carries inside is there because its own code uses it: only a jar on its own is judged by its looks.
+if(side==="server"&&e==="*"&&m.parent===null&&!needed.has(m.id)&&isDetectedClientOnlyMod(m))return false;
 return e==="*"||e===side||e==="dedicated_server"&&side==="server"||e!=="client"&&e!=="server"&&e!=="dedicated_server";}
 function detectEngineNativeModReason(m){
 if(!m||m.bundled===true)return"";
@@ -85374,6 +85402,7 @@ function choose(roots){
 let out=new Set();
 for(let round=0;;round++){
 elsewhere.clear();
+guessed.clear();
 const best=new Map(),all=[],queue=roots.slice();
 for(let i=0;i<queue.length;i++){
 const m=queue[i];
@@ -85388,6 +85417,7 @@ continue;}
 if(!loads(m)){
 // Made for the other side only: it is there for the mods that need it, on its own side.
 elsewhere.add(m.id);
+if(String(m.json.environment||"*").toLowerCase()==="*")guessed.add(m);
 if(_IA(m.json.provides))for(const p of m.json.provides)elsewhere.add(String(p));
 continue;}
 const natImp=detectEngineNativeModReason(m);
@@ -85923,7 +85953,9 @@ const file=String(j.filename||j.name||"mod_"+i+".jar"),m=read(toUint8Array(j.byt
 of.set(i,m);
 if(m!==null)roots.push(m);}
 // What a mod set aside carries inside goes with it, so the choice is made again until nothing more falls out.
-let picked=choose(roots),best=able(picked.best);
+let picked=choose(roots);
+while(guessed.size>0&&keepNeeded(picked.best))picked=choose(roots);
+let best=able(picked.best);
 for(let round=0;round<32&&best.length!==picked.best.length;round++){picked=choose(roots);best=able(picked.best);}
 best.sort(function(a,b){return a.id<b.id?-1:a.id>b.id?1:0;});
 for(let i=0;i<best.length;i++){mods.push(best[i]);byId.set(best[i].id,best[i]);}
@@ -86277,7 +86309,7 @@ if(own)failed(own,"Forge lifecycle init",x);
 else{say("Forge lifecycle batch failed",x);if(opts.onError)opts.onError("Mod loader","Forge lifecycle init",x);}}}}
 return n;}
 if(rt)rt._modFiles=files;
-return{load,plan,lacksFabric,again,failed,start,invoke,instance,mods,byId,aside,configs,problems,tweakClass,files,classOwner,records,findDirOwner,findDirOwners,get mixins(){return mixins;},get side(){return side;}};}
+return{load,plan,lacksFabric,again,failed,start,invoke,instance,looksClientOnly:isDetectedClientOnlyMod,mods,byId,aside,configs,problems,tweakClass,files,classOwner,records,findDirOwner,findDirOwners,get mixins(){return mixins;},get side(){return side;}};}
 /*engine-boot-v1*/
 // Running the game's engine together with mods. The page and its workers do the same:
 //   const m=T.engineMods({side,table,jars})                        the scripts and both class packs are there by then
