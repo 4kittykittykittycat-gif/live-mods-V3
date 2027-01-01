@@ -31,7 +31,7 @@ import org.spongepowered.asm.mixin.injection.struct.MemberInfo;
  */
 final class Moved {
 	private static final Map<String, Moved> CLASSES = new HashMap<>();
-	private static final Set<String> POINTS = Set.of("INVOKE", "INVOKE_ASSIGN", "INVOKE_STRING", "FIELD");
+	private static final Set<String> POINTS = Set.of("INVOKE", "INVOKE_ASSIGN", "INVOKE_STRING", "FIELD", "NEW");
 
 	/** The port's class: its methods, and for a changed one those the port added that its body calls. */
 	private final Map<String, MethodNode> methods = new HashMap<>();
@@ -134,7 +134,7 @@ final class Moved {
 		List<MemberInfo> places = new ArrayList<>();
 		for (Object item : at instanceof List<?> list ? list : List.of(at)) {
 			if (!(item instanceof AnnotationNode point) || !(value(point, "value") instanceof String kind) || !POINTS.contains(kind)
-					|| !(value(point, "target") instanceof String place) || !(parse(place) instanceof MemberInfo info)) {
+					|| !(value(point, "target") instanceof String place) || !(parse(kind.equals("NEW") ? constructor(place) : place) instanceof MemberInfo info)) {
 				return;
 			}
 			places.add(info);
@@ -171,7 +171,10 @@ final class Moved {
 			return false;
 		}
 		if (!annotation.desc.equals("Lorg/spongepowered/asm/mixin/injection/Inject;")) {
-			return leads(body, helper) || captured(handler, annotation, place, helper) == 0;
+			int captured = captured(handler, annotation, place, helper);
+			Type[] had = Type.getArgumentTypes(body.desc), has = Type.getArgumentTypes(helper.desc);
+			return leads(body, helper) || captured >= 0 && captured <= Math.min(had.length, has.length)
+					&& Arrays.equals(had, 0, captured, has, 0, captured);
 		}
 		return (handler.desc.startsWith("(Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo")
 				|| Arrays.equals(Type.getArgumentTypes(helper.desc), Type.getArgumentTypes(body.desc)))
@@ -201,7 +204,7 @@ final class Moved {
 		for (AbstractInsnNode insn : method.instructions) {
 			int opcode = insn.getOpcode();
 			if (insn instanceof MethodInsnNode call && place.matches(call.owner, call.name, call.desc).isMatch()) {
-				return Type.getArgumentCount(call.desc) + (opcode == Opcodes.INVOKESTATIC ? 0 : 1);
+				return Type.getArgumentCount(call.desc) + (opcode == Opcodes.INVOKESTATIC || call.name.equals("<init>") ? 0 : 1);
 			} else if (insn instanceof FieldInsnNode field && place.matches(field.owner, field.name, field.desc).isMatch()) {
 				return (opcode == Opcodes.GETSTATIC || opcode == Opcodes.PUTSTATIC ? 0 : 1) + (opcode == Opcodes.PUTFIELD || opcode == Opcodes.PUTSTATIC ? 1 : 0);
 			}
@@ -218,6 +221,14 @@ final class Moved {
 			}
 		}
 		return result;
+	}
+
+	/** What makes an object: the class alone, or the constructor's arguments and the class as what it returns. */
+	private static String constructor(String place) {
+		int end = place.indexOf(')');
+		String type = place.substring(end + 1);
+		type = type.startsWith("L") && type.endsWith(";") ? type : "L" + type.replace('.', '/') + ";";
+		return type + "<init>" + (end < 0 ? "" : place.substring(0, end + 1) + "V");
 	}
 
 	private static ITargetSelector parse(String selector) {

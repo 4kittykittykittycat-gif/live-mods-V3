@@ -16761,6 +16761,21 @@ let n=0;
 for(const f of rt._bgThreads)if(!f.done&&f.state==="WAITING"&&f.waitObj===l._lockWait)n++;
 return n;};
 const lockTimeout=(n,u)=>Number(_iv(u,"toNanos","(J)J",[n]))/1e6;
+// The game's thread, and one below a native frame, cannot be put aside: the thread that has the lock goes on until it
+// gives it back. One that waits for something itself lets everything else go on.
+const passLock=(l,f,ms)=>{
+const limit=ms==null?MONITOR_PATIENCE_MS:Math.min(ms,MONITOR_PATIENCE_MS),end=bgNowMs()+limit;
+if(!f)l._wanted=true;
+for(let idle=0;l._holds>0&&idle<3&&bgNowMs()<end;){
+const o=l._owner;
+let did=0;
+if(f)did=rt._stepOtherThreads(5);
+else if(o&&o.state==="RUNNABLE"&&!o.done&&!o._nested)did=stepBgFiber(rt,o,2000,end);
+// Waiting lets time pass for sleepers at once, more of it than was asked for here.
+else if(ms!=null&&o&&o.wakeAtMs>rt._bgVirtualNowMs+ms)break;
+else{rt._blockUntil(()=>l._holds===0||l._owner&&l._owner.state==="RUNNABLE",end-bgNowMs());did=l._owner===o&&o&&o.state!=="RUNNABLE"?0:1;}
+idle=did>0?0:idle+1;}
+l._wanted=false;};
 const acquireLock=(l,interruptible,ms)=>{
 const f=lockFiber();
 if(interruptible){
@@ -16768,15 +16783,17 @@ if(f&&f._lockDeadline!=null){
 ms=f._lockDeadline-rt._bgVirtualNowMs;
 f._lockDeadline=null;}
 interrupted();}
+// The game's thread is waiting for it: nobody gets in between.
+if(l._wanted&&l._holds===0&&f&&rt._bgNativeDepth===0&&ms==null){
+l._contended=true;
+suspendLock(f,l._lockWait||(l._lockWait={}));}
 if(l._holds>0&&l._owner!==lockOwner()){
 if(ms<=0)return 0;
 if(f&&rt._bgNativeDepth===0){
 if(ms!=null)f._lockDeadline=rt._bgVirtualNowMs+ms;
 l._contended=true;
 suspendLock(f,l._lockWait||(l._lockWait={}),ms);}
-if(!f&&!rt._bgSteppingFromMain){
-rt._bgSteppingFromMain=true;
-try{rt.stepBackgroundThreads(Math.min(ms||5,5));}finally{rt._bgSteppingFromMain=false;}}
+passLock(l,f,ms);
 if(l._holds>0){
 if(ms!=null)return 0;
 throw _mEx(_JL+"IllegalStateException","Cannot suspend this call while waiting for a lock");}}
@@ -32822,7 +32839,8 @@ const _slc=_OL+"spi/LoggerContext",_clc=_OL+"core/LoggerContext",_cfg=_OL+"core/
 const _mkLCfg=function(nm,parent){return{__cls:_lcfg,_name:nm,_level:null,_filters:[],_appenders:[],_additive:true,_parent:parent||null};};
 const _rootLCfg=_mkLCfg("",null),_logCfgs=new Map([["",_rootLCfg]]);
 _rootLCfg._level=log4jInfoLvl;
-const _sharedLogCfg={__cls:_cfg,_name:"Default",_filters:[]};
+// The game's log4j2.xml makes one of these on a desktop.
+const _sharedLogCfg={__cls:_OL+"core/config/xml/XmlConfiguration",_name:"Default",_filters:[]};
 const _sharedLogCtx={__cls:_clc,_name:"Default",_config:_sharedLogCfg};
 let _logChanged=false;
 /** The configuration that counts for a logger: its own, or the one of the nearest name above. */
@@ -32868,7 +32886,8 @@ _thread:_iv(_is(_JL+"Thread","currentThread","()Ljava/lang/Thread;",_EA),"getNam
 for(let c=cfg;c;c=c._parent){
 if(_eventDenied(c._filters,ev))return false;
 for(const a of c._appenders.slice()){
-if(a.level&&lvl._intLevel>a.level._intLevel||a.filter&&_eventDenied([a.filter],ev))continue;
+if(a.level&&lvl._intLevel>a.level._intLevel||a.filter&&_eventDenied([a.filter],ev)
+||a.app._filter&&_iio(a.app,_aflb)&&_iv(a.app,"isFiltered","(L"+_lev0+";)Z",[ev]))continue;
 _ii(a.app,_app,"append","(L"+_lev0+";)V",[ev]);}
 if(!c._additive)return false;}
 }catch(e){
@@ -32928,7 +32947,8 @@ filter(a,_l,m){
 const mk=arguments.length===1?_ii(a,_lev0,"getMarker","()"+_mrk,_EA):m;
 return mk&&_ii(mk,_OL+"Marker","isInstanceOf","("+_LS+")Z",[this._marker])?this._onMatch:this._onMismatch;}}});
 _reg(_app,{fallbackOnly:true,isInterface:true});
-_reg(_OL+"core/config/AppenderRef",{fallbackOnly:true,methods:withBare({"getRef()Ljava/lang/String;"(){return this._ref;}})});
+_reg(_OL+"core/config/AppenderRef",{fallbackOnly:true,staticMethods:withBare({
+["createAppenderRef("+_LS+_lev+"Lorg/apache/logging/log4j/core/Filter;)Lorg/apache/logging/log4j/core/config/AppenderRef;"](ref,level,filter){return{__cls:_OL+"core/config/AppenderRef",_ref:ref,_level:level,_filter:filter};}}),methods:withBare({"getRef()Ljava/lang/String;"(){return this._ref;}})});
 _reg(_lcfg,{fallbackOnly:true,methods:withBare(_OA({
 "getName()Ljava/lang/String;"(){return this._name;},
 "getLevel()Lorg/apache/logging/log4j/Level;"(){for(let c=this;c;c=c._parent)if(c._level)return c._level;return log4jInfoLvl;},
@@ -32946,9 +32966,61 @@ const _cfgM=withBare(_OA({
 "getLoggerConfig(Ljava/lang/String;)Lorg/apache/logging/log4j/core/config/LoggerConfig;"(nm){return _logCfgFor(nm==null?"":_js(nm));},
 "getLoggers()Ljava/util/Map;"(){const m=_ni(_LHM,_EA);for(const[n,c]of _logCfgs)_ii(m,_MAP,"put",_DOOO,[n,c]);return m;},
 "addLogger(Ljava/lang/String;Lorg/apache/logging/log4j/core/config/LoggerConfig;)V"(n,c){_logChanged=true;const own=_ownLogCfg(_js(n));c._parent=own._parent;_logCfgs.set(own._name,c);},
-"getAppenders()Ljava/util/Map;"(){const all=[];for(const c of _logCfgs.values())for(const a of c._appenders)if(!all.includes(a.app))all.push(a.app);return _appMap(all);},
+"addAppender(Lorg/apache/logging/log4j/core/Appender;)V"(a){const l=this._more||(this._more=[]);if(!l.some(x=>_appName(x)===_appName(a)))l.push(a);},
+"getAppenders()Ljava/util/Map;"(){const all=(this._more||_EA).slice();for(const c of _logCfgs.values())for(const a of c._appenders)if(!all.includes(a.app))all.push(a.app);return _appMap(all);},
 "getStrSubstitutor()Lorg/apache/logging/log4j/core/lookup/StrSubstitutor;"(){return this._sub||(this._sub=_ni(_OL+"core/lookup/StrSubstitutor",_EA));}},_filterList));
 _reg(_cfg,{fallbackOnly:true,isInterface:true,methods:_cfgM});
+_reg(_OL+"core/config/AbstractConfiguration",{fallbackOnly:true,interfaces:[_cfg],methods:_cfgM});
+_reg(_OL+"core/config/xml/XmlConfiguration",{fallbackOnly:true,superName:_OL+"core/config/AbstractConfiguration",interfaces:[_cfg],methods:_cfgM});
+const _aapp=_OL+"core/appender/AbstractAppender",_aflb=_OL+"core/filter/AbstractFilterable",_lay=_OL+"core/Layout",_hnd=_OL+"core/ErrorHandler";
+_reg(_aflb,{fallbackOnly:true,methods:withBare({
+"<init>()V"(){this._filter=null;},
+["<init>(L"+_flt+";)V"](f){this._filter=f;},
+["getFilter()L"+_flt+";"](){return this._filter||null;},
+"hasFilter()Z"(){return this._filter?1:0;},
+["addFilter(L"+_flt+";)V"](f){if(f&&!this._filter)this._filter=f;},
+["removeFilter(L"+_flt+";)V"](f){if(this._filter===f)this._filter=null;},
+["isFiltered(L"+_lev0+";)Z"](ev){return this._filter&&_denies(_ii(this._filter,_flt,"filter","(L"+_lev0+";)L"+_fres+";",[ev]))?1:0;},
+"start()V"(){this._started=true;},
+"stop()V"(){this._started=false;},
+"initialize()V":_NOOP,
+"isStarted()Z"(){return this._started?1:0;},
+"isStopped()Z"(){return this._started===false?1:0;}})});
+const _aappInit=function(ignores){return function(name,filter,layout,ignore){
+if(name==null)throw _mEx(_NPE,"name");
+this._name=name;this._filter=filter;this._layout=layout;this._ignore=ignores===undefined?!!ignore:ignores;this._handler=null;};};
+const _aappMade="<init>("+_LS+"L"+_flt+";L"+_lay+";";
+_reg(_aapp,{fallbackOnly:true,superName:_aflb,interfaces:[_app],methods:withBare({
+[_aappMade+")V"]:_aappInit(true),
+[_aappMade+"Z)V"]:_aappInit(),
+[_aappMade+"Z[L"+_OL+"core/config/Property;)V"]:_aappInit(),
+"getName()Ljava/lang/String;"(){return this._name;},
+["getLayout()L"+_lay+";"](){return this._layout||null;},
+"ignoreExceptions()Z"(){return this._ignore?1:0;},
+["getHandler()L"+_hnd+";"](){return this._handler;},
+["setHandler(L"+_hnd+";)V"](h){if(h&&!this._started)this._handler=h;},
+"toString()Ljava/lang/String;"(){return _js(this._name);}})});
+// Hands its events on to the appenders it names, as they were when it was started. There is no second thread to do that.
+const _asap=_OL+"core/appender/AsyncAppender",_asab=_asap+"$Builder",_asSet=function(k){return function(v){this[k]=v;return this;};};
+_reg(_asab,{fallbackOnly:true,methods:withBare({
+"<init>()V"(){this._refs=null;this._name=null;this._config=null;},
+["setAppenderRefs([L"+_OL+"core/config/AppenderRef;)L"+_asab+";"]:_asSet("_refs"),
+["setName("+_LS+")L"+_asab+";"]:_asSet("_name"),
+["setConfiguration(L"+_cfg+";)L"+_asab+";"]:_asSet("_config"),
+["build()L"+_asap+";"](){return{__cls:_asap,_name:this._name,_refs:this._refs,_config:this._config,_to:null};}})});
+_reg(_asap,{fallbackOnly:true,interfaces:[_app],staticMethods:withBare({["newBuilder()L"+_asab+";"](){return _ni(_asab,_EA);}}),methods:withBare({
+"getName()Ljava/lang/String;"(){return this._name;},
+"start()V"(){
+const all=_ii(this._config,_cfg,"getAppenders","()Ljava/util/Map;",_EA),to=[];
+for(const ref of this._refs||_EA){const a=_ii(all,_MAP,"get",_DOO,[ref._ref]);if(a)to.push(a);}
+if(!to.length)throw _mEx(_OL+"core/config/ConfigurationException","No appenders are available for AsyncAppender "+this._name);
+this._to=to;},
+"stop()V"(){this._to=null;},
+"isStarted()Z"(){return this._to?1:0;},
+"isStopped()Z"(){return this._to?0:1;},
+["append(L"+_lev0+";)V"](ev){
+if(!this._to)throw _mEx(_JL+"IllegalStateException","AsyncAppender "+this._name+" is not active");
+for(const a of this._to)_ii(a,_app,"append","(L"+_lev0+";)V",[ev]);}})});
 _reg(_slc,{fallbackOnly:true,isInterface:true,methods:withBare({
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/spi/ExtendedLogger;"(n){return makeCoreLogger(n);},
 "hasLogger(Ljava/lang/String;)Z":_RET1})});
@@ -83022,6 +83094,17 @@ function sharedItfs(ci,parsed){
 const row=CL[ci];
 if(row[1]<0||ST[row[1]]===parsed.superName)return;
 for(const i of row[4])if(parsed.interfaces.indexOf(ST[i])<0)parsed.interfaces.push(ST[i]);}
+/** Such a superclass is only in the engine. A body that runs here and calls super.x gets the engine's own x of the class
+    itself, which goes on to it. Returns those methods. */
+function portSupers(ci,parsed){
+const row=CL[ci],found=[];
+if(row[1]<0||ST[row[1]]===parsed.superName||classNo.has(parsed.superName))return found;
+for(const e of parsed.cp){
+if(!e||e.tag!==10||e.owner!==parsed.superName||e.name.charCodeAt(0)===60||!keysOf(ci).has(e.name+e.descriptor))continue;
+found.push(e.name+e.descriptor);
+e.owner=parsed.name;
+e.name=OWN_BODY+e.name;}
+return found;}
 /** What a class name stands for while the engine is in charge, or null for classes the table does not have. */
 function resolve(name){
 const ci=classNo.get(name);
@@ -83055,6 +83138,7 @@ if(mine!==null&&typeof console!=="undefined"&&console.warn)console.warn("[mods] 
 const plan=edits!==null?planClass(before,parsed,edits,function(k){return aboutMethod(ci,k);}):null;
 if(!authNarrow&&opts.tweak)opts.tweak(parsed);
 if(raw)sharedItfs(ci,parsed);
+const supers=raw&&!authNarrow?portSupers(ci,parsed):_EA;
 if(!raw&&!authNarrow)made.push(name);
 const modId=rt.currentModId;
 rt.currentModId=null;
@@ -83062,6 +83146,7 @@ let c;
 try{c=authNarrow?int.defineNarrowAuth(parsed):rt.defineClass(parsed,true);}finally{rt.currentModId=modId;}
 if(!c)return null;
 if(!raw)c._engMade=true;
+for(const k of supers)ownMethod(c,k);
 adopt(c,ci,authNarrow?null:(!raw||mine!==null&&mine[3]===2?null:mine!==null?parseClass(officialBytes(name)):before||parsed));
 if(plan!==null)mixed(c,plan);
 return c;}
@@ -83130,6 +83215,9 @@ while(at<mine.length&&at<theirs.length&&mine[at]===theirs[at])at++;
 mixins.sitesWrong.push(name+"."+k);
 console.warn("[mods] The places inside "+name+"."+k+" are not where the engine has them ("+mine.length+" here, "+theirs.length+" there, first at "+at+": "+mine[at]+" / "+theirs[at]+"); skipping unmatched injections");}};}
 /** Moves what mixins did to a class over to JavaScript. */
+function ownMethod(c,k){
+const i=k.indexOf("("),md=k==="<clinit>()V"?c._engInit:c.methodDefs[k];
+c.methodDefs[OWN_BODY+k]={name:OWN_BODY+k.slice(0,i),descriptor:k.slice(i),accessFlags:md.accessFlags,code:null,annotations:[],_own:k};}
 function mixed(c,d){
 mixins.classes++;
 mixins.split+=d.split;
@@ -83139,15 +83227,18 @@ if(d.split!==0)c.methodDefs["web$taken()I"]={name:"web$taken",descriptor:"()I",a
 if(d.made!==null){
 c.methodDefs["web$made()V"]=d.made;
 d.changed.push("web$made()V");}
+// Variables of its body that pieces placed there read.
+for(const v of d.kept||_EA){
+const cell={value:null};
+c.methodDefs["web$keep"+v+"(Ljava/lang/Object;)V"]={name:"web$keep"+v,descriptor:"(Ljava/lang/Object;)V",accessFlags:ACC_STATIC,code:null,annotations:[],_cell:cell};
+c.methodDefs["web$kept"+v+"()Ljava/lang/Object;"]={name:"web$kept"+v,descriptor:"()Ljava/lang/Object;",accessFlags:ACC_STATIC,code:null,annotations:[],_cell:cell};}
 for(const m of d.site||_EA){
 if(m._callSites)c._pendingCall=null;
 c.methodDefs[m.name+m.descriptor]=m;
 d.changed.push(m.name+m.descriptor);}
 for(const[k,what]of d.placed||_EA)mixins.placed.push([c.name+"."+k,what]);
 // The engine's own body of a method, under a name of its own.
-for(const k of d.own){
-const i=k.indexOf("("),md=k==="<clinit>()V"?c._engInit:c.methodDefs[k];
-c.methodDefs[OWN_BODY+k]={name:OWN_BODY+k.slice(0,i),descriptor:k.slice(i),accessFlags:md.accessFlags,code:null,annotations:[],_own:k};}
+for(const k of d.own)ownMethod(c,k);
 mixins.methods+=d.changed.length;
 mixins.added+=d.added.length;
 if(d.changed.length)redirect(c.name,d.changed);
@@ -86815,6 +86906,7 @@ const body=ownBody(counterpart(c._eng,md._own))||blocked(c.name+"."+md._own);
 if(c._pendingCall!==undefined&&md._own.startsWith("<init>"))return wrapPw(compiledFn(function(r,...a){
 try{return body(r,a);}finally{if(c._pendingCall)c._pendingCall();}}));
 return wrapPw(body);}
+if(md._cell!==undefined)return wrapPw(compiledFn(k.endsWith("V")?function(r,a){md._cell.value=a;}:function(){return md._cell.value;}));
 if(md._taken===true)return wrapPw(compiledFn(function(){return E.x_taken();}));
 const set=changed.get(c);
 if(set!==undefined&&set.has(k)){
@@ -87138,8 +87230,8 @@ else for(let r=p,end=at[k+1];r<end;r++)out.push(b[r]);}
 for(const h of exceptionTable)if(h.startPc>=from&&h.endPc<=to&&h.startPc<h.endPc)
 outTable.push({startPc:map.get(h.startPc),endPc:map.get(h.endPc),handlerPc:map.get(h.handlerPc),catchType:h.catchType});}
 /** Execute the inserted bytecode unchanged. Only its input stack and return to the engine are new. */
-function operandMethod(name,desc,args,call,b,at,block,md,isStaticCall){
-const creation=call.name==="<init>",out=creation?[0x01,0x59]:isStaticCall?[]:[0x19,args],table=[];
+function operandMethod(name,desc,args,call,b,at,block,md,isStaticCall,given){
+const creation=call.name==="<init>"&&!given,out=creation?[0x01,0x59]:isStaticCall?[]:[0x19,args],table=[];
 let slot=(creation||isStaticCall)?args:args+1;
 for(const p of parseMethodDescriptor(call.descriptor).params){
 out.push(p==="J"?0x16:p==="F"?0x17:p==="D"?0x18:p.length>1?0x19:0x15,slot);
@@ -87318,8 +87410,8 @@ if(s<0&&i>1&&keys[i-2]!==null&&nthStored[i-2]>=0&&isStoreAt(x,ox[i-1]))s=find("S
 return s;};}}
 // What runs at a place has the object and the parameters as they are there, and variables only of its own: it
 // cannot end the method, and what it stores to a parameter would not get back.
-const alone=function(block){
-const mine=new Set();
+const alone=function(block,borrows){
+const mine=new Set(borrows?kept.keys():_EA);
 for(let k=block[0];k<block[1];k++){
 const p=at[k];
 if(isReturnOp(b[p]))return false;
@@ -87330,11 +87422,37 @@ if(v<args){if(l[1]!==0)return false;continue;}
 if(l[1]!==1&&!mine.has(v))return false;
 if(l[1]!==0)mine.add(v);}
 return true;};
+// A variable of the body such a piece reads, when it holds a new object right from its constructor and nothing else
+// ever: that constructor is then run from here too, and what it made is kept. Nothing when one is out of reach.
+const kept=new Map();
+const borrowed=function(block,until){
+const mine=new Set(),want=new Map(),result=[];
+for(let k=block[0];k<block[1];k++){
+const l=localOf(b,at[k]);
+if(l===null||l[0]<args)continue;
+if(l[1]===0&&!mine.has(l[0])&&!kept.has(l[0]))want.set(l[0],null);
+mine.add(l[0]);}
+for(const v of want.keys()){
+let call=null,from=-1;
+for(let k=0;k<ox.length-1;k++){
+const l=localOf(x,ox[k]);
+if(l===null||l[0]!==v||l[1]===0)continue;
+if(from>=0||k===0||k>=until||x[ox[k-1]]!==0xB7)return _EA;
+from=k-1;
+call=o.oldCp[u2At(x,ox[from]+1)];}
+if(from<0||call.name!=="<init>")return _EA;
+const id=o.callee(call),s=placeAt===null?-1:o.sites.indexOf("BM"+call.owner+".<init>"+call.descriptor);
+if(id===null||s<0||o.sites.indexOf(o.sites[s],s+1)>=0||placed.some(function(u){return u[0]===s&&u[2];})
+||args+1+parseMethodDescriptor(call.descriptor).paramSlots>255)return _EA;
+result.push([s,[from,from+1],{call,id,isStatic:false,given:true,keep:v}]);
+want.set(v,"L"+call.owner+";");}
+for(const[v,type]of want)kept.set(v,type);
+return result;};
 // Says whether a block has to be given up, which without o.partial means the whole method.
 const skip=function(block){
 left.push(callsIn(cls,b,at,block));
 return o.partial===true;};
-let i=0,j=0;
+let i=0,j=0,ending=-1;
 for(let k=0;k<runs.length;k++){
 const[kind,n]=runs[k];
 if(kind==="-"){
@@ -87376,21 +87494,30 @@ placed.push([s,block,{call,id,isStatic:isStaticCall}]);
 i++;k++;continue;}}}
 skip(block);
 continue;}
-// @WrapWithCondition asks in front of the call and jumps over it: the question and the call are one piece, which runs
-// with the operands at the method called.
-if(ctor&&o.partial&&s>=0&&o.callee&&runs[k+1]&&runs[k+1][0]==="="&&(x[ox[i]]===0xB6||x[ox[i]]===0xB8)){
-const call=o.oldCp[u2At(x,ox[i]+1)],isStaticCall=x[ox[i]]===0xB8;
+// @WrapWithCondition asks in front of the call and jumps over it, @ModifyArg changes what it gets: that and the call
+// are one piece, which runs with the operands at the method called. Of a new object that is its constructor.
+if(ctor&&o.partial&&s>=0&&o.callee&&runs[k+1]&&runs[k+1][0]==="="&&(x[ox[i]]===0xB6||x[ox[i]]===0xB7||x[ox[i]]===0xB8)){
+const call=o.oldCp[u2At(x,ox[i]+1)],isStaticCall=x[ox[i]]===0xB8,creation=call.name==="<init>";
 const asked="("+(isStaticCall?"":"L"+call.owner+";")+call.descriptor.slice(1,call.descriptor.lastIndexOf(")"))+")Z";
-let over=false;
+// MixinExtras ends the call with a jump to what follows, in case there is more to jump over.
+let end=j+1,over=false,jumps=false;
+if(runs[k+2]&&runs[k+2][0]==="+"&&runs[k+1][1]===1&&b[at[end]]===0xA7&&at[end]+s2At(b,at[end]+1)===at[end+1])end++;
 for(let m=block[0]+1;m<block[1];m++){
-const p=at[m],ask=b[p]===0x99&&p+s2At(b,p+1)===at[j+1]&&b[at[m-1] ]>=0xB6&&b[at[m-1]]<=0xB8?cls.cp[u2At(b,at[m-1]+1)]:null;
-if(ask&&ask.owner===cls.name&&ask.name.indexOf("$")>0&&ask.descriptor===asked)over=true;}
-const id=over&&call.descriptor.endsWith(")V")?o.callee(call):null;
+const p=at[m],ask=b[p]===0x99&&p+s2At(b,p+1)===at[end]&&b[at[m-1] ]>=0xB6&&b[at[m-1]]<=0xB8?cls.cp[u2At(b,at[m-1]+1)]:null;
+if(ask&&ask.owner===cls.name&&ask.name.indexOf("$")>0&&ask.descriptor===asked)over=true;
+const op=b[p];
+if(op>=0x99&&op<=0xA7||op===0xC6||op===0xC7)jumps=true;}
+const whole=over&&call.descriptor.endsWith(")V")&&!creation||!jumps&&wantsOperands(b,at,block)&&(creation||x[ox[i]]!==0xB7);
+const id=whole?o.callee(call):null;
 if(id!==null&&args+(isStaticCall?0:1)+parseMethodDescriptor(call.descriptor).paramSlots<=255){
-placed.push([s,[block[0],j+1],{call,id,isStatic:isStaticCall}]);
+placed.push([s,[block[0],over?end:j+1],{call,id,isStatic:isStaticCall,given:true}]);
+if(over&&end>j+1)ending=end-1;
 continue;}}
-// One that begins with a store wants operands, which a place does not have.
-if(s>=0&&!isStoreAt(b,at[block[0]]))placed.push([s,block]);
+if(block[0]===ending&&n===1)continue;
+// One that begins with what is on the stack wants operands, which a place does not have.
+if(s>=0&&!wantsOperands(b,at,block)){
+placed.push([s,block]);
+for(const u of ctor&&o.partial&&o.callee?borrowed(block,i):_EA)placed.push(u);}
 else if(!skip(block))return null;}}
 if(i!==ox.length-1||j!==at.length-1)return null;
 const inside=function(block){
@@ -87465,12 +87592,29 @@ if(name&&inside(end)&&alone(end))factories.push({method:operandMethod(name,desc,
 else if(!skip(end))return null;}
 const sites=[];
 for(const[s,block,replacement]of placed){
-if(inside(block)&&alone(block)){
+if(replacement&&replacement.keep!==undefined){
+const {id,call,keep}=replacement,desc=old.descriptor.slice(0,-2)+"L"+call.owner+";"+call.descriptor.slice(1),u={site:s,args,md,calls:""};
+const method=operandMethod("web$call"+s,desc,args,call,x,ox,[0,0],old,false,true),out=Array.from(method.code.bytes);
+const make=methodRef(cls,call.name,call.descriptor,call.owner),to=methodRef(cls,"web$keep"+keep,"(Ljava/lang/Object;)V");
+if(make>65535||to>65535)return null;
+out.pop();
+out.push(0xB7,make>>8,make&255,0x19,args,0xB8,to>>8,to&255,0xB1);
+method.code.bytes=new Uint8Array(out);
+u.wrapper={id,isStatic:false,method};
+sites.push(u);
+continue;}
+if(inside(block)&&alone(block,!replacement)){
 const u={site:s,b,at,block,md,args,calls:callsIn(cls,b,at,block)};
 if(replacement){
 const {id,call,isStatic:isStaticCall}=replacement;
 const desc=old.descriptor.slice(0,-2)+(isStaticCall?"":"L"+call.owner+";")+call.descriptor.slice(1);
-u.wrapper={id,isStatic:!!isStaticCall,method:operandMethod("web$call"+s,desc,args,call,b,at,block,md,!!isStaticCall)};}
+u.wrapper={id,isStatic:!!isStaticCall,method:operandMethod("web$call"+s,desc,args,call,b,at,block,md,!!isStaticCall,replacement.given)};}
+else for(let k=block[0];k<block[1];k++){
+const l=localOf(b,at[k]);
+if(l===null||!kept.has(l[0]))continue;
+const from=methodRef(cls,"web$kept"+l[0],"()Ljava/lang/Object;");
+if(from>65535)return null;
+(u.before||(u.before=new Map())).set(l[0],l[0]<256?[0xB8,from>>8,from&255,0x3A,l[0]]:[0xB8,from>>8,from&255,0xC4,0x3A,l[0]>>8,l[0]&255]);}
 sites.push(u);}
 else if(!skip(block))return null;}
 // Right after the super constructor: the engine says when, or else what does not look at the object goes first.
@@ -87553,15 +87697,21 @@ piece(block);
 out.push(back);}
 cases.forEach(function(g,n){put(q+12+n*4,start[g+1]);});}
 return{bytes:new Uint8Array(out),exceptionTable:table,maxStack:Math.max(md.code.maxStack,slot+2)+1,maxLocals:Math.max(md.code.maxLocals,slot),
-left,sites,factories,trivial:heads.length===0&&before.length===0&&later.length===0&&same.length===0,
+left,sites,factories,kept:Array.from(kept.keys()),trivial:heads.length===0&&before.length===0&&later.length===0&&same.length===0,
 apart:apart.map(function(block){return{b,at,block,md,oldMax};})};}
 /** The number of a method reference among the constants of a class, a new one if need be. */
-function methodRef(cls,name,desc){
-let n=cls.cp.findIndex(function(c){return c!==null&&c!==undefined&&c.tag===10&&c.name===name&&c.descriptor===desc;});
+function methodRef(cls,name,desc,owner=cls.name){
+let n=cls.cp.findIndex(function(c){return c!==null&&c!==undefined&&c.tag===10&&c.name===name&&c.descriptor===desc&&c.owner===owner;});
 if(n<0){
 n=cls.cp.length;
-cls.cp.push({tag:10,owner:cls.name,name,descriptor:desc});}
+cls.cp.push({tag:10,owner,name,descriptor:desc});}
 return n;}
+/** Whether a piece of code begins with what is on the stack: it stores that, or puts the object below it. */
+function wantsOperands(b,at,block){
+let p=at[block[0]];
+if(isStoreAt(b,p))return true;
+if(block[1]-block[0]>1&&(b[p]===0x2A||b[p]===0x01))p=at[block[0]+1];
+return b[p]>=0x57&&b[p]<=0x5F;}
 /** What a block of a mixin calls in the class it went into, which tells whose it is. */
 function callsIn(cls,b,at,block){
 const names=[];
@@ -87635,7 +87785,7 @@ return calls===1;}
  */
 function planClass(before,after,edits,about){
 const had=new Map(),now=new Map(),changed=[],added=[],own=new Set(),left=[],whole=[],made=[],makers=new Set(),sites=new Map();
-const placed=[],factories=[];
+const placed=[],factories=[],kept=[];
 let split=0;
 for(let i=0;i<before.methods.length;i++)had.set(before.methods[i].name+before.methods[i].descriptor,before.methods[i]);
 for(let i=0;i<after.methods.length;i++)now.set(after.methods[i].name+after.methods[i].descriptor,after.methods[i]);
@@ -87682,12 +87832,13 @@ for(const t of tries){
 const r=run(t,apart&&ctors.includes(t));
 if(r===null){whole.push(t.k);continue;}
 for(const n of r.left)left.push([t.k,n]);
+kept.push(...r.kept);
 for(const u of r.factories){factories.push(u.method);placed.push([t.k,u.calls]);}
 for(const u of r.sites){
 const a=sites.get(t.info.sites.hook);
 if(a===undefined)sites.set(t.info.sites.hook,[u]);
 else a.push(u);
-placed.push([t.k,u.calls]);}
+if(u.calls!=="")placed.push([t.k,u.calls]);}
 if(isEnumMade&&ctors.includes(t)&&r.trivial&&r.sites.length===0&&r.factories.length===0){
 const ciIdx=changed.indexOf(t.k);
 if(ciIdx>=0)changed.splice(ciIdx,1);
@@ -87701,7 +87852,7 @@ own.add(t.from);
 split++;}
 return{changed,added,own,split,whole,left,made:(made.length===0||isEnumMade)?null:madeMethod(made),
 enumMade:(made.length===0||!isEnumMade)?null:madeMethod(made),
-site:Array.from(sites,function(u){return siteMethod(u[0],u[1]);}).concat(factories),placed};}
+site:Array.from(sites,function(u){return siteMethod(u[0],u[1]);}).concat(factories),placed,kept};}
 /**
  * What mixins put inside a body that only the engine can run, as the method the engine calls at each place: hook is
  * its name and descriptor, which takes what the body took and then the number of the place.
@@ -87727,6 +87878,7 @@ numbers.forEach(function(n,i){
 put(q+8+i*8,n);
 put(q+12+i*8,out.length-pc);
 for(const u of by.get(n)){
+if(u.before)for(const load of u.before.values())out.push(...load);
 copyBlock(u.b,u.at,u.block,u.md.code.exceptionTable,out,table);
 stack=Math.max(stack,u.md.code.maxStack);
 locals=Math.max(locals,u.md.code.maxLocals);}

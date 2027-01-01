@@ -228,6 +228,62 @@ test("a call under a condition inside the constructor is asked about and made at
     assert.ok(plan(()=>2,[0x99,0,3]).left.length>0);
 });
 
+test("an argument of a constructor called inside the constructor is changed there (Global Packs)",()=>{
+    const host="fixture/Client",made="fixture/Repository",list="[Lfixture/Source;",sig="("+list+")V";
+    const keys=["BN"+made,"BM"+made+".<init>"+sig,"AM"+made+".<init>"+sig];
+    const plan=(callee,change=[0x4c,0x2a,0x2b,0xb6,0,3])=>{
+        const cp=[null,{tag:10,owner:"java/lang/Object",name:"<init>",descriptor:"()V"},{tag:10,owner:made,name:"<init>",descriptor:sig},
+            {tag:10,owner:host,name:"modify$abc000$test$sources",descriptor:"("+list+")"+list},{tag:7,name:made}];
+        const body=middle=>({name:host,cp,methods:[{name:"<init>",descriptor:"()V",accessFlags:1,
+            code:{bytes:Uint8Array.from([0x2a,0xb7,0,1,0xbb,0,4,0x59,1,...middle,0xb7,0,2,0x57,0xb1]),exceptionTable:[],maxStack:4,maxLocals:2}}]});
+        return ctx.plan(body([]),body(change),["<init>()V","<init>()V","=5+"+(change.length===6?4:3)+"=3"],
+            ()=>({maker:null,returns:1,partial:true,sites:{hook:"web$site0(I)V",keys,callee}}));
+    };
+    // The same with the handler's object put below the argument, as @ModifyExpressionValue does.
+    for(const change of [undefined,[0x2a,0x5f,0xb6,0,3]]){
+        const result=plan(()=>2,change),sites=[...result.site[0]._callSites.values()];
+        assert.equal(result.left.length,0);
+        assert.equal(sites[0].method.descriptor,"(L"+made+";"+list+")V");
+        assert.deepEqual([...sites[0].method.code.bytes],[0x19,1,0x19,2,...change||[0x4c,0x2a,0x2b,0xb6,0,3],0xb7,0,2,0xb1]);
+        assert.ok(plan(()=>null,change).left.length>0);}
+});
+
+test("a handler inside the constructor gets a variable that holds a new object (Remove Reloading Screen)",()=>{
+    const host="fixture/Client",made="fixture/Cookie",handler="handler$abc000$test$init";
+    const keys=["BN"+made,"BM"+made+".<init>()V","SM"+made+".<init>()V","AM"+made+".<init>()V","BMfixture/Tracy.ready()V","AMfixture/Tracy.ready()V"];
+    const plan=(callee,again=[])=>{
+        const cp=[null,{tag:10,owner:"java/lang/Object",name:"<init>",descriptor:"()V"},{tag:10,owner:made,name:"<init>",descriptor:"()V"},
+            {tag:10,owner:"fixture/Tracy",name:"ready",descriptor:"()V"},{tag:10,owner:host,name:handler,descriptor:"(L"+made+";)V"},{tag:7,name:made}];
+        const body=middle=>({name:host,cp:cp.map(c=>c&&{...c}),methods:[{name:"<init>",descriptor:"()V",accessFlags:1,
+            code:{bytes:Uint8Array.from([0x2a,0xb7,0,1,0xbb,0,5,0x59,0xb7,0,2,0x4c,...again,0xb8,0,3,...middle,0xb1]),exceptionTable:[],maxStack:4,maxLocals:2}}]});
+        const after=body([0x2a,0x2b,0xb6,0,4,0]),n=again.length;
+        return {after,result:ctx.plan(body([0]),after,["<init>()V","<init>()V","="+(7+n)+"+3=2"],
+            ()=>({maker:null,returns:1,partial:true,sites:{hook:"web$site0(I)V",keys,callee}}))};
+    };
+    const {after,result}=plan(call=>call.owner===made?7:null);
+    assert.equal(result.left.length,0);
+    assert.deepEqual([...result.kept],[1]);
+    const [site]=result.site,[[number,call]]=[...site._callSites];
+    assert.deepEqual([number,call.id,call.method.descriptor],[1,7,"(L"+made+";)V"]);
+    // What the constructor made is kept, and the piece takes it from there. Run both.
+    const rt=ctx.EaglerJvmTranslator.createRuntime(),got=[],cell={};
+    rt.registerNativeClass(made,{methods:{"<init>()V"(){this.ready=true;}}});
+    after.methods=[site,call.method,{name:handler,descriptor:"(L"+made+";)V",accessFlags:1,code:null},
+        {name:"web$keep1",descriptor:"(Ljava/lang/Object;)V",accessFlags:8,code:null},{name:"web$kept1",descriptor:"()Ljava/lang/Object;",accessFlags:8,code:null}];
+    const c=rt.defineClass({...after,superName:"java/lang/Object",interfaces:[],accessFlags:1,fields:[]});
+    c.methods[handler+"(L"+made+";)V"]=x=>{got.push(x);};
+    (c.staticMethods||={})["web$keep1(Ljava/lang/Object;)V"]=x=>{cell.value=x;};
+    c.staticMethods["web$kept1()Ljava/lang/Object;"]=()=>cell.value;
+    const self={__cls:host},cookie={__cls:made};
+    rt.compileMethod(c,call.method)(rt,[self,cookie]);
+    assert.equal(cookie.ready,true);
+    rt.compileMethod(c,site)(rt,[self,5]);
+    assert.deepEqual(got,[cookie]);
+    // A second store, or a constructor the engine does not hand over: the handler is reported.
+    assert.ok(plan(()=>7,[1,0x4c]).result.left.length>0);
+    assert.ok(plan(()=>null).result.left.length>0);
+});
+
 test("MixinMerged frames attribute failures across Wasm and recover only the crashing mod",()=>{
     const session=new Map(),reports=[];
     const tctx=vm.createContext({console,TextEncoder,TextDecoder,performance,URL,setTimeout,clearTimeout,atob,btoa,
