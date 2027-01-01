@@ -186,6 +186,9 @@ final class Official {
 
 	private void match(String selector, Set<String> into) {
 		// A selector is a name with or without owner and descriptor, or a pattern between slashes.
+		if (selector.startsWith("@")) { // a dynamic selector means nothing without its mixin
+			return;
+		}
 		ITargetSelector member;
 		try {
 			member = TargetSelector.parse(selector, null);

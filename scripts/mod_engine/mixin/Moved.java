@@ -221,6 +221,9 @@ final class Moved {
 	}
 
 	private static ITargetSelector parse(String selector) {
+		if (selector.startsWith("@")) { // a dynamic selector means nothing without its mixin
+			return null;
+		}
 		try {
 			return TargetSelector.parse(selector, null);
 		} catch (RuntimeException e) {
