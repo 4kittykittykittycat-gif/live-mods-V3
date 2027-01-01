@@ -85712,6 +85712,15 @@ continue;}
 if(DORMANT_ANY_MIXIN_RE.test(ref.name))return -1;
 if(typeof ref.owner==="string"&&ref.owner!==c.name&&!DORMANT_SAFE_OWNER_RE.test(ref.owner))return -1;}
 return found;}
+/** Whether a method or a part of it calls a handler of these mods, whatever else is in it. */
+function callsFabricHook(c,md,mods){
+const b=md.code.bytes,at=insnStarts(b)||[];
+for(let i=0;i+1<at.length;i++){
+if(b[at[i]]<0xB6||0xB9<b[at[i]])continue;
+const ref=c.cp[u2At(b,at[i]+1)],m=ref&&typeof ref.name==="string"?DORMANT_HANDLER_RE.exec(ref.name):null;
+if(m!==null&&mods.indexOf(m[1])>=0)return true;}
+if(md._callSites)for(const w of md._callSites.values())if(w&&w.method&&w.method.code&&callsFabricHook(c,w.method,mods))return true;
+return false;}
 function solelyFabricMixin(c,md,allowedMods){
 let total=scanFabricBytecode(c,md,allowedMods);
 if(total<0)return false;
@@ -85730,7 +85739,11 @@ if(rule===undefined&&k.startsWith("web$site$"))rule=DORMANT_SITE_RULES.get(c.nam
 if(rule===undefined)return null;
 const gs=_IA(rule.g)?rule.g:[rule.g];
 for(let i=0;i<gs.length;i++){if(awakeGroups.has(gs[i]))return null;}
-return solelyFabricMixin(c,md,rule.m)?gs:null;}
+if(solelyFabricMixin(c,md,rule.m))return gs;
+// Where a mod's own change keeps one of these hooks running, the others have to: LevelRenderer.render() prepares the
+// context that the rest hand to their listeners.
+if(gs.includes("level_render_events")&&callsFabricHook(c,md,rule.m))wakeDormant("level_render_events");
+return null;}
 function parkDormant(groups,ci,id,c,k,run){
 replaced.set(id,run);
 E.x_replace(id,0);
