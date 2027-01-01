@@ -89,6 +89,7 @@ public class WebMain {
 		System.setProperty("web263.lazyBlockCache", Boolean.toString(WebWorkerTransport.queryInt("lazyblockcache", 1) != 0));
 		System.setProperty("web263.lazyCriterionName", Boolean.toString(WebWorkerTransport.queryInt("lazycriterion", 1) != 0));
 		System.setProperty("web263.lazyUnifont", Boolean.toString(WebWorkerTransport.queryInt("lazyunifont", 1) != 0));
+		System.setProperty("web263.mods", Boolean.toString(modsRun()));
 		// Under Java mods models and atlases load with the resources: mods tell by that reload when they are complete.
 		System.setProperty("web263.lazyModels", Boolean.toString(WebWorkerTransport.queryInt("lazymodels", modsRun() ? 0 : 1) != 0));
 		if (WebWorkerTransport.inWorker()) {
