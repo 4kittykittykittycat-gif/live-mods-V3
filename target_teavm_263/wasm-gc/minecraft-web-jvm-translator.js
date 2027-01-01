@@ -7628,7 +7628,22 @@ for(let i=0;i<left.count;i++)rt._monEnter(left.obj);}
 return runBgFiber(rt,fiber,maxOps,deadlineMs);
 }finally{
 rt._monOuter.pop();
-fiber._monitors=swapMonitors(rt,outer);}}
+fiber._monitors=swapMonitors(rt,outer);
+// Blocks are left in the order opposite to that they were entered in, so the first monitor is there as long as any is.
+if(fiber._monitors.count>0&&!fiber.done)rt._monKeepers.add(fiber);
+else if(rt._monKeepers.size!==0)rt._monKeepers.delete(fiber);}}
+/** The game's thread comes to a monitor a background thread was interrupted in: that one goes on until it is out. */
+function passMonitor(rt,obj){
+if(rt._bgActiveFiber)return;
+const end=bgNowMs()+50;
+rt._monWanted=obj;
+for(const f of rt._monKeepers){
+let idle=0;
+while(idle<2&&!f.done&&bgNowMs()<end){
+const m=f._monitors;
+if(!(m.obj===obj&&m.count>0||(m.more.get(obj)|0)>0))break;
+idle=f.state==="RUNNABLE"&&stepBgFiber(rt,f,25000,end)>0?0:idle+1;}}
+rt._monWanted=null;}
 function runBgFiber(rt,fiber,maxOps,deadlineMs){
 const prevFiber=rt._bgActiveFiber;
 const prevDepth=rt._bgNativeDepth;
@@ -8093,6 +8108,7 @@ case 0xC3:{
 const obj=S.pop();
 rt._monExit(obj);
 frame.idx++;
+if(rt._monWanted===obj&&rt._monCount(obj)===0)return ops;
 break;}
 case 0xC4:{
 const sub=insn.subOp;
@@ -54227,6 +54243,8 @@ _boolTrue:null,
 _boolFalse:null,
 _monitorLocks:new WeakMap(),
 _monOuter:[],
+_monKeepers:new Set(),
+_monWanted:null,
 _monObj0:null,
 _monCnt0:0,
 _monCount(obj){
@@ -54234,6 +54252,7 @@ return(this._monObj0===obj?this._monCnt0:0)+(this._monitorLocks.get(obj)|0);},
 _monEnter(obj){
 if(obj==null)throw this.makeException(_NPE,"monitor on null");
 if(typeof obj==="object"||typeof obj==="function"){
+if(this._monKeepers.size!==0)passMonitor(this,obj);
 if(this._monCnt0===0){this._monObj0=obj;this._monCnt0=1;return;}
 if(this._monObj0===obj){this._monCnt0++;return;}
 this._monitorLocks.set(obj,(this._monitorLocks.get(obj)|0)+1);}},
