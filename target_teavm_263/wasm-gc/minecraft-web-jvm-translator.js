@@ -8019,7 +8019,7 @@ frame.idx=preIdx;
 throw e;}
 }else if(recv.__samMethodMap){
 const lt=recv.__lambdaTarget;
-if(lt&&lt.direct&&recv.__samName===ref.name&&fiber.frames.length<96){
+if(lt&&lt.direct&&recv.__samName===ref.name&&(recv.__samMethodMap[ref.name+ref.descriptor]===true||!rt._hasConcreteMethodOnIface(recv.__cls,ref.name,ref.descriptor))&&fiber.frames.length<96){
 const lf=bgLambdaFrame(rt,lt,args,recv.__lambdaSite);
 if(lf!==null){
 frame.idx++;
