@@ -133,6 +133,7 @@ try {
 	fs.rmSync(W, { recursive: true, force: true }); fs.mkdirSync(W, { recursive: true });
 	const srv = await server(); say("server ready");
 	start("relay", VEX, [], { env: { ...process.env, BIND: "127.0.0.1:8080", ALLOW_ORIGIN: "*", LAN_DISABLE: "true" } });
+	await until("the relay", 30000, async () => { try { return (await fetch("http://127.0.0.1:8080/")).status > 0; } catch { return false; } });
 	udp = createRelay({ allow: ["127.0.0.1", "localhost"], allowPrivate: true }); await new Promise((ok) => udp.server.listen(8090, "127.0.0.1", ok));
 	if (args.includes("--check-server")) {
 		// The game reaches the server through a Wisp stream: packet = type u8, stream u32, payload; connect = TCP u8, port u16, host.

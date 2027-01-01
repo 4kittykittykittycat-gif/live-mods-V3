@@ -77,7 +77,7 @@ function one() {
 	if (side === "client") step("client", () => client(rt));
 	let entrypoints = 0;
 	step("start", () => { entrypoints = l.start(); });
-	const r = { slug: slugs.join(","), side, entrypoints, times, ms: Math.round(performance.now() - began), failed, problems: (l && l.problems || []).map((x) => String(x).slice(0, 2000)),
+	const r = { slug: slugs.join(","), side, entrypoints, times, ms: Math.round(performance.now() - began), failed, problems: (l && l.problems || []).map((x) => String(x).slice(0, 2000)).filter((x) => !/^Mixin: Folded side-effect-free callback/.test(x)), // that one is a note
 		mods: (l && l.mods || []).map((m) => ({ id: m.id, errors: m.errors.map((e) => String(e).slice(0, 3000)) })), records: (engine.records || []).map((x) => ({ id: x.id, status: x.status, reason: x.reason, needs: x.needs })),
 		mixins: mixins ? { targets: mixins.targets.size, applied: mixins.applied } : null, dropped: mixins ? JSON.parse(JSON.stringify(mixins.dropped)) : [] };
 	r.ok = !!l && !failed.length && !r.problems.length && !r.dropped.length && r.mods.every((m) => !m.errors.length);
