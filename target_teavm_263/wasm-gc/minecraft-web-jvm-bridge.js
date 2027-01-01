@@ -19500,6 +19500,8 @@ var offlineId=function(name){return _ND[_JU+"UUID"].staticMethods.nameUUIDFromBy
 var gpKey=function(p){return p._id?javaToString(rt,p._id):"";};
 _R(_CM+"authlib/GameProfile",{
 engine:true,
+// Mods read these through reflection.
+fields:{id:{get(){return this._id||null;},set(v){this._id=v;}},name:{get(){return this.name();},set(v){this._name=v;}},properties:{get(){return this.properties();},set(v){this._props=v;}}},
 methods:{
 "<init>"(id,name){this._id=id;this._name=toJsStr(name||"");},
 "<init>(Ljava/util/UUID;Ljava/lang/String;Lcom/mojang/authlib/properties/PropertyMap;)V"(id,name,props){this._id=id;this._name=toJsStr(name||"");this._props=props;},
@@ -19516,6 +19518,7 @@ properties(){return this._props||(this._props=rt.getStatic(_CM+"authlib/properti
 var PM=_CM+"authlib/properties/PropertyMap",PR=_CM+"authlib/properties/Property";
 _R(PR,{
 engine:true,
+fields:{name:{get(){return this._n;},set(v){this._n=v;}},value:{get(){return this._v;},set(v){this._v=v;}},signature:{get(){return this._s;},set(v){this._s=v;}}},
 methods:{
 "<init>(Ljava/lang/String;Ljava/lang/String;)V"(n,v){this._n=n;this._v=v;this._s=null;},
 "<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"(n,v,s){this._n=n;this._v=v;this._s=s;},
