@@ -9018,22 +9018,28 @@ function javaExactArraycopy(rt,src,srcPos,dst,dstPos,length){
 if(src==null||dst==null)throw rt.makeException(_NPE,"arraycopy null");
 arraycopyHere(rt,src,srcPos,dst,dstPos,length);
 if(dst.__e!==undefined&&(length|0)>0)rt._engine.arrayPut(dst,dstPos|0,length|0);}
+const PRIMS={Z:"boolean",B:"byte",C:"char",S:"short",I:"int",J:"long",F:"float",D:"double"};
+const arrayKind=(a)=>_IA(a)?"object array":PRIMS[String(a.__cls||"").slice(1)]||"int";
+const storeText=(s,to)=>"arraycopy: element type mismatch: can not cast one of the elements of "+String(s.__cls||"[Ljava/lang/Object;").replace(/^\[L?|;$/g,"").replace(/\//g,".")+"[] to the type of the destination array, "+to.replace(/\//g,".");
 function arraycopyHere(rt,src,srcPos,dst,dstPos,length){
 const s=(typeof src==="object"&&src._arr&&!_IA(src)&&!ArrayBuffer.isView(src))?src._arr:src;
 const d=(typeof dst==="object"&&dst._arr&&!_IA(dst)&&!ArrayBuffer.isView(dst))?dst._arr:dst;
 const sIsView=ArrayBuffer.isView(s),dIsView=ArrayBuffer.isView(d);
 const sIsArr=_IA(s),dIsArr=_IA(d);
 if((!sIsView&&!sIsArr)||(!dIsView&&!dIsArr)){
-throw rt.makeException(_JL+"ArrayStoreException","arraycopy: source or destination is not an array");}
+const bad=!sIsView&&!sIsArr;
+throw rt.makeException(_JL+"ArrayStoreException","arraycopy: "+(bad?"source":"destination")+" type "+rt._getClassName(bad?src:dst).replace(/\//g,".")+" is not an array");}
 if(sIsView!==dIsView){
-throw rt.makeException(_JL+"ArrayStoreException","arraycopy: primitive vs object array mismatch");}
+throw rt.makeException(_JL+"ArrayStoreException","arraycopy: type mismatch: can not copy "+arrayKind(s)+"[] into "+arrayKind(d)+"[]");}
 if(sIsView&&dIsView&&(s.constructor!==d.constructor||(s.__cls&&d.__cls&&s.__cls!==d.__cls))){
-throw rt.makeException(_JL+"ArrayStoreException","arraycopy: incompatible primitive array types");}
+throw rt.makeException(_JL+"ArrayStoreException","arraycopy: type mismatch: can not copy "+arrayKind(s)+"[] into "+arrayKind(d)+"[]");}
 const len=length|0;
 const sPos=srcPos|0;
 const dPos=dstPos|0;
 if(len<0||sPos<0||dPos<0||sPos+len>s.length||dPos+len>d.length){
-throw rt.makeException(_JL+"ArrayIndexOutOfBoundsException","arraycopy: length="+len+" srcPos="+sPos+" dstPos="+dPos);}
+const at=(what,i,a)=>what+" index "+i+" out of bounds for "+arrayKind(a)+"["+a.length+"]";
+throw rt.makeException(_JL+"ArrayIndexOutOfBoundsException","arraycopy: "+(sPos<0?at("source",sPos,s):dPos<0?at("destination",dPos,d):len<0?"length "+len+" is negative":
+sPos+len>s.length?at("last source",sPos+len,s):at("last destination",dPos+len,d)));}
 if(len===0)return;
 if(sIsView){
 if(s===d)d.copyWithin(dPos,sPos,sPos+len);
@@ -9053,13 +9059,13 @@ if(s===d&&dPos>sPos){
 for(let i=len-1;i>=0;i--){
 const v=s[sPos+i];
 if(v!=null&&!rt.isInstanceOf(v,elemCls)&&!rt._canCastThroughStub(v,elemCls)){
-throw rt.makeException(_JL+"ArrayStoreException",rt._getClassName(v)+" cannot be stored in "+(d.__cls||("[L"+elemCls+";")));}
+throw rt.makeException(_JL+"ArrayStoreException",storeText(s,elemCls));}
 d[dPos+i]=v;}
 }else{
 for(let i=0;i<len;i++){
 const v=s[sPos+i];
 if(v!=null&&!rt.isInstanceOf(v,elemCls)&&!rt._canCastThroughStub(v,elemCls)){
-throw rt.makeException(_JL+"ArrayStoreException",rt._getClassName(v)+" cannot be stored in "+(d.__cls||("[L"+elemCls+";")));}
+throw rt.makeException(_JL+"ArrayStoreException",storeText(s,elemCls));}
 d[dPos+i]=v;}}
 return;}
 if(s===d&&dPos>sPos){
@@ -49984,6 +49990,139 @@ if(oo<0||to<0)return 0;if(to>a.length-len)return 0;if(o==null)throw npe('Cannot 
 "describeConstable()Ljava/util/Optional;"(){return _is(_JU+"Optional","of","(Ljava/lang/Object;)Ljava/util/Optional;",[S(this)]);},
 "resolveConstantDesc(Ljava/lang/invoke/MethodHandles$Lookup;)Ljava/lang/String;"(){return S(this);}};
 if(NC(_STR))_reg(_STR,{methods:strM});
+// ---- ranges and nulls of String, StringBuilder, StringBuffer and Arrays: the exceptions of JDK 25, where a plain
+// JavaScript answer (0, an empty text, a clamped range) lets a parser run on past its end ----
+{
+const IOOBE=_JL+"IndexOutOfBoundsException",AIOOBE=_JL+"ArrayIndexOutOfBoundsException";
+const rng=(b,e,n)=>"Range ["+b+", "+e+") out of bounds for length "+n;
+const idx=(i,n)=>{if(i<0||i>=n)throw _mEx(SIOOBE,"Index "+i+" out of bounds for length "+n);};
+const span=(b,e,n,x)=>{if(b<0||b>e||e>n)throw _mEx(x||SIOOBE,rng(b,e,n));};
+const part=(o,c,n)=>{if((o|c)<0||c>n-o)throw _mEx(SIOOBE,rng(o,o+" + "+c,n));};
+const count=(n)=>{if(n<0)throw _mEx(_IAE,"count is negative: "+n);return n;};
+const noLen=(v,name)=>{if(v==null)throw npe('Cannot invoke "String.length()" because "'+name+'" is null');return S(v);};
+const noVal=(v,name)=>{if(v==null)throw npe('Cannot read field "value" because "'+name+'" is null');return S(v);};
+const noArr=(v,name)=>{if(v==null)throw npe('Cannot read the array length because "'+name+'" is null');return v;};
+const seq=(v)=>v==null?"null":typeof v==="string"?v:rt.jvmToString(v,_LO);
+const chars=(a,o,n)=>{let r="";for(let i=o,e=o+n;i<e;i+=8192)r+=String.fromCharCode.apply(null,a.subarray?a.subarray(i,Math.min(e,i+8192)):a.slice(i,Math.min(e,i+8192)));return r;};
+const before=(s,i)=>{i=(i|0)-1|0;idx(i,s.length);const c=s.charCodeAt(i);if(c>=0xDC00&&c<=0xDFFF&&i>0){const h=s.charCodeAt(i-1);if(h>=0xD800&&h<=0xDBFF)return((h-0xD800)<<10)+(c-0xDC00)+0x10000;}return c;};
+const points=(s,b,e)=>{b|=0;e|=0;span(b,e,s.length,IOOBE);let n=e-b;for(let i=b;i<e-1;i++){const c=s.charCodeAt(i);if(c>=0xD800&&c<=0xDBFF){const d=s.charCodeAt(i+1);if(d>=0xDC00&&d<=0xDFFF){n--;i++;}}}return n;};
+const move=(s,i,by)=>{i|=0;by|=0;if(i<0||i>s.length)throw _mEx(IOOBE,null);
+for(;by>0;by--){if(i>=s.length)throw _mEx(IOOBE,null);i+=s.codePointAt(i)>0xFFFF?2:1;}
+for(;by<0;by++){if(i<=0)throw _mEx(IOOBE,null);i-=before(s,i)>0xFFFF?2:1;}return i;};
+const setText=(o,v)=>{o.__value=v;o._strValue=v;o.value=v;};
+const charsOf=(a)=>{noArr(a,"value");return chars(a,0,a.length);};
+const charsIn=(a,o,n)=>{noArr(a,"value");o|=0;n|=0;part(o,n,a.length);return chars(a,o,n);};
+const sub1=(s,b)=>{b|=0;span(b,s.length,s.length);return s.substring(b);},sub2=(s,b,e)=>{b|=0;e|=0;span(b,e,s.length);return s.substring(b,e);};
+if(NC(_STR))_reg(_STR,{methods:{
+"<init>([C)V"(a){setText(this,charsOf(a));},
+"<init>([CII)V"(a,o,n){setText(this,charsIn(a,o,n));},
+"charAt(I)C"(i){const s=S(this);i|=0;idx(i,s.length);return s.charCodeAt(i);},
+"codePointAt(I)I"(i){const s=S(this);i|=0;idx(i,s.length);return s.codePointAt(i);},
+"codePointBefore(I)I"(i){return before(S(this),i);},
+"codePointCount(II)I"(b,e){return points(S(this),b,e);},
+"offsetByCodePoints(II)I"(i,by){return move(S(this),i,by);},
+"substring(I)Ljava/lang/String;"(b){return sub1(S(this),b);},
+"substring(II)Ljava/lang/String;"(b,e){return sub2(S(this),b,e);},
+"subSequence(II)Ljava/lang/CharSequence;"(b,e){return sub2(S(this),b,e);},
+"repeat(I)Ljava/lang/String;"(n){return S(this).repeat(count(n|0));},
+"startsWith(Ljava/lang/String;)Z"(p){return S(this).startsWith(noLen(p,"prefix"))?1:0;},
+"startsWith(Ljava/lang/String;I)Z"(p,o){const s=S(this),q=noLen(p,"prefix");o|=0;return o>=0&&o<=s.length-q.length&&s.startsWith(q,o)?1:0;},
+"endsWith(Ljava/lang/String;)Z"(p){return S(this).endsWith(noLen(p,"suffix"))?1:0;},
+"contains(Ljava/lang/CharSequence;)Z"(c){if(c==null)throw npe('Cannot invoke "java.lang.CharSequence.toString()" because "s" is null');return S(this).includes(seq(c))?1:0;},
+"concat(Ljava/lang/String;)Ljava/lang/String;"(o){if(o==null)throw npe('Cannot invoke "String.isEmpty()" because "str" is null');return S(this)+S(o);},
+"compareTo(Ljava/lang/String;)I"(o){const a=S(this),b=noVal(o,"anotherString"),n=Math.min(a.length,b.length);for(let i=0;i<n;i++){const d=a.charCodeAt(i)-b.charCodeAt(i);if(d!==0)return d;}return a.length-b.length;},
+"indexOf(Ljava/lang/String;)I"(p){if(p==null)throw npe('Cannot invoke "String.coder()" because "str" is null');return S(this).indexOf(S(p));},
+"indexOf(Ljava/lang/String;I)I"(p,o){return S(this).indexOf(noLen(p,"tgtStr"),o|0);},
+"lastIndexOf(Ljava/lang/String;)I"(p){return S(this).lastIndexOf(noVal(p,"tgtStr"));},
+"lastIndexOf(Ljava/lang/String;I)I"(p,o){const q=noVal(p,"tgtStr");return(o|0)<0?-1:S(this).lastIndexOf(q,o|0);},
+"indexOf(III)I"(ch,b,e){const s=S(this);b|=0;e|=0;span(b,e,s.length);const t=cpStr(ch|0);if(t===null)return-1;const r=s.indexOf(t,b);return(r<0||r+t.length>e)?-1:r;},
+"indexOf(Ljava/lang/String;II)I"(p,b,e){const s=S(this),q=noLen(p,"str");b|=0;e|=0;span(b,e,s.length);return s.substring(0,e).indexOf(q,b);},
+"getChars(II[CI)V"(b,e,d,at){const s=S(this);b|=0;e|=0;at|=0;span(b,e,s.length);noArr(d,"dst");part(at,e-b,d.length);for(let i=b;i<e;i++)d[at+i-b]=s.charCodeAt(i);}},
+staticMethods:{
+"valueOf([C)Ljava/lang/String;":charsOf,"copyValueOf([C)Ljava/lang/String;":charsOf,
+"valueOf([CII)Ljava/lang/String;":charsIn,"copyValueOf([CII)Ljava/lang/String;":charsIn}});
+for(const cn of[_JL+"StringBuilder",_JL+"StringBuffer"]){
+if(!NC(cn))continue;
+const R=")L"+cn+";",B=(o)=>typeof o._buf==="string"?o._buf:(o._buf="");
+const put=(o,at,t)=>{const s=B(o);at|=0;span(at,s.length,s.length);o._buf=s.substring(0,at)+t+s.substring(at);return o;};
+const M={
+"<init>(I)V"(n){n|=0;if(n<0)throw _mEx(_JL+"NegativeArraySizeException",String(n));this._buf="";},
+"<init>(Ljava/lang/String;)V"(t){this._buf=noLen(t,"str");},
+"<init>(Ljava/lang/CharSequence;)V"(t){if(t==null)throw npe('Cannot invoke "java.lang.CharSequence.length()" because "seq" is null');this._buf=seq(t);},
+"charAt(I)C"(i){const s=B(this);i|=0;idx(i,s.length);return s.charCodeAt(i);},
+"codePointAt(I)I"(i){const s=B(this);i|=0;idx(i,s.length);return s.codePointAt(i);},
+"codePointBefore(I)I"(i){return before(B(this),i);},
+"codePointCount(II)I"(b,e){return points(B(this),b,e);},
+"offsetByCodePoints(II)I"(i,by){return move(B(this),i,by);},
+"substring(I)Ljava/lang/String;"(b){return sub1(B(this),b);},
+"substring(II)Ljava/lang/String;"(b,e){return sub2(B(this),b,e);},
+"subSequence(II)Ljava/lang/CharSequence;"(b,e){return sub2(B(this),b,e);},
+"indexOf(Ljava/lang/String;)I"(p){return B(this).indexOf(noLen(p,"tgtStr"));},
+"indexOf(Ljava/lang/String;I)I"(p,o){return B(this).indexOf(noLen(p,"tgtStr"),o|0);},
+"lastIndexOf(Ljava/lang/String;)I"(p){return B(this).lastIndexOf(noVal(p,"tgtStr"));},
+"lastIndexOf(Ljava/lang/String;I)I"(p,o){const q=noVal(p,"tgtStr");return(o|0)<0?-1:B(this).lastIndexOf(q,o|0);},
+"getChars(II[CI)V"(b,e,d,at){const s=B(this);b|=0;e|=0;at|=0;span(b,e,s.length);noArr(d,"dst");span(at,at+e-b,d.length,IOOBE);for(let i=b;i<e;i++)d[at+i-b]=s.charCodeAt(i);},
+"setCharAt(IC)V"(i,c){const s=B(this);i|=0;idx(i,s.length);this._buf=s.substring(0,i)+String.fromCharCode(c)+s.substring(i+1);},
+"setLength(I)V"(n){const s=B(this);n|=0;if(n<0)throw _mEx(SIOOBE,"String index out of range: "+n);this._buf=n<=s.length?s.substring(0,n):s+"\0".repeat(n-s.length);},
+["deleteCharAt(I"+R](i){const s=B(this);i|=0;idx(i,s.length);this._buf=s.substring(0,i)+s.substring(i+1);return this;},
+["delete(II"+R](b,e){const s=B(this);b|=0;e=Math.min(e|0,s.length);span(b,e,s.length);this._buf=s.substring(0,b)+s.substring(e);return this;},
+["replace(IILjava/lang/String;"+R](b,e,t){const s=B(this);b|=0;e=Math.min(e|0,s.length);span(b,e,s.length);this._buf=s.substring(0,b)+noLen(t,"str")+s.substring(e);return this;},
+["append([C"+R](a){noArr(a,"str");this._buf=B(this)+chars(a,0,a.length);return this;},
+["append([CII"+R](a,o,n){noArr(a,"str");o|=0;n|=0;span(o,o+n|0,a.length,IOOBE);this._buf=B(this)+chars(a,o,n);return this;},
+["append(Ljava/lang/CharSequence;II"+R](t,b,e){const q=seq(t);b|=0;e|=0;span(b,e,q.length,IOOBE);this._buf=B(this)+q.substring(b,e);return this;},
+["insert(ILjava/lang/String;"+R](i,t){return put(this,i,t==null?"null":S(t));},
+["insert(ILjava/lang/Object;"+R](i,t){const s=B(this);span(i|0,s.length,s.length);return put(this,i,rt.jvmToString(t,_LO));},
+["insert(ILjava/lang/CharSequence;"+R](i,t){return put(this,i,seq(t));},
+["insert(ILjava/lang/CharSequence;II"+R](i,t,b,e){const q=seq(t),n=B(this).length;b|=0;e|=0;span(i|0,n,n);span(b,e,q.length,IOOBE);return put(this,i,q.substring(b,e));},
+["insert(I[C"+R](i,a){const n=B(this).length;span(i|0,n,n);noArr(a,"str");return put(this,i,chars(a,0,a.length));},
+["insert(I[CII"+R](i,a,o,c){const n=B(this).length;o|=0;c|=0;span(i|0,n,n);noArr(a,"str");span(o,o+c|0,a.length);return put(this,i,chars(a,o,c));},
+["insert(IC"+R](i,c){return put(this,i,String.fromCharCode(c));},
+["insert(IZ"+R](i,z){return put(this,i,z?"true":"false");},
+["insert(II"+R](i,v){return put(this,i,String(v|0));},
+["insert(IJ"+R](i,v){return put(this,i,String(v));},
+["insert(IF"+R](i,v){return put(this,i,formatJavaFloat(Number(v),true));},
+["insert(ID"+R](i,v){return put(this,i,formatJavaFloat(Number(v),false));},
+["appendCodePoint(I"+R](c){c|=0;if(c<0||c>0x10FFFF)throw badCp(c);this._buf=B(this)+String.fromCodePoint(c);return this;},
+["repeat(II"+R](c,n){count(n|=0);c|=0;if(c<0||c>0x10FFFF)throw badCp(c);this._buf=B(this)+String.fromCodePoint(c).repeat(n);return this;},
+["repeat(Ljava/lang/CharSequence;I"+R](t,n){count(n|=0);this._buf=B(this)+seq(t).repeat(n);return this;}};
+_reg(cn,{methods:M});}
+// Arrays: the checks of the JDK in front of what is there
+const within=(a,f,t)=>{const n=noArr(a,"a").length;if(f>t)throw _mEx(_IAE,"fromIndex("+f+") > toIndex("+t+")");if(f<0)throw _mEx(AIOOBE,"Array index out of range: "+f);if(t>n)throw _mEx(AIOOBE,"Array index out of range: "+t);};
+const ar=NC(_JU+"Arrays");
+if(ar){
+const K=["Z","B","C","S","I","J","F","D","Ljava/lang/Object;"],made={};
+const kept=(name,desc)=>ar.staticMethods[name+desc]||ar.methods[name+desc]||ar.staticMethods[name]||ar.methods[name];
+const guard=(name,desc,check)=>{const f=kept(name,desc);if(typeof f==="function")made[name+desc]=function(){check.apply(null,arguments);return f.apply(this,arguments);};};
+const one=(a,f,t)=>within(a,f|0,t|0),two=(a,f,t,b,g,u)=>{within(a,f|0,t|0);within(b,g|0,u|0);};
+const wide=new DataView(new ArrayBuffer(8)),bits=(v)=>{wide.setFloat64(0,v);return wide.getBigInt64(0);};
+const size=(a,n)=>{if((n|=0)<0)throw _mEx(_JL+"NegativeArraySizeException",String(n));noArr(a,"original");};
+const order=(x,y)=>x<y?-1:x>y?1:0,floats=(x,y)=>{if(x<y)return-1;if(x>y)return 1;return order(bits(x),bits(y));};
+const search=(a,f,t,c)=>{t--;while(f<=t){const m=(f+t)>>>1,r=c(a[m]);if(r<0)f=m+1;else if(r>0)t=m-1;else return m;}return-(f+1);};
+const byOrder=(c)=>(x,y)=>c==null?_ii(x,_JL+"Comparable","compareTo",_DOI,[y])|0:_ii(c,_JU+"Comparator","compare","(Ljava/lang/Object;Ljava/lang/Object;)I",[x,y])|0;
+for(const k of K){
+const A="["+k,obj=k.length>1,cmp=obj?byOrder(null):k==="F"||k==="D"?floats:order;
+made["fill("+A+"II"+k+")V"]=function(a,f,t,v){f|=0;t|=0;within(a,f,t);a.fill(v,f,t);if(a.__e!==undefined&&t>f)rt._engine.arrayPut(a,f,t-f);};
+guard("mismatch","("+A+"II"+A+"II)I",two);
+guard("equals","("+A+"II"+A+"II)Z",two);
+if(!obj){
+const less="ZBCS".includes(k)?(x,y)=>x-y:cmp;
+const pair=(a,f,t,b,g,u)=>{const n=Math.min(t-f,u-g);for(let i=0;i<n;i++){const d=less(a[f+i],b[g+i]);if(d!==0)return d;}return(t-f)-(u-g);};
+made["compare("+A+A+")I"]=(a,b)=>a===b?0:a==null||b==null?(a==null?-1:1):pair(a,0,a.length,b,0,b.length);
+made["compare("+A+"II"+A+"II)I"]=(a,f,t,b,g,u)=>{two(a,f,t,b,g,u);return pair(a,f|0,t|0,b,g|0,u|0);};}
+guard("copyOf","("+A+"I)"+A,size);
+const cut=(a,f,t)=>{f|=0;t|=0;const n=noArr(a,"original").length,len=t-f|0;if(len<0)throw _mEx(_IAE,f+" > "+t);
+const at=f<0?"source index "+f+" out of bounds for "+(obj?"object array":PRIMS[k])+"["+n+"]":f>n?"length "+(n-f)+" is negative":null;
+if(at!==null)throw _mEx(AIOOBE,"arraycopy: "+at);};
+guard("copyOfRange","("+A+"II)"+A,cut);
+if(obj){guard("copyOf","("+A+"ILjava/lang/Class;)"+A,size);guard("copyOfRange","("+A+"IILjava/lang/Class;)"+A,cut);}
+if(k==="Z")continue;
+guard("sort","("+A+"II)V",one);guard("parallelSort","("+A+"II)V",one);
+made["binarySearch("+A+k+")I"]=(a,v)=>search(noArr(a,"a"),0,a.length,(x)=>cmp(x,v));
+made["binarySearch("+A+"II"+k+")I"]=(a,f,t,v)=>{f|=0;t|=0;within(a,f,t);return search(a,f,t,(x)=>cmp(x,v));};}
+guard("sort","([Ljava/lang/Object;IILjava/util/Comparator;)V",one);
+made["binarySearch([Ljava/lang/Object;Ljava/lang/Object;Ljava/util/Comparator;)I"]=(a,v,c)=>{const o=byOrder(c);return search(noArr(a,"a"),0,a.length,(x)=>o(x,v));};
+made["binarySearch([Ljava/lang/Object;IILjava/lang/Object;Ljava/util/Comparator;)I"]=(a,f,t,v,c)=>{f|=0;t|=0;within(a,f,t);const o=byOrder(c);return search(a,f,t,(x)=>o(x,v));};
+regStatics(_JU+"Arrays",made);}}
 try{const cio=rt.getStatic(_STR,"CASE_INSENSITIVE_ORDER","Ljava/util/Comparator;");if(cio&&typeof cio==="object"){const f=function(a,b){if(a==null)throw npe('Cannot read field "value" because "s1" is null');if(b==null)throw npe('Cannot read field "value" because "s2" is null');return ciCmp(S(a),S(b));};cio.compare=f;cio["compare(Ljava/lang/Object;Ljava/lang/Object;)I"]=f;cio["compare(Ljava/lang/String;Ljava/lang/String;)I"]=f;}}catch(_e){}
 })();
 // ---- iofix-v1: java.io.File path strings, directory listing, Files.list/walk/find/newDirectoryStream, globs ----
