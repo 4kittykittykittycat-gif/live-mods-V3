@@ -6624,7 +6624,7 @@ if(!p||p==="."){return null;}
 var ri=p.lastIndexOf("/");
 return ri<=0?null:makeRelPathObj(p.slice(0,ri));}
 if(p.length>2&&p.slice(-2)==="/."){return makePathObj(p.slice(0,-2));}
-if(p==="/"||p===""){return null;}
+if(p==="/"||p===""){return this._gameDir?makePathObj("/"):null;}
 var i=p.lastIndexOf("/");
 if(i<0){return null;}
 return makePathObj(i===0?"/":p.slice(0,i));};
@@ -6676,7 +6676,11 @@ if(b===a){return makeRelPathObj("");}
 if(b.indexOf(a==="/"?"/":(a+"/"))===0){
 var rel=b.slice(a==="/"?1:a.length+1);
 return makeRelPathObj(rel);}
-return makeRelPathObj(b);};
+if(!this._relative!==(b.charAt(0)==="/")){return makeRelPathObj(b);}
+// Up to what both have in common, then down again.
+var as=a.split("/").filter(Boolean),bs=b.split("/").filter(Boolean),c=0;
+while(c<as.length&&c<bs.length&&as[c]===bs[c]){c++;}
+return makeRelPathObj(as.slice(c).map(function(){return "..";}).concat(bs.slice(c)).join("/"));};
 pathMethods.toUri=function(){var u="file://"+VFS.normalize(this._path||"/");return _O("java/net/URI",{_str:u,_uri:u});};
 pathMethods.compareTo=function(o){
 var a=this._path||"",b=(o&&o._path!==undefined)?String(o._path):toJsStr(o);
@@ -6711,6 +6715,7 @@ pathMethods[n]=function(o){
 if(pathIs(o)&&o._zfs!==this._zfs&&(n==="resolve"||n==="resolveSibling"||n==="relativize")){throw rt.makeException(_JN+"file/ProviderMismatchException",null);}
 var r=f.apply(this,arguments);
 if(this._zfs&&r&&r!==this&&r!==o){r._zfs=this._zfs;}
+if(this._gameDir&&r&&(n==="toAbsolutePath"||n==="normalize"||n==="toRealPath")){r._gameDir=true;}
 return r;};});
 ["iterator","spliterator"].forEach(function(n){
 var f=pathMethods[n];
@@ -18604,7 +18609,8 @@ isModLoaded:_B(function(id){
 return!!getModContainersCache().byId[toJsStr(id)];}),
 getConfigDir(){VFS.mkdirs("/config");return _O(_JN+"file/Path",{_path:"/config"});},
 getConfigDirectory(){VFS.mkdirs("/config");return _O(_JI+"File",{_path:"/config"});},
-getGameDir(){return _O(_JN+"file/Path",{_path:"/"});},
+// The game's folder is the root here. On a desktop it always lies in another one, and mods ask for that one unchecked.
+getGameDir(){return _O(_JN+"file/Path",{_path:"/",_gameDir:true});},
 getGameDirectory(){return _O(_JI+"File",{_path:"/"});},
 getAllMods(){return _O(_JU+"ArrayList",{_arr:collectAllModContainers()});},
 getModContainer(id){
