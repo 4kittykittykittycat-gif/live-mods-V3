@@ -7298,6 +7298,7 @@ console.warn("[EaglerJvmTranslator] Executor.execute recursion limit reached ("+
 return;}
 rt._execDepth=d+1;
 try{
+if(r.__inThread){r.__inThread();return;}
 const bgFrame=(typeof r==="object"&&!rt.isInstanceOf(r,_JUC+"FutureTask")&&!rt.isInstanceOf(r,_JUC+"ForkJoinTask")&&typeof rt._resolveBgEntryFrame==="function")?rt._resolveBgEntryFrame(r):null;
 if(bgFrame&&typeof rt._runBgRunnable==="function"){
 rt._runBgRunnable(r,bgFrame,exec);
@@ -7307,9 +7308,33 @@ else rt.invokeInterface(r,_JL+"Runnable","run","()V",_EA);
 dispatchUncaughtBgException(rt,null,exec,err,(exec&&exec.__cls)||"Executor");
 }finally{
 rt._execDepth=d;}}
+const WAITS_FOR_OTHERS=/^java\/(?:util\/concurrent\/(?:(?:Future|CompletableFuture|FutureTask)\.(?:get|join)|(?:CountDownLatch|CyclicBarrier|Phaser|locks\/Condition)\.await|Semaphore\.acquire|Exchanger\.exchange|\w+(?:Queue|Deque)\.(?:take|put))|lang\/(?:Object\.wait|Thread\.(?:join|onSpinWait)))/;
+/** Whether a task waits for other threads, in its own code or what that calls in the same class. Run at once it would
+    wait for ever: it needs a thread. Everything else may run at once, compiled and many times faster. */
+function waitsForOthers(rt,cls,md){
+if(md._waitsForOthers!==undefined)return md._waitsForOthers;
+const seen=new Set([md]);
+let found=false;
+for(const m of seen){
+if(found||seen.size>80)break;
+if(!m.code)continue;
+for(const insn of decodeCodeForBg(m.code,cls.cp).insns){
+if(insn.op<0xB6||insn.op>0xB9)continue;
+const ref=cls.cp[insn.idx];
+if(ref.owner===cls.name){const own=cls.methodDefs&&cls.methodDefs[ref.name+ref.descriptor];if(own)seen.add(own);}
+else if(WAITS_FOR_OTHERS.test(ref.owner+"."+ref.name)){found=true;break;}}}
+return md._waitsForOthers=found;}
 function runIsolatedFutureTask(rt,task,isCallable,res,clsName,exec){
 if(exec&&typeof exec==="object"&&(exec._shutdown||exec._shut)){
 throw rt.makeException(_JUC+"RejectedExecutionException","Executor has been shut down");}
+const own=clsName===_JUC+"Future"&&typeof task==="object"&&typeof rt._resolveBgEntryFrame==="function"?rt._resolveBgEntryFrame(task,isCallable):null;
+if(own&&waitsForOthers(rt,own.cls,own.method)){
+const fut=rt.newInstance(_JUC+"CompletableFuture");
+fut._val=null;fut._err=null;fut._done=false;fut._deps=null;
+const begin=function(){rt._runBgRunnable(task,own,exec,function(v,e){if(!fut._done)rt._settleFuture(fut,isCallable?v:res!==undefined?res:null,e);});};
+if(exec&&exec._maxWorkers>0&&exec._bgFibers&&exec._bgFibers.length>=exec._maxWorkers)enqueueExecTask(rt,exec,{__cls:_JL+"Runnable",__interfaces:[_JL+"Runnable"],__inThread:begin});
+else begin();
+return fut;}
 if(exec&&typeof exec==="object"&&exec._maxWorkers>0&&exec._bgFibers&&exec._bgFibers.length>=exec._maxWorkers&&clsName===_JUC+"Future"){
 const fut=rt.newInstance(_JUC+"CompletableFuture");
 fut._val=null;fut._err=null;fut._done=false;fut._deps=null;
@@ -16808,6 +16833,26 @@ return awaitCondition(this,true,Number(end-_is(_JL+"System","currentTimeMillis",
 "signal()V"(){signalCondition(this,false);},
 "signalAll()V"(){signalCondition(this,true);}}});
 /** Waits for a latch: 1 when it is open, 0 when the time is up. */
+// A semaphore keeps a thread that asks for more than is left. Where nothing can wait the permit is given in advance.
+rt._semAcquire=function(s,n,ms){
+n|=0;
+if(n<0)throw _mEx(_IAE,null);
+const f=lockFiber();
+if((s._permits|0)>=n){if(f)f._permitWait=null;s._permits=(s._permits|0)-n;return 1;}
+if(ms!==undefined&&ms<=0)return 0;
+if(f&&rt._bgNativeDepth===0){
+const w=f._permitWait&&f._permitWait.s===s?f._permitWait:(f._permitWait={s,end:ms===undefined?Infinity:rt._bgVirtualNowMs+ms}),left=w.end-rt._bgVirtualNowMs;
+if(left<=0){f._permitWait=null;return 0;}
+suspendLock(f,s,Number.isFinite(left)?left:0);}
+if(!f&&!rt._bgSteppingFromMain&&rt.hasBackgroundWork())rt._blockUntil(()=>(s._permits|0)>=n,ms===undefined?200:Math.min(ms,200));
+if((s._permits|0)<n&&ms!==undefined)return 0;
+s._permits=(s._permits|0)-n;
+return 1;};
+rt._semRelease=function(s,n){
+n|=0;
+if(n<0)throw _mEx(_IAE,null);
+s._permits=(s._permits|0)+n;
+rt._bgNotifyObject(s,true);};
 const awaitLatch=function(l,ms){
 const f=lockFiber();
 if(l._count<=0){if(f)f._latchWait=null;return 1;}
@@ -19348,20 +19393,17 @@ methods:withBare({
 "isReadLocked()Z"(){return(this._readCount|0)>0?1:0;},
 "asReadLock()Ljava/util/concurrent/locks/Lock;"(){return{__cls:_JUC+"locks/ReentrantReadWriteLock$ReadLock",_holds:0};},
 "asWriteLock()Ljava/util/concurrent/locks/Lock;"(){return{__cls:_JUC+"locks/ReentrantReadWriteLock$WriteLock",_holds:0};}})});
-const _semAcq=function(n){const d=n===undefined?1:(n|0);this._permits=(this._permits|0)-d;};
-const _semTry=function(n){const d=n===undefined?1:(n|0);if((this._permits|0)>=d){this._permits-=d;return 1;}return 0;};
-const _semRel=function(n){const d=n===undefined?1:(n|0);this._permits=(this._permits|0)+d;};
 regNew(_JUC+"Semaphore",{
 interfaces:[_SER],
 methods:withBare({
 "<init>(I)V"(p){this._permits=p|0;this._fair=false;},
 "<init>(IZ)V"(p,f){this._permits=p|0;this._fair=!!f;},
-acquire:_semAcq,"acquire()V"(){this._permits=(this._permits|0)-1;},"acquire(I)V":_semAcq,
-acquireUninterruptibly:_semAcq,"acquireUninterruptibly()V"(){this._permits=(this._permits|0)-1;},"acquireUninterruptibly(I)V":_semAcq,
-tryAcquire:_semTry,"tryAcquire()Z"(){return _semTry.call(this,1);},"tryAcquire(I)Z":_semTry,
-"tryAcquire(JLjava/util/concurrent/TimeUnit;)Z"(){return _semTry.call(this,1);},
-"tryAcquire(IJLjava/util/concurrent/TimeUnit;)Z":_semTry,
-release:_semRel,"release()V"(){this._permits=(this._permits|0)+1;},"release(I)V":_semRel,
+"acquire()V":waiting(function(){rt._semAcquire(this,1);}),"acquire(I)V":waiting(function(n){rt._semAcquire(this,n);}),
+"acquireUninterruptibly()V":waiting(function(){rt._semAcquire(this,1);}),"acquireUninterruptibly(I)V":waiting(function(n){rt._semAcquire(this,n);}),
+"tryAcquire()Z"(){return rt._semAcquire(this,1,0);},"tryAcquire(I)Z"(n){return rt._semAcquire(this,n,0);},
+"tryAcquire(JLjava/util/concurrent/TimeUnit;)Z":waiting(function(t,u){return rt._semAcquire(this,1,Number(_iv(u,"toNanos","(J)J",[t]))/1e6);}),
+"tryAcquire(IJLjava/util/concurrent/TimeUnit;)Z":waiting(function(n,t,u){return rt._semAcquire(this,n,Number(_iv(u,"toNanos","(J)J",[t]))/1e6);}),
+"release()V"(){rt._semRelease(this,1);},"release(I)V"(n){rt._semRelease(this,n);},
 "availablePermits()I"(){return this._permits|0;},
 "drainPermits()I"(){const p=Math.max(0,this._permits|0);this._permits=0;return p;},
 "isFair()Z"(){return this._fair?1:0;}})});
@@ -54269,7 +54311,7 @@ _advanceSleepClock(ms){
 const n=typeof ms==="bigint"?Number(ms):Number(ms||0);
 const delta=Number.isFinite(n)?Math.max(1,Math.min(Math.trunc(n),5000)):1;
 this._sleepOffsetMs=(this._sleepOffsetMs||0)+delta;},
-_resolveBgEntryFrame(targetObj){
+_resolveBgEntryFrame(targetObj,callable){
 if(!targetObj)return null;
 if(targetObj.__lambdaTarget&&targetObj.__lambdaTarget.mh){
 const lt=targetObj.__lambdaTarget;
@@ -54291,7 +54333,7 @@ return makeBgFrame(found.fn.__clsObj,found.fn.__methodDef,lt.captured||_EA);}
 return null;}
 const clsName=this._getClassName(targetObj);
 const cls=this._resolveClassNoInit(clsName);
-const found=this._lookupMethodHierarchy(cls,"run","()V",true);
+const found=callable?this._lookupMethodHierarchy(cls,"call",_DO,true):this._lookupMethodHierarchy(cls,"run","()V",true);
 if(found&&found.fn&&found.fn.__isCompiled&&found.fn.__methodDef&&found.fn.__methodDef.code&&!(found.fn.__methodDef._weaves&&found.fn.__methodDef._weaves.length)){
 return makeBgFrame(found.fn.__clsObj,found.fn.__methodDef,[targetObj]);}
 return null;},

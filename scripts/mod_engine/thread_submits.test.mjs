@@ -1,0 +1,42 @@
+// A task given to a pool with submit() runs at once where it can. One that waits for others gets a thread: run at once,
+// Minecraft Comes Alive's search for a village waited for a chunk that only the code it held up could bring.
+import {strict as assert} from "node:assert";
+import test from "node:test";
+import {jdk} from "./jdk_fixture.mjs";
+
+/* javac --release 21 -g:none
+import java.util.concurrent.*;
+public class Submits {
+    static final CompletableFuture<String> F = new CompletableFuture<>();
+    static String log = ""; static final Semaphore S = new Semaphore(1); static Future<String> answer;
+    void search() {
+        try { S.acquire(); log += "a"; log += wait(F); } catch (Exception e) { log += e; } finally { S.release(); }
+    }
+    static String wait(Future<String> f) throws Exception { return f.get(); }
+    static void start() {
+        Submits me = new Submits();
+        ExecutorService one = Executors.newSingleThreadExecutor();
+        one.submit(() -> me.search());
+        answer = one.submit(() -> { log += "c"; return "after " + wait(F); });
+        one.submit(() -> { log += "d"; });
+        Executors.newVirtualThreadPerTaskExecutor().submit(() -> me.search());
+    }
+    static void done() { F.complete("b"); }
+    static String answer() throws Exception { return answer.get(); }
+}
+*/
+const {rt, ctx} = jdk();
+rt.defineClass(ctx.EaglerJvmTranslator.parseClass(new ctx.Uint8Array(Buffer.from("yv66vgAAAEEApwoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClWCQAIAAkHAAoMAAsADAEAB1N1Ym1pdHMBAAFTAQAgTGphdmEvdXRpbC9jb25jdXJyZW50L1NlbWFwaG9yZTsKAA4ADwcAEAwAEQAGAQAeamF2YS91dGlsL2NvbmN1cnJlbnQvU2VtYXBob3JlAQAHYWNxdWlyZQkACAATDAAUABUBAANsb2cBABJMamF2YS9sYW5nL1N0cmluZzsSAAAAFwwAGAAZAQAXbWFrZUNvbmNhdFdpdGhDb25zdGFudHMBACYoTGphdmEvbGFuZy9TdHJpbmc7KUxqYXZhL2xhbmcvU3RyaW5nOwkACAAbDAAcAB0BAAFGAQAoTGphdmEvdXRpbC9jb25jdXJyZW50L0NvbXBsZXRhYmxlRnV0dXJlOwoACAAfDAAgACEBAAR3YWl0AQAxKExqYXZhL3V0aWwvY29uY3VycmVudC9GdXR1cmU7KUxqYXZhL2xhbmcvU3RyaW5nOxIAAQAjDAAYACQBADgoTGphdmEvbGFuZy9TdHJpbmc7TGphdmEvbGFuZy9TdHJpbmc7KUxqYXZhL2xhbmcvU3RyaW5nOwoADgAmDAAnAAYBAAdyZWxlYXNlBwApAQATamF2YS9sYW5nL0V4Y2VwdGlvbgoAKwAsBwAtDAAuAC8BABBqYXZhL2xhbmcvU3RyaW5nAQAHdmFsdWVPZgEAJihMamF2YS9sYW5nL09iamVjdDspTGphdmEvbGFuZy9TdHJpbmc7CwAxADIHADMMADQANQEAG2phdmEvdXRpbC9jb25jdXJyZW50L0Z1dHVyZQEAA2dldAEAFCgpTGphdmEvbGFuZy9PYmplY3Q7CgAIAAMKADgAOQcAOgwAOwA8AQAeamF2YS91dGlsL2NvbmN1cnJlbnQvRXhlY3V0b3JzAQAXbmV3U2luZ2xlVGhyZWFkRXhlY3V0b3IBACgoKUxqYXZhL3V0aWwvY29uY3VycmVudC9FeGVjdXRvclNlcnZpY2U7EgACAD4MAD8AQAEAA3J1bgEAHyhMU3VibWl0czspTGphdmEvbGFuZy9SdW5uYWJsZTsLAEIAQwcARAwARQBGAQAkamF2YS91dGlsL2NvbmN1cnJlbnQvRXhlY3V0b3JTZXJ2aWNlAQAGc3VibWl0AQAzKExqYXZhL2xhbmcvUnVubmFibGU7KUxqYXZhL3V0aWwvY29uY3VycmVudC9GdXR1cmU7EgADAEgMAEkASgEABGNhbGwBACEoKUxqYXZhL3V0aWwvY29uY3VycmVudC9DYWxsYWJsZTsLAEIATAwARQBNAQA+KExqYXZhL3V0aWwvY29uY3VycmVudC9DYWxsYWJsZTspTGphdmEvdXRpbC9jb25jdXJyZW50L0Z1dHVyZTsJAAgATwwAUABRAQAGYW5zd2VyAQAdTGphdmEvdXRpbC9jb25jdXJyZW50L0Z1dHVyZTsSAAQAUwwAPwBUAQAWKClMamF2YS9sYW5nL1J1bm5hYmxlOwoAOABWDABXADwBAB9uZXdWaXJ0dWFsVGhyZWFkUGVyVGFza0V4ZWN1dG9yCABZAQABYgoAWwBcBwBdDABeAF8BACZqYXZhL3V0aWwvY29uY3VycmVudC9Db21wbGV0YWJsZUZ1dHVyZQEACGNvbXBsZXRlAQAVKExqYXZhL2xhbmcvT2JqZWN0OylaEgAFABcSAAYAFxIABwAXCgAIAGQMAGUABgEABnNlYXJjaAoAWwADCABoAQAACgAOAGoMAAUAawEABChJKVYBAAlTaWduYXR1cmUBADxMamF2YS91dGlsL2NvbmN1cnJlbnQvQ29tcGxldGFibGVGdXR1cmU8TGphdmEvbGFuZy9TdHJpbmc7PjsBADFMamF2YS91dGlsL2NvbmN1cnJlbnQvRnV0dXJlPExqYXZhL2xhbmcvU3RyaW5nOz47AQAEQ29kZQEADVN0YWNrTWFwVGFibGUHAHIBABNqYXZhL2xhbmcvVGhyb3dhYmxlAQAKRXhjZXB0aW9ucwEARShMamF2YS91dGlsL2NvbmN1cnJlbnQvRnV0dXJlPExqYXZhL2xhbmcvU3RyaW5nOz47KUxqYXZhL2xhbmcvU3RyaW5nOwEABXN0YXJ0AQAEZG9uZQEAFCgpTGphdmEvbGFuZy9TdHJpbmc7AQAObGFtYmRhJHN0YXJ0JDIBAA5sYW1iZGEkc3RhcnQkMQEADmxhbWJkYSRzdGFydCQwAQAMKExTdWJtaXRzOylWAQAIPGNsaW5pdD4BABBCb290c3RyYXBNZXRob2RzCAB/AQACAWEIAIEBAAIBARAABg8GAIQKAAgAhQwAegB7EAA1DwYAiAoACACJDAB5AHcQAHcPBgCMCgAIAI0MAHgABggAjwEAAgFkCACRAQACAWMIAJMBAAdhZnRlciABDwYAlQoAlgCXBwCYDAAYAJkBACRqYXZhL2xhbmcvaW52b2tlL1N0cmluZ0NvbmNhdEZhY3RvcnkBAJgoTGphdmEvbGFuZy9pbnZva2UvTWV0aG9kSGFuZGxlcyRMb29rdXA7TGphdmEvbGFuZy9TdHJpbmc7TGphdmEvbGFuZy9pbnZva2UvTWV0aG9kVHlwZTtMamF2YS9sYW5nL1N0cmluZztbTGphdmEvbGFuZy9PYmplY3Q7KUxqYXZhL2xhbmcvaW52b2tlL0NhbGxTaXRlOw8GAJsKAJwAnQcAngwAnwCgAQAiamF2YS9sYW5nL2ludm9rZS9MYW1iZGFNZXRhZmFjdG9yeQEAC21ldGFmYWN0b3J5AQDMKExqYXZhL2xhbmcvaW52b2tlL01ldGhvZEhhbmRsZXMkTG9va3VwO0xqYXZhL2xhbmcvU3RyaW5nO0xqYXZhL2xhbmcvaW52b2tlL01ldGhvZFR5cGU7TGphdmEvbGFuZy9pbnZva2UvTWV0aG9kVHlwZTtMamF2YS9sYW5nL2ludm9rZS9NZXRob2RIYW5kbGU7TGphdmEvbGFuZy9pbnZva2UvTWV0aG9kVHlwZTspTGphdmEvbGFuZy9pbnZva2UvQ2FsbFNpdGU7AQAMSW5uZXJDbGFzc2VzBwCjAQAlamF2YS9sYW5nL2ludm9rZS9NZXRob2RIYW5kbGVzJExvb2t1cAcApQEAHmphdmEvbGFuZy9pbnZva2UvTWV0aG9kSGFuZGxlcwEABkxvb2t1cAAhAAgAAgAAAAQAGAAcAB0AAQBsAAAAAgBtAAgAFAAVAAAAGAALAAwAAAAIAFAAUQABAGwAAAACAG4ACgABAAUABgABAG8AAAARAAEAAQAAAAUqtwABsQAAAAAAAABlAAYAAQBvAAAAgwACAAMAAABOsgAHtgANsgASugAWAACzABKyABKyABq4AB66ACIAALMAErIAB7YAJacAJUyyABIruAAqugAiAACzABKyAAe2ACWnAAxNsgAHtgAlLL+xAAMAAAAiACsAKAAAACIARAAAACsAOwBEAAAAAQBwAAAACwADawcAKFgHAHEIAAgAIAAhAAMAbwAAABYAAQABAAAACiq5ADABAMAAK7AAAAAAAHMAAAAEAAEAKABsAAAAAgB0AAgAdQAGAAEAbwAAAE8AAgACAAAAQ7sACFm3ADZLuAA3TCsqugA9AAC5AEECAFcrugBHAAC5AEsCALMATiu6AFIAALkAQQIAV7gAVSq6AD0AALkAQQIAV7EAAAAAAAgAdgAGAAEAbwAAABYAAgAAAAAACrIAGhJYtgBaV7EAAAAAAAgAUAB3AAIAbwAAABgAAQAAAAAADLIATrkAMAEAwAArsAAAAAAAcwAAAAQAAQAoEAoAeAAGAAEAbwAAABgAAQAAAAAADLIAEroAYAAAswASsQAAAAAQCgB5AHcAAgBvAAAAIwABAAAAAAAXsgASugBhAACzABKyABq4AB66AGIAALAAAAAAAHMAAAAEAAEAKBAKAHoAewABAG8AAAARAAEAAQAAAAUqtgBjsQAAAAAACAB8AAYAAQBvAAAAJwADAAAAAAAbuwBbWbcAZrMAGhJnswASuwAOWQS3AGmzAAexAAAAAAACAH0AAAA+AAgAlAABAH4AlAABAIAAmgADAIIAgwCCAJoAAwCGAIcAigCaAAMAggCLAIIAlAABAI4AlAABAJAAlAABAJIAoQAAAAoAAQCiAKQApgAZ", "base64"))));
+const call = name => rt.invokeStatic("Submits", name, "()V", []), log = () => rt.getStatic("Submits", "log", "Ljava/lang/String;");
+const turns = n => { for (let i = 0; i < n; i++) rt.stepBackgroundThreads(50); };
+
+test("submitted tasks that wait do so in their thread, one after the other with one worker", () => {
+    call("start");
+    turns(9);
+    assert.equal(log(), "a");
+    call("done");
+    turns(9);
+    assert.equal(log().replace(/ab$|(?<=b.*)ab/, ""), "abcd");
+    assert.equal(rt.invokeStatic("Submits", "answer", "()Ljava/lang/String;", []), "after b");
+    assert.equal(rt.hasBackgroundWork(), false);
+});
