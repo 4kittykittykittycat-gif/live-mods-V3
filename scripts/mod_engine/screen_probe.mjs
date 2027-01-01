@@ -320,10 +320,17 @@ export function welcomeButton(info) {
     }
     return active[0] || null;
 }
-export async function answerWelcome({probe,click,sleep,presses=12}) {
+// Before the title a player tries Escape first: some greetings have no button this can read (WorldWeaver).
+export async function answerWelcome({probe,click,sleep,escape,presses=12}) {
     const answered=[];
+    let escaped="";
     for (;;) {
         let info=await probe(),button=welcomeButton(info);
+        if (info && escape && escaped!==info.title) {
+            escaped=info.title; answered.push("Escape");
+            await escape(); await sleep(1000);
+            continue;
+        }
         // It may wait for the server before it shows its buttons.
         for (let i=0;i<40 && info && !button;i++) {
             await sleep(250);

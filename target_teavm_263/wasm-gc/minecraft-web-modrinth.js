@@ -3666,7 +3666,9 @@
 		"distanthorizons": true, "distant-horizons": true, "bobby": true, "vivecraft": true,
 		"sound-physics-remastered": true, "replaymod": true, "flashback": true,
 		"create-fly": true, "create": true, "flywheel": true,
-		"lithium": true, "ferritecore": true, "c2me": true,
+		"krypton": true, "com-velocitypowered-velocity-native": true,
+		"controlify": true, "dev-isxander-steam-controlify-steamworks": true,
+		"lithium": true, "ferritecore": true, "c2me": true, "c2me-opts-natives-math": true,
 		"entityculling": true, "immediatelyfast": true, "scalablelux": true, "noisium": true,
 		"fabric-api": true, "fabric": true, "cloth-config": true, "cloth-config2": true,
 		"architectury": true, "yet-another-config-lib-v3": true, "yacl": true, "malilib": true,
@@ -4113,6 +4115,11 @@
 		});
 	}
 
+	// Mods whose Fabric jars call a library that neither they nor Modrinth name. Without it they fail on a desktop too.
+	var UNDECLARED_LIBRARIES = {
+		"fgmhI8kH": "9s6osm5g" // ChoiceTheorem's Overhauled Village: Cloth Config (CTOVFabric.onInitialize)
+	};
+
 	function mapVersionObj(v) {
 		if (!v || typeof v !== "object") { return null; }
 		var files = Array.isArray(v.files) ? v.files : [];
@@ -4139,6 +4146,12 @@
 				fileName: String(dep.file_name || ""),
 				dependencyType: dtype
 			});
+		}
+		var missing = Object.prototype.hasOwnProperty.call(UNDECLARED_LIBRARIES, v.project_id) ? UNDECLARED_LIBRARIES[v.project_id] : "";
+		if (missing && Array.isArray(v.loaders) && v.loaders.indexOf("fabric") >= 0
+			&& !deps.some(function (x) { return x.projectId === missing && x.dependencyType === "required"; })) {
+			reqDepCount++;
+			deps.push({ projectId: missing, versionId: "", fileName: "", dependencyType: "required" });
 		}
 		return {
 			id: String(v.id || ""),

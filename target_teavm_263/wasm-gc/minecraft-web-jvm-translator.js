@@ -24641,9 +24641,9 @@ const g2dMethods={
 "getComposite()Ljava/awt/Composite;"(){return this._comp||rt.getStatic("java/awt/AlphaComposite","SrcOver","Ljava/awt/AlphaComposite;");},
 "setRenderingHint(Ljava/awt/RenderingHints$Key;Ljava/lang/Object;)V"(k,v){if(!this._hints)this._hints=new Map();if(k!=null)this._hints.set(k,v);},
 "getRenderingHint(Ljava/awt/RenderingHints$Key;)Ljava/lang/Object;"(k){return this._hints&&this._hints.has(k)?this._hints.get(k):null;},
-"translate(II)V"(x,y){const ix=x|0,iy=y|0;this._tx=(this._tx||0)+ix;this._ty=(this._ty||0)+iy;_atMul(_g2dAt(this),1,0,0,1,ix,iy);},
-"translate(DD)V"(x,y){const dx=Number(x)||0,dy=Number(y)||0;this._tx=(this._tx||0)+Math.trunc(dx);this._ty=(this._ty||0)+Math.trunc(dy);_atMul(_g2dAt(this),1,0,0,1,dx,dy);},
-"scale(DD)V"(sx,sy){const nsx=Number(sx),nsy=Number(sy);this._sx=(this._sx===undefined?1:this._sx)*nsx;this._sy=(this._sy===undefined?1:this._sy)*nsy;_atMul(_g2dAt(this),nsx,0,0,nsy,0,0);},
+"translate(II)V"(x,y){const ix=x|0,iy=y|0;_g2dAt(this);this._tx=(this._tx||0)+ix;this._ty=(this._ty||0)+iy;_atMul(_g2dAt(this),1,0,0,1,ix,iy);},
+"translate(DD)V"(x,y){const dx=Number(x)||0,dy=Number(y)||0;_g2dAt(this);this._tx=(this._tx||0)+Math.trunc(dx);this._ty=(this._ty||0)+Math.trunc(dy);_atMul(_g2dAt(this),1,0,0,1,dx,dy);},
+"scale(DD)V"(sx,sy){const nsx=Number(sx),nsy=Number(sy);_g2dAt(this);this._sx=(this._sx===undefined?1:this._sx)*nsx;this._sy=(this._sy===undefined?1:this._sy)*nsy;_atMul(_g2dAt(this),nsx,0,0,nsy,0,0);},
 "rotate(D)V"(t){const c=Math.cos(Number(t)||0),s=Math.sin(Number(t)||0);_atMul(_g2dAt(this),c,s,-s,c,0,0);},
 "rotate(DDD)V"(t,ax,ay){const x=Number(ax)||0,y=Number(ay)||0,c=Math.cos(Number(t)||0),s=Math.sin(Number(t)||0),at=_g2dAt(this);_atMul(at,1,0,0,1,x,y);_atMul(at,c,s,-s,c,0,0);_atMul(at,1,0,0,1,-x,-y);},
 "transform(Ljava/awt/geom/AffineTransform;)V"(o){if(o)_atMul(_g2dAt(this),o._m00,o._m10,o._m01,o._m11,o._m02,o._m12);},
@@ -25325,35 +25325,467 @@ methods:withBare({
 "isAntiAliased()Z"(){return this._aa?1:0;},
 "usesFractionalMetrics()Z"(){return this._fm?1:0;},
 "getTransform()Ljava/awt/geom/AffineTransform;"(){return this._tx||null;}})});
+// A TrueType file as java.awt.Font reads it: unhinted outlines on FreeType's grid of 1/64 pixel, the cmap, widths and
+// pair kerning. Fonts with PostScript outlines (CFF) are refused like a broken file. Arabic and Indic text is not joined.
+const openTrueType=function(b){
+const bad=function(m){throw _mEx("java/awt/FontFormatException",m);};
+if(b.length<12)bad("Unsupported sfnt data");
+const d=new DataView(b.buffer,b.byteOffset,b.byteLength),u16=p=>d.getUint16(p),i16=p=>d.getInt16(p),u32=p=>d.getUint32(p);
+let at=0;
+if(u32(0)===0x74746366)at=u32(12);
+const kind=u32(at);
+if(kind!==0x00010000&&kind!==0x74727565&&kind!==0x4F54544F)bad("Unsupported sfnt "+(kind>>>0).toString(16));
+const tab=Object.create(null);
+for(let i=0,n=u16(at+4);i<n;i++){
+const p=at+12+i*16,off=u32(p+8),len=u32(p+12);
+if(off+len>b.length)bad("bad table, tag="+u32(p));
+tab[String.fromCharCode(b[p],b[p+1],b[p+2],b[p+3])]=off;}
+if(!tab.head||!tab.hhea||!tab.hmtx||!tab.maxp||!tab.cmap)bad("missing table");
+if(!tab.glyf&&!tab.CBDT)bad("no TrueType outlines");
+const upem=u16(tab.head+18),longLoca=i16(tab.head+50)!==0,count=u16(tab.maxp+4),wide=u16(tab.hhea+34);
+let cmap=0,fmt=0;
+for(let i=0,n=u16(tab.cmap+2);i<n;i++){
+const p=tab.cmap+4+i*8,pid=u16(p),eid=u16(p+2),s=tab.cmap+u32(p+4),f=u16(s);
+if((pid===3&&(eid===1||eid===10)||pid===0)&&(f===4||f===12)&&f>fmt){cmap=s;fmt=f;}}
+const glyphOf=function(cp){
+if(fmt===12){
+let lo=0,hi=u32(cmap+12)-1;
+while(lo<=hi){
+const m=(lo+hi)>>1,p=cmap+16+m*12;
+if(cp<u32(p))hi=m-1;else if(cp>u32(p+4))lo=m+1;else return u32(p+8)+cp-u32(p);}
+return 0;}
+if(fmt!==4||cp>0xFFFF)return 0;
+const sx2=u16(cmap+6);
+let lo=0,hi=sx2/2-1;
+while(lo<hi){const m=(lo+hi)>>1;if(u16(cmap+14+m*2)<cp)lo=m+1;else hi=m;}
+const start=u16(cmap+16+sx2+lo*2);
+if(cp<start||cp>u16(cmap+14+lo*2))return 0;
+const delta=u16(cmap+16+2*sx2+lo*2),rp=cmap+16+3*sx2+lo*2,ro=u16(rp);
+if(ro===0)return(cp+delta)&0xFFFF;
+const g=u16(rp+ro+(cp-start)*2);
+return g===0?0:(g+delta)&0xFFFF;};
+// Points of a glyph in font units: [x,y,on,end of contour]
+const points=function(g,depth){
+const out=[];
+if(!tab.glyf||g<0||g>=count||depth>8)return out;
+const o0=longLoca?u32(tab.loca+g*4):u16(tab.loca+g*2)*2,o1=longLoca?u32(tab.loca+g*4+4):u16(tab.loca+g*2+2)*2;
+if(o1<=o0)return out;
+let p=tab.glyf+o0;
+const nc=i16(p);p+=10;
+if(nc>=0){
+const ends=[];
+for(let i=0;i<nc;i++,p+=2)ends.push(u16(p));
+const n=nc?ends[nc-1]+1:0;
+p+=2+u16(p);
+const fl=[];
+while(fl.length<n){const f=b[p++];fl.push(f);if(f&8)for(let r=b[p++];r>0;r--)fl.push(f);}
+const read=function(short,same){
+const v=[];let c=0;
+for(let i=0;i<n;i++){
+const f=fl[i];
+if(f&short)c+=f&same?b[p++]:-b[p++];else if(!(f&same)){c+=i16(p);p+=2;}
+v.push(c);}
+return v;};
+const xs=read(2,16),ys=read(4,32),last=new Set(ends);
+for(let i=0;i<n;i++)out.push([xs[i],ys[i],fl[i]&1,last.has(i)]);
+return out;}
+for(let more=true;more;){
+const f=u16(p),sub=u16(p+2);p+=4;
+let dx,dy,a=1,bb=0,c=0,e=1;
+if(f&1){dx=i16(p);dy=i16(p+2);p+=4;}else{dx=d.getInt8(p);dy=d.getInt8(p+1);p+=2;}
+const f2=()=>{const v=i16(p)/16384;p+=2;return v;};
+if(f&8)a=e=f2();else if(f&0x40){a=f2();e=f2();}else if(f&0x80){a=f2();bb=f2();c=f2();e=f2();}
+const part=points(sub,depth+1);
+if(!(f&2)){
+const q=part[dy&0xFFFF],r=out[dx&0xFFFF];
+dx=q&&r?r[0]-(q[0]*a+q[1]*c):0;dy=q&&r?r[1]-(q[0]*bb+q[1]*e):0;
+}else if(f&0x800){dx*=Math.hypot(a,bb);dy*=Math.hypot(c,e);}
+for(const q of part)out.push([q[0]*a+q[1]*c+dx,q[0]*bb+q[1]*e+dy,q[2],q[3]]);
+more=(f&0x20)!==0;}
+return out;};
+// GPOS pair kerning of the feature kern
+let pairs=null;
+const findPairs=function(){
+pairs=[];
+const G=tab.GPOS;
+if(!G)return;
+const fl=G+u16(G+6),ll=G+u16(G+8),seen=new Set();
+for(let i=0,n=u16(fl);i<n;i++){
+if(u32(fl+2+i*6)!==0x6B65726E)continue;
+const ft=fl+u16(fl+6+i*6);
+for(let k=0,m=u16(ft+2);k<m;k++)seen.add(u16(ft+4+k*2));}
+for(const li of[...seen].sort((x,y)=>x-y)){
+const lk=ll+u16(ll+2+li*2);let type=u16(lk);const subs=[];
+for(let k=0,m=u16(lk+4);k<m;k++){
+let s=lk+u16(lk+6+k*2),t=type;
+if(t===9){t=u16(s+2);s+=u32(s+4);}
+if(t===2)subs.push(s);}
+if(subs.length)pairs.push(subs);}};
+const covered=function(c,g){
+const n=u16(c+2);let lo=0,hi=n-1;
+if(u16(c)===1){
+while(lo<=hi){const m=(lo+hi)>>1,v=u16(c+4+m*2);if(g<v)hi=m-1;else if(g>v)lo=m+1;else return m;}
+return-1;}
+while(lo<=hi){const m=(lo+hi)>>1,p=c+4+m*6;if(g<u16(p))hi=m-1;else if(g>u16(p+2))lo=m+1;else return u16(p+4)+g-u16(p);}
+return-1;};
+const classOf=function(c,g){
+const n=u16(c+(u16(c)===1?4:2));
+if(u16(c)===1){const i=g-u16(c+2);return i>=0&&i<n?u16(c+6+i*2):0;}
+let lo=0,hi=n-1;
+while(lo<=hi){const m=(lo+hi)>>1,p=c+4+m*6;if(g<u16(p))hi=m-1;else if(g>u16(p+2))lo=m+1;else return u16(p+4);}
+return 0;};
+const bits=function(v){let n=0;for(;v;v&=v-1)n++;return n;};
+const kern=function(l,r){
+if(!pairs)findPairs();
+let sum=0;
+for(const subs of pairs){
+for(const s of subs){
+const i=covered(s+u16(s+2),l);
+if(i<0)continue;
+const v1=u16(s+4),v2=u16(s+6),n1=bits(v1),rec=(n1+bits(v2))*2,adv=v1&4?bits(v1&3)*2:-1;
+if(u16(s)===1){
+const ps=s+u16(s+10+i*2);let lo=0,hi=u16(ps)-1,hit=-1;
+while(lo<=hi){const m=(lo+hi)>>1,p=ps+2+m*(2+rec),g=u16(p);if(r<g)hi=m-1;else if(r>g)lo=m+1;else{hit=p+2;break;}}
+if(hit<0)continue;
+if(adv>=0)sum+=i16(hit+adv);
+break;}
+const c2=classOf(s+u16(s+10),r);
+if(adv>=0)sum+=i16(s+16+(classOf(s+u16(s+8),l)*u16(s+14)+c2)*rec+adv);
+break;}}
+return sum;};
+let family="",full="";
+if(tab.name){
+const n=tab.name,str=n+u16(n+4);
+for(let i=0,c=u16(n+2);i<c;i++){
+const p=n+6+i*12,id=u16(p+6);
+if(u16(p)!==3||id!==1&&id!==4||(id===1?family:full)&&u16(p+4)!==0x409)continue;
+let v="";for(let k=0,l=u16(p+8),o=str+u16(p+10);k<l;k+=2)v+=String.fromCharCode(u16(o+k));
+if(id===1)family=v;else full=v;}}
+const os2=tab["OS/2"],post=tab.post;
+return{upem,count,glyphOf,kern,family:family||"Unknown",full:full||family||"Unknown",
+points:g=>points(g,0),advance:g=>g<count?u16(tab.hmtx+Math.min(g,wide-1)*4):0,
+ascent:i16(tab.hhea+4),descent:i16(tab.hhea+6),gap:i16(tab.hhea+8),
+underline:post?[-i16(post+8)/upem,i16(post+10)/upem]:[0.1,0.05],
+strike:os2?[-i16(os2+28)/upem,i16(os2+26)/upem]:null};};
+const _GP="java/awt/geom/GeneralPath",_AT="java/awt/geom/AffineTransform",_R2="java/awt/geom/Rectangle2D",_PI="java/awt/geom/PathIterator";
+const _SEG=[2,2,4,6,0];
+const mkRect2=function(x,y,w,h){const r=_ni(_R2+"$Float",[]);r.x=Math.fround(x);r.y=Math.fround(y);r.width=Math.fround(w);r.height=Math.fround(h);return r;};
+const pathAdd=function(p,t,a){
+if(t!==0&&p._t.length===0)throw _mEx("java/awt/geom/IllegalPathStateException","missing initial moveto in path definition");
+if(t===0&&p._t[p._t.length-1]===0)p._c.length-=2;else p._t.push(t);
+for(let i=0;i<a.length;i++)p._c.push(p._d?Number(a[i]):Math.fround(Number(a[i])));};
+const pathCopy=function(p,at){
+const c=p._c,out=new Array(c.length),r=p._d?Number:Math.fround;
+for(let i=0;i<c.length;i+=2){
+out[i]=r(at?at._m00*c[i]+at._m01*c[i+1]+at._m02:c[i]);out[i+1]=r(at?at._m10*c[i]+at._m11*c[i+1]+at._m12:c[i+1]);}
+return{__cls:p.__cls,_t:p._t.slice(),_c:out,_w:p._w,_d:p._d};};
+// Other shapes come in through their own PathIterator
+const pathFrom=function(s){
+if(s&&s._t&&s._c)return s;
+const it=_iv(s,"getPathIterator","(L"+_AT+";)L"+_PI+";",[null]),p={__cls:"java/awt/geom/Path2D$Double",_t:[],_c:[],_w:_iv(it,"getWindingRule","()I",[])|0,_d:1},v=new Float64Array(6);
+while(!_iv(it,"isDone","()Z",[])){
+const t=_iv(it,"currentSegment","([D)I",[v])|0;
+p._t.push(t);for(let i=0;i<_SEG[t];i++)p._c.push(v[i]);
+_iv(it,"next","()V",[]);}
+return p;};
+// Exact box of the curve, as Path2D.getBounds2D() of JDK 19 and later
+const pathBounds=function(p){
+let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity,cx=0,cy=0,k=0;const c=p._c;
+const put=function(x,y){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;};
+for(const t of p._t){
+const n=_SEG[t];
+if(n===0)continue;
+if(n>2){
+const ts=[];
+for(let a=0;a<2;a++){
+const s=a?cy:cx,q=c[k+a],r=c[k+2+a];
+if(n===4){const den=s-2*q+r;if(den!==0)ts.push((s-q)/den);}
+else{
+const e=c[k+4+a],A=e-3*r+3*q-s,B=2*(r-2*q+s),C=q-s;
+if(A===0){if(B!==0)ts.push(-C/B);}else{const D=B*B-4*A*C;if(D>=0){const w=Math.sqrt(D);ts.push((-B+w)/(2*A),(-B-w)/(2*A));}}}}
+for(const u of ts)if(u>0&&u<1){
+const v=1-u,at=a=>n===4?v*v*(a?cy:cx)+2*v*u*c[k+a]+u*u*c[k+2+a]:v*v*v*(a?cy:cx)+3*v*v*u*c[k+a]+3*v*u*u*c[k+2+a]+u*u*u*c[k+4+a];
+put(at(0),at(1));}}
+cx=c[k+n-2];cy=c[k+n-1];put(cx,cy);k+=n;}
+return x0>x1?[0,0,0,0]:[x0,y0,x1-x0,y1-y0];};
+const pathFlat=function(p,flat){
+const t=[],o=[],c=p._c;let k=0,x=0,y=0,mx=0,my=0;
+for(const s of p._t){
+const n=_SEG[s];
+if(s===4){t.push(4);x=mx;y=my;continue;}
+if(n===2){t.push(s);o.push(c[k],c[k+1]);}
+else{
+const q=n===4?[x+(c[k]-x)*2/3,y+(c[k+1]-y)*2/3,c[k+2]+(c[k]-c[k+2])*2/3,c[k+3]+(c[k+1]-c[k+3])*2/3,c[k+2],c[k+3]]:c.slice(k,k+6);
+// The error of a cubic cut into m equal pieces is below |second difference| * 3 / 4 / m^2
+const e=Math.max(Math.hypot(x-2*q[0]+q[2],y-2*q[1]+q[3]),Math.hypot(q[0]-2*q[2]+q[4],q[1]-2*q[3]+q[5]));
+const m=Math.min(1024,Math.max(1,Math.ceil(Math.sqrt(0.75*e/Math.max(flat,1e-4)))));
+for(let i=1;i<=m;i++){
+const u=i/m,v=1-u,f=a=>i===m?q[4+a]:v*v*v*(a?y:x)+3*v*v*u*q[a]+3*v*u*u*q[2+a]+u*u*u*q[4+a];
+t.push(1);o.push(f(0),f(1));}}
+x=c[k+n-2];y=c[k+n-1];k+=n;if(s===0){mx=x;my=y;}}
+return{__cls:"java/awt/geom/Path2D$Double",_t:t,_c:o,_w:p._w,_d:1};};
+const pathIter=p=>({__cls:"java/awt/geom/Path2D$Iterator",_p:p,_i:0,_k:0});
+const iterSeg=function(a){
+const p=this._p,t=p._t[this._i];
+if(t===undefined)throw _mEx("java/util/NoSuchElementException","path iterator out of bounds");
+for(let i=0;i<_SEG[t];i++)a[i]=p._c[this._k+i];
+return t;};
+regNew(_PI,{isInterface:true,staticFields:{WIND_EVEN_ODD:0,WIND_NON_ZERO:1,SEG_MOVETO:0,SEG_LINETO:1,SEG_QUADTO:2,SEG_CUBICTO:3,SEG_CLOSE:4}});
+regNew("java/awt/geom/IllegalPathStateException",{superName:_JL+"RuntimeException"});
+regNew("java/awt/geom/Path2D$Iterator",{interfaces:[_PI],methods:{
+"getWindingRule()I"(){return this._p._w;},
+"isDone()Z"(){return this._i>=this._p._t.length?1:0;},
+"next()V"(){if(this._i<this._p._t.length)this._k+=_SEG[this._p._t[this._i++]];},
+"currentSegment([D)I":iterSeg,"currentSegment([F)I":iterSeg}});
+const pathInit=function(w){this._t=[];this._c=[];this._w=w;this._d=this.__cls.endsWith("$Double")?1:0;};
+const pathOp=t=>function(...a){pathAdd(this,t,a);};
+const pathMethods={
+"<init>()V"(){pathInit.call(this,1);},"<init>(I)V"(w){pathInit.call(this,w|0);},"<init>(II)V"(w){pathInit.call(this,w|0);},
+"<init>(Ljava/awt/Shape;)V"(s){const p=pathFrom(s);pathInit.call(this,p._w);this._t=p._t.slice();this._c=pathCopy(this._d?{...p,_d:1}:{...p,_d:0})._c;},
+"closePath()V"(){if(!this._t.length)pathAdd(this,4,[]);if(this._t[this._t.length-1]!==4)this._t.push(4);},
+"reset()V"(){this._t=[];this._c=[];},
+"getWindingRule()I"(){return this._w;},"setWindingRule(I)V"(w){this._w=w|0;},
+"append(Ljava/awt/Shape;Z)V"(s,join){const p=pathFrom(s);let k=0;p._t.forEach((t,i)=>{const n=_SEG[t],a=p._c.slice(k,k+n);k+=n;
+if(t===4)this._t.push(4);else pathAdd(this,i===0&&join&&this._t.length?1:t,a);});},
+"transform(Ljava/awt/geom/AffineTransform;)V"(at){this._c=pathCopy(this,at)._c;},
+"createTransformedShape(Ljava/awt/geom/AffineTransform;)Ljava/awt/Shape;"(at){return pathCopy(this,at);},
+"getBounds2D()Ljava/awt/geom/Rectangle2D;"(){const b=pathBounds(this);if(!this._d)return mkRect2(...b);const r=_ni(_R2+"$Double",[]);[r.x,r.y,r.width,r.height]=b;return r;},
+"getBounds()Ljava/awt/Rectangle;"(){const b=pathBounds(this),x=Math.floor(b[0]),y=Math.floor(b[1]);return _mkRect(x,y,Math.ceil(b[0]+b[2])-x,Math.ceil(b[1]+b[3])-y);},
+"getPathIterator(Ljava/awt/geom/AffineTransform;)Ljava/awt/geom/PathIterator;"(at){return pathIter(pathCopy(this,at));},
+"getPathIterator(Ljava/awt/geom/AffineTransform;D)Ljava/awt/geom/PathIterator;"(at,f){return pathIter(pathFlat(pathCopy(this,at),Number(f)));},
+"clone()Ljava/lang/Object;"(){return pathCopy(this,null);}};
+for(const k of["F","D"]){
+pathMethods["moveTo("+k+k+")V"]=pathOp(0);pathMethods["lineTo("+k+k+")V"]=pathOp(1);
+pathMethods["quadTo("+k.repeat(4)+")V"]=pathOp(2);pathMethods["curveTo("+k.repeat(6)+")V"]=pathOp(3);}
+regNew("java/awt/geom/Path2D",{interfaces:["java/awt/Shape",_JL+"Cloneable"],staticFields:{WIND_EVEN_ODD:0,WIND_NON_ZERO:1},methods:pathMethods});
+regNew("java/awt/geom/Path2D$Float",{superName:"java/awt/geom/Path2D",methods:pathMethods});
+regNew("java/awt/geom/Path2D$Double",{superName:"java/awt/geom/Path2D",methods:pathMethods});
+regNew(_GP,{superName:"java/awt/geom/Path2D$Float",methods:pathMethods});
+regAugment(_AT,{methods:{"createTransformedShape(Ljava/awt/Shape;)Ljava/awt/Shape;"(s){
+if(s==null)return null;const p=pathCopy(pathFrom(s),this);p.__cls="java/awt/geom/Path2D$Double";p._d=1;return p;}}},false,true);
+// Filling with eight lines a pixel and exact widths along x, the coverage Graphics2D gives to within a few steps of 255
+const fillShape=function(g,shape){
+const img=g._img;
+if(!img||!img._pixels||shape==null)return;
+const at=_g2dAt(g),p=pathFlat(pathCopy({...pathFrom(shape),_d:1},at),0.05),col=g._argb===undefined?(0xFF000000|0):(g._argb|0);
+const key=rt.getStatic("java/awt/RenderingHints","KEY_ANTIALIASING","Ljava/awt/RenderingHints$Key;"),on=rt.getStatic("java/awt/RenderingHints","VALUE_ANTIALIAS_ON",_LO);
+const aa=!!g._hints&&g._hints.get(key)===on,sub=aa?8:1,w=img._width|0,h=img._height|0,edges=[];
+let k=0,x=0,y=0,mx=0,my=0;
+const line=function(ax,ay,bx,by){if(ay!==by)edges.push(ay<by?[ay,by,ax,(bx-ax)/(by-ay),1]:[by,ay,bx,(bx-ax)/(by-ay),-1]);};
+for(const t of p._t){
+if(t===0){line(x,y,mx,my);mx=x=p._c[k++];my=y=p._c[k++];}
+else if(t===4){line(x,y,mx,my);x=mx;y=my;}
+else{const nx=p._c[k++],ny=p._c[k++];line(x,y,nx,ny);x=nx;y=ny;}}
+line(x,y,mx,my);
+if(!edges.length)return;
+edges.sort((a,b)=>a[0]-b[0]);
+let top=Infinity,end=-Infinity;for(const e of edges){if(e[0]<top)top=e[0];if(e[1]>end)end=e[1];}
+const cov=new Float32Array(w+1);
+let next=0,live=[];
+for(let py=Math.max(0,Math.floor(top)),ye=Math.min(h,Math.ceil(end));py<ye;py++){
+let any=false;
+for(let s=0;s<sub;s++){
+const sy=py+(s+0.5)/sub;
+while(next<edges.length&&edges[next][0]<=sy)live.push(edges[next++]);
+live=live.filter(e=>e[1]>sy);
+if(!live.length)continue;
+const xs=live.map(e=>[e[2]+(sy-e[0])*e[3],e[4]]).sort((a,b)=>a[0]-b[0]);
+let wind=0;
+for(let i=0;i<xs.length-1;i++){
+wind+=xs[i][1];
+if(p._w===0?!(i%2===0):wind===0)continue;
+const l=Math.max(0,xs[i][0]),r=Math.min(w,xs[i+1][0]);
+if(r<=l)continue;
+any=true;
+if(!aa){for(let px=Math.ceil(l-0.5);px<r-0.5;px++)cov[px]=1;continue;}
+const a=Math.floor(l),b=Math.floor(r);
+if(a===b)cov[a]+=(r-l)/sub;
+else{cov[a]+=(a+1-l)/sub;for(let px=a+1;px<b;px++)cov[px]+=1/sub;cov[b]+=(r-b)/sub;}}}
+if(!any)continue;
+for(let px=0;px<w;px++){
+const c=cov[px];
+if(c>0)_g2dComposite(img,px,py,(Math.round((col>>>24)*Math.min(1,c))<<24)|(col&0xFFFFFF));}
+cov.fill(0);}};
+regAugment("java/awt/Graphics2D",{methods:{"fill(Ljava/awt/Shape;)V"(s){fillShape(this,s);}}},true,true);
+const _noAwtFont=function(){throw _mEx("java/awt/FontFormatException","Unsupported sfnt or Type1 font");};
+const _STRIKE="sun/font/StandardGlyphVector",_FT="java/awt/Font",_FRC="java/awt/font/FontRenderContext";
+const mkFont=(o,more)=>({__cls:_FT,_name:o._name||"Dialog",_style:o._style|0,_size:o._size||12,_ttf:o._ttf||null,_kern:o._kern|0,...more});
+// Control and joining characters have no glyph of their own (CharToGlyphMapper)
+const noGlyph=c=>c===9||c===10||c===13||c>=0x200c&&c<=0x200f||c>=0x2028&&c<=0x202e||c>=0x206a&&c<=0x206f;
+const fontGlyph=(f,c)=>noGlyph(c)?0xFFFF:f._ttf?f._ttf.glyphOf(c):0;
+// Pixels for a font unit, in FreeType's 16.16 numbers
+const fontScale=f=>f._ttf?Math.round(Math.round(Number(f._size||12)*64)*65536/f._ttf.upem)/4194304:0;
+const boldExtra=f=>f._style&1?Math.trunc(Math.round(f._ttf.upem*fontScale(f)*64)/32):0;
+const isVisible=g=>g<0xFFFE;
+const glyphAdvance=function(f,g,frc){
+if(!f._ttf||!isVisible(g))return 0;
+const a=f._ttf.advance(g)*fontScale(f)+(f._style&1&&f._ttf.points(g).length?boldExtra(f)/64:0);
+return frc&&!frc._fm?Math.round(a):Math.fround(a);};
+// Bold widens every line by 1/32 em (FT_Outline_Embolden), italic leans by 12 degrees, both as the JDK does
+// for a file that has neither.
+const glyphPath=function(f,g,dx,dy){
+const p={__cls:_GP,_t:[],_c:[],_w:1,_d:0};
+if(!f._ttf||!isVisible(g))return p;
+const s=fontScale(f)*64;let pts=f._ttf.points(g).map(q=>[Math.round(q[0]*s),Math.round(q[1]*s),q[2],q[3]]);
+const groups=[];let one=[];
+for(const q of pts){one.push(q);if(q[3]){groups.push(one);one=[];}}
+if(f._style&2)for(const c of groups)for(const q of c)q[0]+=Math.round(q[1]*0x366A/0x10000);
+if(f._style&1)embolden(groups,boldExtra(f));
+const X=q=>q[0]/64+dx,Y=q=>-q[1]/64+dy,mid=(a,b)=>[Math.trunc((a[0]+b[0])/2),Math.trunc((a[1]+b[1])/2),1];
+for(const c of groups){
+if(c.length<2)continue;
+let i=c[0][2]?0:c[c.length-1][2]?c.length-1:-1;const start=i<0?mid(c[c.length-1],c[0]):c[i];
+pathAdd(p,0,[X(start),Y(start)]);
+const n=c.length;let off=null;
+for(let k=1;k<=(i<0?n:n-1);k++){
+const q=c[(i+k)%n];
+if(q[2]){pathAdd(p,off?2:1,off?[X(off),Y(off),X(q),Y(q)]:[X(q),Y(q)]);off=null;}
+else{if(off){const m=mid(off,q);pathAdd(p,2,[X(off),Y(off),X(m),Y(m)]);}off=q;}}
+pathAdd(p,off?2:1,off?[X(off),Y(off),X(start),Y(start)]:[X(start),Y(start)]);
+p._t.push(4);}
+return p;};
+const embolden=function(groups,strength){
+const half=Math.trunc(strength/2);
+if(!half)return;
+let area=0;
+for(const c of groups)for(let i=0;i<c.length;i++){const a=c[i],b=c[(i+1)%c.length];area+=(b[1]-a[1])*(b[0]+a[0]);}
+if(area===0)return;
+const post=area<0;
+for(const c of groups){
+const n=c.length,out=[];
+for(let i=0;i<n;i++){
+const v=c[i];let a=null,b=null;
+for(let k=1;k<n&&!a;k++){const q=c[(i-k+n)%n];if(q[0]!==v[0]||q[1]!==v[1])a=q;}
+for(let k=1;k<n&&!b;k++){const q=c[(i+k)%n];if(q[0]!==v[0]||q[1]!==v[1])b=q;}
+if(!a||!b){out.push([v[0]+half,v[1]+half]);continue;}
+let ix=v[0]-a[0],iy=v[1]-a[1],ox=b[0]-v[0],oy=b[1]-v[1];
+const li=Math.hypot(ix,iy),lo=Math.hypot(ox,oy);ix/=li;iy/=li;ox/=lo;oy/=lo;
+let e=ix*ox+iy*oy,sx=0,sy=0;
+if(e>-0.9375){
+e+=1;sx=iy+oy;sy=ix+ox;
+if(post)sx=-sx;else sy=-sy;
+let q=ox*iy-oy*ix;if(post)q=-q;
+const l=Math.min(li,lo);
+if(half*q<=l*e){sx=sx*half/e;sy=sy*half/e;}else{sx=sx*l/q;sy=sy*l/q;}}
+out.push([v[0]+sx+half,v[1]+sy+half]);}
+for(let i=0;i<n;i++){c[i][0]=Math.round(out[i][0]);c[i][1]=Math.round(out[i][1]);}}};
+const mkGlyphs=function(f,frc,codes,chars,pos){
+if(!pos){pos=[0];let x=0;for(const g of codes){x+=glyphAdvance(f,g,frc);pos.push(x);}}
+return{__cls:_STRIKE,_f:f,_frc:frc,_g:codes,_ci:chars||codes.map((g,i)=>i),_x:pos};};
+const charGlyphs=function(f,frc,s){
+if(s==null)throw _mEx(_NPE);
+const g=[];
+for(let i=0;i<s.length;i++){
+const c=s.codePointAt(i);g.push(fontGlyph(f,c));
+if(c>0xFFFF){g.push(0xFFFF);i++;}}
+return mkGlyphs(f,frc,g);};
+const layoutGlyphs=function(f,frc,s,rtl){
+const g=[],ci=[],x=[0];
+for(let i=0;i<s.length;i++){const c=s.codePointAt(i);g.push(fontGlyph(f,c));ci.push(i);if(c>0xFFFF)i++;}
+if(rtl){g.reverse();ci.reverse();}
+let p=0;
+for(let i=0;i<g.length;i++){
+p+=glyphAdvance(f,g[i],frc);
+if(f._kern&&f._ttf&&i+1<g.length&&isVisible(g[i])&&isVisible(g[i+1]))p+=f._ttf.kern(g[i],g[i+1])*fontScale(f);
+x.push(p);}
+return mkGlyphs(f,frc,g,ci,x);};
+const charsOf=a=>{if(a==null)throw _mEx(_NPE);let s="";for(let i=0;i<a.length;i++)s+=String.fromCharCode(a[i]&0xFFFF);return s;};
+const lineMetrics=function(f,n){
+const t=f._ttf,z=Number(f._size||12),s=fontScale(f);
+if(!t)return{__cls:"java/awt/font/LineMetrics",_n:n,_m:[0,0,0,0,0,0,0]};
+const a=t.ascent*s,d=-t.descent*s,k=t.strike&&t.strike[1]>0?t.strike:[-0.4,t.underline[1]];
+return{__cls:"java/awt/font/LineMetrics",_n:n,_m:[a,d,t.gap*s,k[0]*z,k[1]*z,t.underline[0]*z,t.underline[1]*z].map(Math.fround)};};
+const _lm=i=>function(){return this._m?this._m[i]:0;};
 regNew("java/awt/font/LineMetrics",{
 methods:withBare({
 "<init>()V":_NOOP,
-"getNumChars()I":_RET0,"getAscent()F":_RET0,"getDescent()F":_RET0,"getLeading()F":_RET0,"getHeight()F":_RET0,
-"getBaselineIndex()I":_RET0,"getStrikethroughOffset()F":_RET0,"getStrikethroughThickness()F":_RET0,
-"getUnderlineOffset()F":_RET0,"getUnderlineThickness()F":_RET0})});
-const _noAwtFont=function(){throw _mEx("java/awt/FontFormatException","AWT TrueType/Type1 font rendering is unavailable in browser WebAssembly");};
+"getNumChars()I"(){return this._n|0;},"getAscent()F":_lm(0),"getDescent()F":_lm(1),"getLeading()F":_lm(2),
+"getHeight()F"(){return this._m?Math.fround(this._m[0]+this._m[1]+this._m[2]):0;},
+"getBaselineIndex()I":_RET0,"getStrikethroughOffset()F":_lm(3),"getStrikethroughThickness()F":_lm(4),
+"getUnderlineOffset()F":_lm(5),"getUnderlineThickness()F":_lm(6)})});
+regNew("java/awt/font/GlyphMetrics",{staticFields:{STANDARD:0,LIGATURE:1,COMBINING:2,COMPONENT:3,WHITESPACE:4},methods:{
+"getAdvance()F"(){return this._a;},"getAdvanceX()F"(){return this._a;},"getAdvanceY()F":_RET0,"getType()I":_RET0,
+"getBounds2D()Ljava/awt/geom/Rectangle2D;"(){return mkRect2(...this._b);},
+"getLSB()F"(){return this._b[0];},"getRSB()F"(){return Math.fround(this._a-this._b[0]-this._b[2]);}}});
+const glyphAt=function(v,i){if(i<0||i>=v._g.length)throw _mEx(_JL+"IndexOutOfBoundsException","ix = "+i);return v._g[i];};
+const glyphsPath=function(v,dx,dy){
+const p={__cls:_GP,_t:[],_c:[],_w:1,_d:0};
+v._g.forEach((g,i)=>{const q=glyphPath(v._f,g,v._x[i]+dx,dy);p._t.push(...q._t);p._c.push(...q._c);});
+return p;};
+const takeInts=(src,at,n,out)=>{if(at<0||n<0||at+n>src.length)throw _mEx(_IAE,"start: "+at+" count: "+n);
+if(out==null){out=new Int32Array(n);out.__cls="[I";}for(let i=0;i<n;i++)out[i]=src[at+i];return out;};
+regNew("java/awt/font/GlyphVector",{interfaces:[_JL+"Cloneable"],methods:{"<init>()V":_NOOP}});
+regNew(_STRIKE,{superName:"java/awt/font/GlyphVector",methods:{
+"getFont()Ljava/awt/Font;"(){return this._f;},"getFontRenderContext()Ljava/awt/font/FontRenderContext;"(){return this._frc;},
+"getNumGlyphs()I"(){return this._g.length;},
+"getGlyphCode(I)I"(i){return glyphAt(this,i|0);},
+"getGlyphCodes(II[I)[I"(a,n,o){return takeInts(this._g,a|0,n|0,o);},
+"getGlyphCharIndex(I)I"(i){glyphAt(this,i|0);return this._ci[i|0];},
+"getGlyphCharIndices(II[I)[I"(a,n,o){return takeInts(this._ci,a|0,n|0,o);},
+"getGlyphPosition(I)Ljava/awt/geom/Point2D;"(i){const p=_ni("java/awt/geom/Point2D$Float",[]);p.x=Math.fround(this._x[i|0]);p.y=0;return p;},
+"getGlyphPositions(II[F)[F"(a,n,o){
+a|=0;n|=0;if(a<0||n<0||a+n>this._x.length)throw _mEx(_IAE,"start: "+a+" count: "+n);
+if(o==null){o=new Float32Array(n*2);o.__cls="[F";}
+for(let i=0;i<n;i++){o[i*2]=this._x[a+i];o[i*2+1]=0;}return o;},
+"getGlyphOutline(I)Ljava/awt/Shape;"(i){return glyphPath(this._f,glyphAt(this,i|0),this._x[i|0],0);},
+"getGlyphOutline(IFF)Ljava/awt/Shape;"(i,x,y){return glyphPath(this._f,glyphAt(this,i|0),this._x[i|0]+Number(x),Number(y));},
+"getOutline()Ljava/awt/Shape;"(){return glyphsPath(this,0,0);},
+"getOutline(FF)Ljava/awt/Shape;"(x,y){return glyphsPath(this,Number(x),Number(y));},
+"getVisualBounds()Ljava/awt/geom/Rectangle2D;"(){return mkRect2(...pathBounds(glyphsPath(this,0,0)));},
+"getGlyphVisualBounds(I)Ljava/awt/Shape;"(i){return mkRect2(...pathBounds(glyphPath(this._f,glyphAt(this,i|0),this._x[i|0],0)));},
+"getLogicalBounds()Ljava/awt/geom/Rectangle2D;"(){const m=lineMetrics(this._f,0)._m;return mkRect2(0,-m[0],this._x[this._g.length],m[0]+m[1]+m[2]);},
+"getGlyphMetrics(I)Ljava/awt/font/GlyphMetrics;"(i){i|=0;const g=glyphAt(this,i);
+return{__cls:"java/awt/font/GlyphMetrics",_a:Math.fround(this._x[i+1]-this._x[i]),_b:pathBounds(glyphPath(this._f,g,0,0))};}}});
+const loadFont=function(type,stream){
+if((type|0)!==0&&(type|0)!==1)throw _mEx(_IAE,"font format not recognized");
+if(stream==null)throw _mEx(_NPE);
+if((type|0)===1)_noAwtFont();
+const b=readStreamAll(stream),u=b instanceof Uint8Array?b:new Uint8Array(b.buffer||b,b.byteOffset||0,b.byteLength);
+let t;
+try{t=openTrueType(u);}catch(e){if(e instanceof RangeError)throw _mEx("java/awt/FontFormatException","Unsupported sfnt data");throw e;}
+return mkFont({_name:t.full,_size:1,_ttf:t});};
 regNew("java/awt/Font",{
-staticFields:{PLAIN:0,BOLD:1,ITALIC:2,TRUETYPE_FONT:0,TYPE1_FONT:1,DIALOG:"Dialog",DIALOG_INPUT:"DialogInput",SANS_SERIF:"SansSerif",SERIF:"Serif",MONOSPACED:"Monospaced"},
+staticFields:{PLAIN:0,BOLD:1,ITALIC:2,TRUETYPE_FONT:0,TYPE1_FONT:1,LAYOUT_LEFT_TO_RIGHT:0,LAYOUT_RIGHT_TO_LEFT:1,DIALOG:"Dialog",DIALOG_INPUT:"DialogInput",SANS_SERIF:"SansSerif",SERIF:"Serif",MONOSPACED:"Monospaced"},
 staticMethods:withBare({
-"createFont(ILjava/io/InputStream;)Ljava/awt/Font;":_noAwtFont,
-"createFont(ILjava/io/File;)Ljava/awt/Font;":_noAwtFont,
-"createFonts(Ljava/io/InputStream;)[Ljava/awt/Font;":_noAwtFont,
-"createFonts(Ljava/io/File;)[Ljava/awt/Font;":_noAwtFont,
-"decode(Ljava/lang/String;)Ljava/awt/Font;"(s){return{__cls:"java/awt/Font",_name:_js(s)||"Dialog",_style:0,_size:12};}}),
+"createFont(ILjava/io/InputStream;)Ljava/awt/Font;":loadFont,
+"createFont(ILjava/io/File;)Ljava/awt/Font;"(t,f){
+const s=_ni(_JI+"FileInputStream",[]);_isp(s,_JI+"FileInputStream","<init>","(Ljava/io/File;)V",[f]);
+try{return loadFont(t,s);}finally{_iv(s,"close","()V",[]);}},
+"createFonts(Ljava/io/InputStream;)[Ljava/awt/Font;"(s){const a=_oa(_FT,1);a[0]=loadFont(0,s);return a;},
+"createFonts(Ljava/io/File;)[Ljava/awt/Font;"(f){const a=_oa(_FT,1);a[0]=_is(_FT,"createFont","(ILjava/io/File;)Ljava/awt/Font;",[0,f]);return a;},
+"decode(Ljava/lang/String;)Ljava/awt/Font;"(s){return mkFont({_name:_js(s)});}}),
 methods:withBare({
 "<init>(Ljava/lang/String;II)V"(n,st,sz){this._name=_js(n)||"Dialog";this._style=st|0;this._size=sz|0;},
 "<init>(Ljava/util/Map;)V"(){this._name="Dialog";this._style=0;this._size=12;},
 "getName()Ljava/lang/String;"(){return this._name||"Dialog";},
-"getFontName()Ljava/lang/String;"(){return this._name||"Dialog";},
-"getFamily()Ljava/lang/String;"(){return this._name||"Dialog";},
-"getStyle()I"(){return this._style|0;},
-"getSize()I"(){return(this._size||12)|0;},
+"getFontName()Ljava/lang/String;"(){return this._ttf?this._ttf.full:this._name||"Dialog";},
+"getFamily()Ljava/lang/String;"(){return this._ttf?this._ttf.family:this._name||"Dialog";},
+"getStyle()I"(){return this._style|0;},"isPlain()Z"(){return this._style?0:1;},"isBold()Z"(){return this._style&1;},"isItalic()Z"(){return this._style>>1&1;},
+"getSize()I"(){return Math.floor((this._size||12)+0.5);},
 "getSize2D()F"(){return this._size||12;},
-"canDisplay(I)Z":_RET0,"canDisplay(C)Z":_RET0,
-"deriveFont(IF)Ljava/awt/Font;"(st,sz){return{__cls:"java/awt/Font",_name:this._name||"Dialog",_style:st|0,_size:sz||12};},
-"deriveFont(F)Ljava/awt/Font;"(sz){return{__cls:"java/awt/Font",_name:this._name||"Dialog",_style:this._style|0,_size:sz||12};},
-"deriveFont(I)Ljava/awt/Font;"(st){return{__cls:"java/awt/Font",_name:this._name||"Dialog",_style:st|0,_size:this._size||12};},
-"deriveFont(Ljava/util/Map;)Ljava/awt/Font;"(){return{__cls:"java/awt/Font",_name:this._name||"Dialog",_style:this._style|0,_size:this._size||12};}})});
+"getNumGlyphs()I"(){return this._ttf?this._ttf.count:0;},"getMissingGlyphCode()I":_RET0,
+"canDisplay(I)Z"(c){return this._ttf&&isVisible(fontGlyph(this,c|0))&&fontGlyph(this,c|0)!==0?1:0;},
+"canDisplay(C)Z"(c){return _iv(this,"canDisplay","(I)Z",[typeof c==="string"?c.charCodeAt(0):c&0xFFFF]);},
+"canDisplayUpTo(Ljava/lang/String;)I"(s){s=_js(s);for(let i=0;i<s.length;i++){const c=s.codePointAt(i);if(!_iv(this,"canDisplay","(I)Z",[c]))return i;if(c>0xFFFF)i++;}return-1;},
+"deriveFont(IF)Ljava/awt/Font;"(st,sz){return mkFont(this,{_style:st|0,_size:Number(sz)});},
+"deriveFont(F)Ljava/awt/Font;"(sz){return mkFont(this,{_size:Number(sz)});},
+"deriveFont(I)Ljava/awt/Font;"(st){return mkFont(this,{_style:st|0});},
+"deriveFont(Ljava/util/Map;)Ljava/awt/Font;"(m){
+const f=mkFont(this),get=k=>m?_iv(m,"get","("+_LO+")"+_LO,[_taStatic[k]]):null,n=v=>Number(_iv(v,"floatValue","()F",[]));
+const k=get("KERNING"),z=get("SIZE"),w=get("WEIGHT"),p=get("POSTURE");
+if(k)f._kern=n(k)===1?1:0;if(z)f._size=n(z);
+if(w)f._style=f._style&2|(n(w)>=2?1:0);if(p)f._style=f._style&1|(n(p)>=0.2?2:0);
+return f;},
+"createGlyphVector(Ljava/awt/font/FontRenderContext;Ljava/lang/String;)Ljava/awt/font/GlyphVector;"(c,s){return charGlyphs(this,c,s==null?null:_js(s));},
+"createGlyphVector(Ljava/awt/font/FontRenderContext;[C)Ljava/awt/font/GlyphVector;"(c,a){return charGlyphs(this,c,charsOf(a));},
+"createGlyphVector(Ljava/awt/font/FontRenderContext;[I)Ljava/awt/font/GlyphVector;"(c,a){if(a==null)throw _mEx(_NPE);return mkGlyphs(this,c,Array.from(a));},
+"layoutGlyphVector(Ljava/awt/font/FontRenderContext;[CIII)Ljava/awt/font/GlyphVector;"(c,a,from,to,fl){
+if(a==null)throw _mEx(_NPE);from|=0;to|=0;
+if(from<0||to<from||to>a.length)throw _mEx(_JL+"ArrayIndexOutOfBoundsException","start: "+from+" limit: "+to);
+return layoutGlyphs(this,c,charsOf(a).slice(from,to),(fl&1)!==0);},
+"getLineMetrics(Ljava/lang/String;Ljava/awt/font/FontRenderContext;)Ljava/awt/font/LineMetrics;"(s,c){return lineMetrics(this,_js(s).length);},
+"getStringBounds(Ljava/lang/String;Ljava/awt/font/FontRenderContext;)Ljava/awt/geom/Rectangle2D;"(s,c){
+const v=charGlyphs(this,c,_js(s));return _iv(v,"getLogicalBounds","()Ljava/awt/geom/Rectangle2D;",[]);}})});
 const _point="java/awt/Point";
 regNew("java/awt/geom/Point2D",{interfaces:[_JL+"Cloneable"]});
 regNew("java/awt/Shape",{isInterface:true});
@@ -89687,12 +90119,13 @@ const ENGINE_IMPOSSIBLE_MODS=new Map([
 ["viafabricplus","ViaFabricPlus needs desktop startup code that never runs here; Webcraft joins other server versions with its own ViaVersion"],
 ["chunks-fade-in","Chunks Fade In only works inside Sodium, which cannot run here; use Chunk Fade Time in Video Settings instead"],
 ["chunksfadein","Chunks Fade In only works inside Sodium, which cannot run here; use Chunk Fade Time in Video Settings instead"]]);
+const ENGINE_VOICE_RE=/^(voicechat|simple-voice-chat|plasmovoice|plasmo-voice)$/;
 function getEngineImpossibleModReason(id){
 const raw=String(id||"").trim().toLowerCase();
 if(!raw)return"";
 const dashed=raw.replace(/[\s_]+/g,"-");
 // The voice mods run when the page has a voice relay. Their native codec is replaced in the bridge.
-if(/^(voicechat|simple-voice-chat|plasmovoice|plasmo-voice)$/.test(dashed)&&globalThis.WebcraftUdp&&globalThis.WebcraftUdp.available())return"";
+if(ENGINE_VOICE_RE.test(dashed)&&globalThis.WebcraftUdp&&globalThis.WebcraftUdp.available())return"";
 return ENGINE_IMPOSSIBLE_MODS.get(raw)||ENGINE_IMPOSSIBLE_MODS.get(dashed)||"";}
 // Mods with Webcraft blanket patches or verified pure-Java fallbacks that must never be
 // flagged by generic native-library file scanning.
@@ -89700,7 +90133,10 @@ const ENGINE_NATIVE_SAFE_MODS=new Set(["voicechat","simple-voice-chat","plasmovo
 "distanthorizons","distant-horizons","bobby","vivecraft",
 "sound-physics-remastered","sound_physics_remastered","replaymod","flashback",
 // C2ME's math module looks for a library of this system, finds none and leaves its mixins off.
-"create-fly","create","flywheel","lithium","ferritecore","c2me","c2me-opts-natives-math",
+// Krypton tries Velocity's native zlib and cipher by system and then takes their Java versions.
+"krypton","com-velocitypowered-velocity-native",
+// Controlify's SDL is the page's Gamepad API (installGamepads in the bridge); it runs without Steam's library.
+"controlify","dev-isxander-steam-controlify-steamworks","create-fly","create","flywheel","lithium","ferritecore","c2me","c2me-opts-natives-math",
 "entityculling","immediatelyfast","scalablelux","noisium",
 "fabric-api","fabric","cloth-config","cloth-config2","architectury",
 "yet-another-config-lib-v3","yacl","malilib"]);
@@ -90251,6 +90687,9 @@ for(let i=0;i<queue.length;i++){
 const m=queue[i];
 if(ENGINE_PROVIDED[m.id]===1||typeof m.aside==="string")continue;
 const imp=getEngineImpossibleModReason(m.id);
+// The player's own world cannot open a voice port and has nobody else in it: the server half stays off there, and the
+// client half alone says whether voice works.
+if(imp&&side==="server"&&ENGINE_VOICE_RE.test(String(m.id).toLowerCase().replace(/[\s_]+/g,"-"))){elsewhere.add(m.id);continue;}
 if(imp){
 m.impossible=imp;
 m.aside=imp;
@@ -94805,6 +95244,8 @@ isAuthProtectedClass(cn){return isAuthProtectedClassName(cn,sharedRuntime);},
 isAuthProtectedMember(cn,m){return isAuthProtectedMemberName(cn,m,sharedRuntime);},
 isAuthProtectedUrl,
 scrubAuthText,
+/** The Java method behind a compiled function's name in a stack trace of the browser. */
+nameOfFunction:function(tag){const m=compiledFnMeta.get(String(tag));return m?m.clsName+"."+m.methodName:"";},
 getImpossibleModReason:getEngineImpossibleModReason,
 isImpossibleModId:function(id){return getEngineImpossibleModReason(id)!=="";},
 detectUnsupportedNativePayload:detectUnsupportedNativePayload,

@@ -18,6 +18,7 @@ import {checkGeneratedBlocks,readGeneratedBlocks} from "./generated_blocks.mjs";
 import {craftRecipes,readRecipes} from "./crafting.mjs";
 import {readScenario,runScenario} from "./scenario.mjs";
 import {screenProbe,openingState,answerWelcome,experimentalWorldButton,hoverSlot,tapSlot,pressButton,withModifiers} from "./screen_probe.mjs";
+import {playerSetup,virtualPad} from "./player_setup.mjs";
 import {readMenus,runMenus} from "./menus.mjs";
 import {canvasFrame,displayedFrame,frameCapture} from "./frame_capture.mjs";
 import {recordCPU} from "./recording.mjs";
@@ -272,7 +273,9 @@ function includeJar(path,sha256) {
     jars.push(resolve(path));
 }
 const jarDir = join(scratch, "named-jars", runName); mkdirSync(jarDir, { recursive: true });
-for (const s of slugs) {
+// By the slug of every jar, so that a mod's library is set up as well.
+const setup = playerSetup(slugs, slugs.flatMap(s => (bySlug.get(s)?.items || []).map(it => it.slug).filter(Boolean)));
+for (const s of [...slugs, ...setup.libraries]) {
 	if (s.endsWith(".jar")) { includeJar(s); continue; }
 	const t = bySlug.get(s);
 	if (!t) { console.error("no corpus entry: " + s); process.exit(2); }
@@ -328,6 +331,8 @@ const chrome = spawn(chromePath, [`--user-data-dir=${profile}`, inspectorPipe?"-
 	...(process.env.CHROME_FLAGS || "").split(" ").filter(Boolean), "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "about:blank"], { stdio: inspectorPipe?pipeStdio:"ignore" });
 const result = { name: runName, slugs, jars: jars.length, phases: {}, ok: false, finished: false };
 result.archives = Object.fromEntries(archives);
+if (setup.libraries.length || setup.voiceRelay || setup.gamepad || setup.titleClicks.length) result.playerSetup = setup;
+const relay = setup.voiceRelay && spawn(process.execPath, [join(repo, "scripts/voice_relay.mjs"), "--allow", "127.0.0.1", "--allow-private"], {stdio:"ignore"});
 result.check = {url, build:opt("build", ""), settle:settle / 1000, interact, play, storage, requestedItem, probe, visits, surveyDaylight:surveyDaylight||undefined, recipes,
     recipeProgress:recipes.length?true:undefined,
     wheel:wheel || undefined,faceBlock:faceBlock || undefined,faceItem,terminal,
@@ -363,7 +368,7 @@ result.check = {url, build:opt("build", ""), settle:settle / 1000, interact, pla
 // What there is so far goes to disk now and then: a run that is stopped from outside leaves its log.
 const flush = setInterval(() => { try { writeFileSync(join(outDir, runName + ".log"), log.join("\n")); writeFileSync(join(outDir, runName + ".json"), JSON.stringify(result, null, 1)); } catch { /* next time */ } }, 15000);
 let code = 1;
-let closeBrowser;
+let closeBrowser, lastModError;
 let captureFailure,readFailureThreads;
 const finishProfiles = [];
 async function finishProfiling() {
@@ -387,9 +392,13 @@ try {
 	}
 	let next = 1; const pending = new Map(); const workers = new Map();
 	const monitoring=result.inspector={workers:[]};
-	let capture;
+	let capture, onPause;
 	ws.addEventListener("message", (ev) => {
 		const m = JSON.parse(ev.data);
+		if (m.method === "Debugger.paused") {
+			onPause?.(m.params.callFrames);
+			return;
+		}
 		if (m.method === "Page.screencastFrame") { capture?.frame(m.params); return; }
 		if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); if (m.error) { p.reject(new Error(m.error.message)); } else { p.resolve(m.result); } return; }
 		if (m.method === "Target.attachedToTarget" && m.params.targetInfo.type === "worker") {
@@ -447,12 +456,38 @@ try {
 	await send("Page.enable"); await send("DOM.enable");
 	// The page handles a dying worker quietly; the test wants to know why.
 	await send("Page.addScriptToEvaluateOnNewDocument", { source: "(function(){var W=window.Worker;window.Worker=function(u,o){var w=o===undefined?new W(u):new W(u,o);w.addEventListener('error',function(e){console.error('WORKER DIED '+String(u).slice(-40)+': '+e.message+' '+(e.filename||'')+':'+e.lineno+':'+e.colno);});return w;};window.Worker.prototype=W.prototype;})();" });
+	if (setup.gamepad) await send("Page.addScriptToEvaluateOnNewDocument", {source:"("+virtualPad+")()"});
 	await send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
 	await send("Emulation.setFocusEmulationEnabled", { enabled: true });
 	const ev = async (expression, timeout) => {
 		const r = await raw("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, sessionId, timeout);
 		if (r.exceptionDetails) { throw new Error("eval: " + (r.exceptionDetails.exception && r.exceptionDetails.exception.description || r.exceptionDetails.text)); }
 		return r.result.value;
+	};
+	lastModError = async () => await raw("Runtime.evaluate",{expression:"String(globalThis.__minecraftLastModError || '')",returnByValue:true},sessionId,5000)
+		.then(r => String(r.result.value || "").slice(0,3000) || undefined);
+	// When the page has not answered for a minute, where its main thread is: three stacks, five seconds apart.
+	const stuckStacks = async () => {
+		if (result.stuck) return;
+		result.stuck = [];
+		const note = text => append(`${((Date.now()-t0)/1000).toFixed(1)} [stuck] ${text}`);
+		try {
+			// A page that is busy answers no new domain. STUCK_STACKS=1 opens it ahead of time, at the price of slow Wasm.
+			if (!process.env.STUCK_STACKS) await send("Debugger.enable");
+			for (let i = 0; i < 3; i++) {
+				const paused = await new Promise((ok,no) => { onPause = ok; send("Debugger.pause").catch(no); setTimeout(() => no(Error("no pause")),60000); });
+				// The translator knows which Java method a compiled function is.
+				const js = paused.find(f => !f.functionName.startsWith("$")), tags = paused.map(f => f.functionName);
+				const named = js && await send("Debugger.evaluateOnCallFrame", {callFrameId:js.callFrameId, returnByValue:true,
+					expression:`(t => t.map(x => globalThis.EaglerJvmTranslator?.nameOfFunction?.(x) || x))(${JSON.stringify(tags)})`}).then(r => r.result.value, () => null);
+				const frames = (named || tags).map(x => x || "?");
+				result.stuck.push(frames);
+				note(frames.join(" < ").slice(0,6000));
+				await send("Debugger.resume");
+				await sleep(5000);
+			}
+		} catch (e) { note(e.message); }
+		finally { onPause = null; }
 	};
 	const screenshot = () => send("Page.captureScreenshot",{format:"jpeg",quality:80});
 	if (frames) capture = frameCapture(send,45000,1,async()=>{
@@ -531,7 +566,8 @@ try {
 					throw new Error(line.slice(0, 400));
 			}
 			let v;
-			try { v = await ev(expr,Math.max(1000,end-Date.now())); } catch (e) {
+			const stuck = setTimeout(stuckStacks,60000);
+			try { v = await ev(expr,Math.max(1000,end-Date.now())).finally(() => clearTimeout(stuck)); } catch (e) {
 				if (e.message === "Timeout in Runtime.evaluate")
 					throw new Error("timeout waiting for " + what + " during a browser evaluation (" + ms + " ms)", {cause:e});
 				if (!/Execution context was destroyed|Cannot find context with specified id/.test(e.message)) throw e;
@@ -597,6 +633,27 @@ try {
 	const SCREEN = "(() => { const s = window.EaglerMods && EaglerMods.getState ? EaglerMods.getState() : null; return s ? String(s.screenName || s.screen || '') : null; })()";
 	const phase = (n, t) => { result.phases[n] = Math.round(Date.now() - t); };
 
+	// The class of the open screen. The port reports a GUI of a mod as plain Screen.
+	const current = `(() => {
+		const r = globalThis.__minecraftEngineSite?.engine?.runtime;
+		if (!r) return null;
+		const mc = "net/minecraft/client/Minecraft", gui = "net/minecraft/client/gui/Gui";
+		const client = r.invokeStatic(mc, "getInstance", "()L"+mc+";", []);
+		const view = client && r.getField(client,mc,"gui","L"+gui+";");
+		const screen = view && r.invokeVirtual(view,"screen","()Lnet/minecraft/client/gui/screens/Screen;",[]);
+		return screen && r._getClassName(screen).split("/").pop();
+	})()`;
+	// A mod's greeting before the title is answered like one in the world. Nothing that opens after the title, such
+	// as the page's mod error screen, is touched.
+	const welcomeBeforeTitle = async (ms) => {
+		await waitLog(/ screen=(?!GenericMessageScreen)\S*Screen overlay=- /, ms, "title screen");
+		await sleep(1000);
+		const titled = () => log.some(line => / screen=TitleScreen overlay=- /.test(line));
+		if (titled() || !await ev(`(${screenProbe})("mod")`)) return;
+		await shot("greeting");
+		const answered = await answerWelcome({ probe:async () => titled() ? null : await ev(`(${screenProbe})("mod")`), click, sleep, escape:() => key("Escape", "Escape", 27) });
+		(result.welcome ||= []).push(...answered);
+	};
 	// The jars go straight into the page's storage, where the game keeps them.
 	let t = Date.now();
 	await send("Page.navigate", { url: new URL("webcraft-version.json", url).href });
@@ -616,6 +673,7 @@ try {
 	}
 	// What the game itself notes once Java mods are switched on: the real page starts the mod engine on it.
 	await ev(`localStorage.setItem("minecraft.webmods.hasJavaMods", "1")`);
+	for (const [name, value] of Object.entries(setup.storage)) await ev(`localStorage.setItem(${JSON.stringify(name)}, ${JSON.stringify(value)})`);
 	async function startProfile(label,session=sessionId) {
 		const base=join(outDir,runName+"-"+label);
 		// Bound each server export to roughly 10,000 samples or one minute.
@@ -654,21 +712,13 @@ try {
 		// type before sending Escape. Never blindly accept a startup dialog.
 		await waitLog(/ screen=\S+Screen overlay=- | screen=Screen overlay=- /,titleMs,"startup screen");
 		await finishProfiling();
-		const current = `(() => {
-			const r = globalThis.__minecraftEngineSite?.engine?.runtime;
-			if (!r) return null;
-			const mc = "net/minecraft/client/Minecraft", gui = "net/minecraft/client/gui/Gui";
-			const client = r.invokeStatic(mc, "getInstance", "()L"+mc+";", []);
-			const view = client && r.getField(client,mc,"gui","L"+gui+";");
-			const screen = view && r.invokeVirtual(view,"screen","()Lnet/minecraft/client/gui/screens/Screen;",[]);
-			return screen && r._getClassName(screen).split("/").pop();
-		})()`;
 		result.startup = {screen:await ev(current),state:await ev(SCREEN)};
 		await shot("startup");
 		if (result.startup.screen !== dismiss || await ev(current) !== dismiss)
 			throw Error("Expected " + dismiss + " before title, found " + result.startup.screen);
 		await key("Escape","Escape",27);
 	}
+	else await welcomeBeforeTitle(titleMs);
 	await waitLog(/ screen=TitleScreen overlay=- /, titleMs, "title screen");
 	phase("boot", t);
 	await finishProfiling();
@@ -682,6 +732,7 @@ try {
 	// 4. create a world (mods are on by default for a new world)
 	t = Date.now();
 	if (profileCreate) await startProfile("create");
+	for (const point of setup.titleClicks) { await click(...point); await sleep(1000); await shot("closed"); }
 	await click(512, 366);
 	const picker = await waitEv(`(s => ["SelectWorldScreen", "CreateWorldScreen"].includes(s) && s)(${SCREEN})`,
 		titleMs, "world selection or creation");
@@ -699,6 +750,7 @@ try {
 	const worldMark = log.length;
 	if (profileJoin) await startProfile("join");
 	if (profileServer) await startProfile("server",await serverForProfile());
+	if (process.env.STUCK_STACKS) await send("Debugger.enable");
 	await click(275, 719);
 	const inWorld = `(() => { const s = EaglerMods.getState(); return !!(s && s.inWorld && s.player && !(s.screenName || s.screen)); })()`;
 	const worldTimeout = +(process.env.WORLD_MS || 240000);
@@ -711,9 +763,11 @@ try {
 		worldTimeout,"world entry or prompt",worldMark);
 	if (opening!==true && opening!=="mod") {
 		const view = `(${screenProbe})("buttons")`;
-		await shot(opening==="ConfirmScreen" && experimentalWorld?"experimental":"opening");
+		await shot("opening");
 		result.opening=await ev(view);
-		if (opening!=="ConfirmScreen" || !experimentalWorld)
+		// The button is only pressed on vanilla's prompt for experimental features, which
+		// every data pack mod with such features brings up. Any other prompt fails below.
+		if (opening!=="ConfirmScreen")
 			throw Error("World entry stopped at "+opening+" "+(result.opening?.title||""));
 		result.experimental=result.opening;
 		experimentalWorldButton(result.experimental);
@@ -739,6 +793,47 @@ try {
 	if (factories) result.factories = await ev("("+checkFactories+")()");
 	if (migrations) result.migrations = await ev("("+checkMigrations+")("+JSON.stringify(migrations)+")",120000);
 	await shot("world");
+	// The page puts its own far terrain in the place of some mods (Bobby, Distant Horizons). Their feature counts only
+	// when land the player has left stays on the screen: see some, go 15 chunks away, look back, and compare the
+	// picture with the one without far terrain. What moves by itself is measured first.
+	const own = (result.diagnostics?.mods || []).filter(m => m.enabled && m.jvmSummary === "Native WasmGC LOD engine").map(m => m.file);
+	if (own.length) {
+		const stats = () => ev("JSON.stringify(EaglerMods.lod ? EaglerMods.lod.getStats() : null)").then(x => { const v = JSON.parse(x); return typeof v === "string" ? JSON.parse(v) : v; });
+		const say = cmd => ev("EaglerMods.sendChat(" + JSON.stringify(cmd) + ")");
+		// The share of the picture that is land in the first and blue sky in the second.
+		const moreLand = (a, b) => ev(`(async () => { const [p, q] = await Promise.all(${JSON.stringify([a, b])}.map(async x => {
+			const m = await createImageBitmap(await (await fetch("data:image/jpeg;base64," + x)).blob()), c = new OffscreenCanvas(m.width, m.height).getContext("2d");
+			c.drawImage(m, 0, 0); return c.getImageData(0, 0, m.width, m.height).data; })); let n = 0;
+			const sky = (d, i) => d[i + 2] > 170 && d[i + 2] > d[i] + 25;
+			for (let i = 0; i < p.length; i += 4) if (!sky(p, i) && sky(q, i)) n++;
+			return n * 4 / p.length; })()`, 60000);
+		const lod = result.lod = {mods:own};
+		for (let i = 0; i < 30; i++) { lod.seen = await stats(); if (lod.seen?.realChunks >= 120 && !lod.seen.pendingCaptures) break; await sleep(4000); }
+		await say("/gamemode spectator"); await sleep(500);
+		await say("/tp @s ~ 130 ~240 180 12"); await sleep(45000);
+		const first = await shot("far-before"), far = await shot("far");
+		lod.away = await stats();
+		await ev("EaglerMods.lod.setEnabled(false)"); await sleep(6000);
+		const without = await shot("far-off");
+		await ev("EaglerMods.lod.setEnabled(true)");
+		lod.moving = await moreLand(first, far); lod.share = await moreLand(far, without);
+		lod.ok = !!lod.away?.lodActive && lod.away.regionsDrawn > 0 && lod.away.errorCount === 0 && lod.share > 0.002 + 3 * lod.moving;
+		await say("/tp @s ~ 130 ~-240 0 0"); await sleep(8000);
+		await say("/execute at @s positioned over motion_blocking run tp @s ~ ~ ~"); await sleep(1000);
+		await say("/gamemode survival"); await sleep(4000);
+	}
+
+	// A controller must be found while the game runs and its stick must move the player.
+	if (setup.gamepad) {
+		const place = () => ev("(s => [s.x, s.z])(EaglerMods.getState())");
+		await ev("__pad.plug()"); await sleep(8000); await shot("pad");
+		result.gamepad = {screen:await ev(current)};
+		const from = await place();
+		await ev("__pad.axis(1, -1)"); await sleep(4000); await ev("__pad.axis(1, 0)"); await sleep(500);
+		const to = await place();
+		result.gamepad.moved = Math.hypot(to[0] - from[0], to[1] - from[1]);
+		await shot("pad-moved");
+	}
 
 	// 5. what the game registered for the mods' namespaces
 	if (interact) {
@@ -964,6 +1059,7 @@ try {
 	result.worldErrors = log.slice(worldMark).filter((l) => /\[error\]|\[ERROR\]|\[uncaught\]/.test(l)).length;
 	result.site = JSON.parse(result.site);
 	result.inactive = installed.filter(name => {
+		if (result.lod?.mods.includes(name)) return !result.lod.ok;
 		const report = result.reports[name];
 		if (report && report[1] === "elsewhere") {
 			return !(result.server && Array.isArray(result.server.runs) && result.server.runs.includes(name));
@@ -979,7 +1075,7 @@ try {
 		.map(m => ({side, id:m.id, missing:m.missing, errors:m.errors})));
 	if (registryCheck && !(result.registryCheck.matched && result.finalRegistryCheck?.matched))
 		throw Error("Client and server numeric registries differ");
-	result.ok = !result.loaderFailures.length && result.site.mode === "engine" && !result.inactive.length && !result.dropped.length &&
+	result.ok = !(result.gamepad && !(result.gamepad.moved > 1)) && !result.loaderFailures.length && result.site.mode === "engine" && !result.inactive.length && !result.dropped.length &&
 		!result.entityFailures.length && !result.serializationFailures.length && !result.hookFailures.length && !result.loopFailures.length &&
 		!result.storageFailures.length && !result.workerBootFailures.length && !result.workerCrashes.length && !result.meshFailures.length && !result.packFailures.length && !result.shaderFailures.length &&
 		!result.unhooked.length && !result.unverified.length && !result.left.length &&
@@ -997,9 +1093,11 @@ try {
 	if (captureFailure && !/Timeout in |Chrome connection closed/.test(result.error)) {
 		try { await captureFailure(); } catch (err) { result.captureError = String(err); }
 	}
+	try { result.lastModError = await lastModError?.(); } catch { /* the page is gone */ }
 	console.error("live_check " + runName + ": " + result.error);
 } finally {
 	try { await closeBrowser?.(); } catch { /* closing */ }
+	if (relay) relay.kill();
 	try { result.conditionReplies = replies.verify(); }
 	catch (error) {
 		result.error ||= error.message;

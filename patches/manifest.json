@@ -1884,7 +1884,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/sounds/SoundEngineExecutor.java",
           "edits": "twins/net/minecraft/client/sounds/SoundEngineExecutor.json",
-          "sha256": "eab813125b5500bfb50fa7cdac7d3e426baaf9245113934125ac26e1b145cba0"
+          "sha256": "60e69000956e7d95170caf958df176ae913d66942362297dc7109dea67695da5"
         }
       ]
     },

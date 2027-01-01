@@ -7707,6 +7707,147 @@ interfaces:[_JN+"channels/SeekableByteChannel",_JL+"AutoCloseable"],
 methods:fileChannelMethods,
 staticMethods:{
 open(p,opts){return makeFileChannelObj(p,opts);}}});}
+// Controllers for mods that bring SDL behind the sdl-java interface (Controlify): the page's Gamepad API takes the place of
+// the native library. The browser maps the pads itself, so mapping files add nothing. No gyro, touchpad, lights or audio.
+function installGamepads(ctx){
+	const rt = ctx.rt;
+	if (typeof rt.invokeVirtual !== "function") return;
+	const P = "dev/isxander/sdl/", LS = "Ljava/lang/String;", D = n => "L" + P + n + ";", ID = D("SdlJoystickId"), REF = D("SdlRefs$IntRef");
+	const pads = new Map(), watches = []; let last = 0;
+	// Browser button to SDL's; 6 and 7 are the triggers, which SDL has as axes 4 and 5
+	const BUTTONS = [0, 1, 2, 3, 9, 10, -1, -1, 4, 6, 7, 8, 11, 12, 13, 14, 5, 20];
+	const make = (c, d, ...a) => rt.newInstance(P + c, "(" + d + ")V", a), jsId = p => make("SdlJoystickId", "I", p.id);
+	const axis = v => Math.max(-32768, Math.min(32767, Math.round(v < 0 ? v * 32768 : v * 32767)));
+	const nav = () => typeof navigator !== "undefined" && typeof navigator.getGamepads === "function" ? navigator : null;
+	const send = (type, cls, d, ...a) => {
+		if (!watches.length) return;
+		const data = cls ? make("SdlEvent$" + cls, d, ...a) : null;
+		const e = make("SdlEvent", "IJ" + D("SdlEvent$EventData"), type, now(), data);
+		for (const w of watches.slice()) rt.invokeInterface(w.f, P + "SdlCallbacks$EventFilter", "filter", "(" + D("SdlPointer") + D("SdlEvent") + ")Z", [w.p, e]);
+	};
+	const now = () => BigInt(Math.round(performance.now() * 1e6));
+	function describe(raw) {
+		const m = /Vendor:\s*([0-9a-f]{4})\s+Product:\s*([0-9a-f]{4})/i.exec(raw.id) || /^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/i.exec(raw.id);
+		return {vendor: m ? parseInt(m[1], 16) : 0, product: m ? parseInt(m[2], 16) : 0,
+			name: raw.id.replace(/\s*\((?:STANDARD GAMEPAD\s*)?Vendor:[^)]*\)\s*$/i, "").replace(/^[0-9a-f]{1,4}-[0-9a-f]{1,4}-/i, "").trim() || "Controller"};
+	}
+	// Both lists start at rest, so a button held while the pad is opened is still reported.
+	const rest = p => { p.b = []; p.a = []; };
+	function pump() {
+		const n = nav(), seen = new Set();
+		if (!n) return;
+		for (const raw of n.getGamepads()) {
+			if (!raw || !raw.connected) continue;
+			let p = pads.get(raw.index);
+			if (p && p.key !== raw.id) { gone(raw.index, p); p = null; }
+			if (!p) {
+				p = {id: ++last, key: raw.id, mapped: raw.mapping === "standard", open: 0, ...describe(raw)};
+				rest(p); p.raw = raw; pads.set(raw.index, p);
+				send(0x605, "JoyDevice", ID, jsId(p));
+				if (p.mapped) send(0x653, "GamepadDevice", ID, jsId(p));
+			}
+			p.raw = raw; seen.add(raw.index);
+			if (p.open) state(p);
+		}
+		for (const [i, p] of [...pads]) if (!seen.has(i)) gone(i, p);
+	}
+	function gone(i, p) {
+		pads.delete(i); p.raw = null;
+		if (p.mapped) send(0x654, "GamepadDevice", ID, jsId(p));
+		send(0x606, "JoyDevice", ID, jsId(p));
+	}
+	function state(p) {
+		const g = p.mapped, axes = [], buttons = [];
+		p.raw.axes.forEach((v, i) => { if (!g || i < 4) axes[i] = axis(v); });
+		p.raw.buttons.forEach((b, i) => {
+			if (!g) buttons[i] = b.pressed;
+			else if (i === 6 || i === 7) axes[i - 2] = axis(b.value);
+			else if (BUTTONS[i] >= 0) buttons[BUTTONS[i]] = b.pressed;
+		});
+		let any = false;
+		axes.forEach((v, i) => { if (v !== (p.a[i] || 0)) { any = true; p.a[i] = v; send(g ? 0x650 : 0x600, g ? "GamepadAxis" : "JoyAxis", ID + "BS", jsId(p), i, v); } });
+		buttons.forEach((v, i) => { if (v !== !!p.b[i]) { any = true; p.b[i] = v; send((g ? 0x651 : 0x603) + (v ? 0 : 1), g ? "GamepadButton" : "JoyButton", ID + "BZ", jsId(p), i, v ? 1 : 0); } });
+		if (any) send(g ? 0x65A : 0x608, "JoyDevice", ID, jsId(p));
+	}
+	const byId = n => { for (const p of pads.values()) if (p.id === n) return p; return null; };
+	const of = id => id ? byId(rt.invokeVirtual(id, "value", "()I", []) | 0) : null;
+	const on = h => h ? byId(Number(rt.invokeVirtual(h, "address", "()J", []))) : null;
+	const short = v => v << 16 >> 16;
+	const guid = p => {
+		const b = rt._newPrimitiveArray(8, 16);
+		if (p) [3, 0, 0, 0, p.vendor, p.vendor >> 8, 0, 0, p.product, p.product >> 8].forEach((v, i) => { b[i] = v << 24 >> 24; });
+		return make("SdlGuid", "[B", b);
+	};
+	const open = (id, cls, needMap) => {
+		const p = of(id);
+		if (!p || needMap && !p.mapped) return make(cls, "J", 0n);
+		if (!p.open++) rest(p);
+		return make(cls, "J", BigInt(p.id));
+	};
+	const close = h => { const p = on(h); if (p && p.open) p.open--; };
+	const rumble = (kind, effect) => (h, low, high, ms) => {
+		const p = on(h), v = p && p.raw && p.raw.vibrationActuator;
+		if (!v || kind === "trigger-rumble" && !(v.effects || []).includes(kind)) return 0;
+		const a = (low & 0xffff) / 65535, b = (high & 0xffff) / 65535;
+		Promise.resolve(a || b ? v.playEffect(kind, {duration: Math.min(5000, ms >>> 0), ...effect(a, b)}) : v.reset()).catch(() => {});
+		return 1;
+	};
+	const methods = {}, add = (n, d, f) => { methods[n + d] = f; }, no = (d, ...names) => names.forEach(n => add(n, d, () => 0));
+	for (const n of ["init:SdlInit", "error:SdlError", "version:SdlVersion", "platform:SdlPlatform", "hints:SdlHints", "properties:SdlProperties", "events:SdlEvents", "joystick:SdlJoystick", "gamepad:SdlGamepad",
+		"audio:SdlAudio", "hidApi:SdlHidApi", "ioStream:SdlIoStream", "keyboard:SdlKeyboard", "stdinc:SdlStdinc", "guid:SdlGuidApi", "timer:SdlTimer"]) add(n.split(":")[0], "()" + D(n.split(":")[1]), function() { return this; });
+	add("SDL_Init", "(I)Z", () => nav() ? 1 : 0); add("SDL_InitSubSystem", "(I)Z", () => nav() ? 1 : 0); add("SDL_WasInit", "(I)I", f => f | 0);
+	add("SDL_QuitSubSystem", "(I)V", () => {}); add("SDL_Quit", "()V", () => { watches.length = 0; for (const p of pads.values()) p.open = 0; });
+	add("SDL_GetError", "()" + LS, () => nav() ? "" : "This browser has no Gamepad API"); add("SDL_ClearError", "()Z", () => 1);
+	add("SDL_GetVersion", "()I", () => 3005000); add("SDL_GetPlatform", "()" + LS, () => "Emscripten");
+	add("SDL_SetHint", "(" + LS + LS + ")Z", () => 1); add("SDL_SetHintWithPriority", "(" + LS + LS + "I)Z", () => 1); add("SDL_GetHint", "(" + LS + ")" + LS, () => null);
+	add("SDL_unsetenv_unsafe", "(" + LS + ")I", () => 0); add("SDL_GetTicksNS", "()J", now);
+	const PROPS = D("SdlPropertiesId");
+	add("SDL_GetBooleanProperty", "(" + PROPS + LS + "Z)Z", (id, name, d) => {
+		const p = byId(rt.invokeVirtual(id, "value", "()I", []) | 0), k = rt.asJsString(name), v = p && p.raw && p.raw.vibrationActuator;
+		return !p ? d : /cap\.rumble$/.test(k) ? v ? 1 : 0 : /cap\.trigger_rumble$/.test(k) ? v && (v.effects || []).includes("trigger-rumble") ? 1 : 0 : d;
+	});
+	add("SDL_GetStringProperty", "(" + PROPS + LS + LS + ")" + LS, (id, name, d) => d);
+	add("SDL_PumpEvents", "()V", pump); add("SDL_FlushEvents", "(II)V", () => {}); add("SDL_FlushEvent", "(I)V", () => {});
+	add("SDL_AddEventWatch", "(" + D("SdlCallbacks$EventFilter") + D("SdlPointer") + ")Z", (f, p) => { watches.push({f, p}); return 1; });
+	add("SDL_RemoveEventWatch", "(" + D("SdlCallbacks$EventFilter") + D("SdlPointer") + ")V", f => { const i = watches.findIndex(w => w.f === f); if (i >= 0) watches.splice(i, 1); });
+	add("SDL_IOFromConstMem", "(Ljava/nio/ByteBuffer;)" + D("SdlIoStreamHandle"), () => make("SdlIoStreamHandle", "J", 1n));
+	add("SDL_AddGamepadMappingsFromIO", "(" + D("SdlIoStreamHandle") + "Z)I", () => 0);
+	add("SDL_GUIDToString", "(" + D("SdlGuid") + ")" + LS, g => Array.from(rt.invokeVirtual(g, "data", "()[B", []), v => (v & 255).toString(16).padStart(2, "0")).join(""));
+	const list = (f) => { pump(); const l = [...pads.values()].filter(f), a = rt._newObjectArray(P + "SdlJoystickId", l.length); l.forEach((p, i) => { a[i] = jsId(p); }); return a; };
+	add("SDL_GetJoysticks", "()[" + ID, () => list(() => true)); add("SDL_GetGamepads", "()[" + ID, () => list(p => p.mapped));
+	add("SDL_HasJoystick", "()Z", () => list(() => true).length ? 1 : 0); add("SDL_HasGamepad", "()Z", () => list(p => p.mapped).length ? 1 : 0);
+	add("SDL_IsGamepad", "(" + ID + ")Z", id => { const p = of(id); return p && p.mapped ? 1 : 0; });
+	add("SDL_OpenGamepad", "(" + ID + ")" + D("SdlGamepadHandle"), id => open(id, "SdlGamepadHandle", true));
+	add("SDL_OpenJoystick", "(" + ID + ")" + D("SdlJoystickHandle"), id => open(id, "SdlJoystickHandle", false));
+	add("SDL_GetJoystickFromID", "(" + ID + ")" + D("SdlJoystickHandle"), id => { const p = of(id); return make("SdlJoystickHandle", "J", p && p.open ? BigInt(p.id) : 0n); });
+	for (const k of ["Joystick", "Gamepad"]) {
+		const H = "(" + D("Sdl" + k + "Handle"), info = (n, d, f) => { add("SDL_Get" + k + n, H + ")" + d, h => f(on(h))); add("SDL_Get" + k + n + "ForID", "(" + ID + ")" + d, id => f(of(id))); };
+		info("Name", LS, p => p ? p.name : null); info("Vendor", "S", p => p ? short(p.vendor) : 0); info("Product", "S", p => p ? short(p.product) : 0); info("GUID", D("SdlGuid"), guid);
+		add("SDL_Get" + k + "Serial", H + ")" + LS, () => null); add("SDL_Get" + k + "ConnectionState", H + ")I", h => on(h) ? 0 : -1);
+		add("SDL_Get" + k + "Properties", H + ")" + PROPS, h => { const p = on(h); return make("SdlPropertiesId", "I", p ? p.id : 0); });
+		add("SDL_Get" + k + "PowerInfo", H + REF + ")I", (h, r) => { if (r) rt.putField(r, P + "SdlRefs$IntRef", "value", "I", -1); return 0; });
+		add("SDL_Close" + k, H + ")V", close);
+		add("SDL_Rumble" + k, H + "SSI)Z", rumble("dual-rumble", (a, b) => ({strongMagnitude: a, weakMagnitude: b})));
+		add("SDL_Rumble" + k + "Triggers", H + "SSI)Z", rumble("trigger-rumble", (a, b) => ({leftTrigger: a, rightTrigger: b})));
+		no(H + "BBB)Z", "SDL_Set" + k + "LED"); no(H + "Ljava/nio/ByteBuffer;)Z", "SDL_Send" + k + "Effect");
+		no(H + "IZ)Z", "SDL_Set" + k + "SensorEnabled"); no(H + "I)Z", "SDL_" + k + "HasSensor");
+	}
+	const J = "(" + D("SdlJoystickHandle"), G = "(" + D("SdlGamepadHandle");
+	add("SDL_GetNumJoystickAxes", J + ")I", h => { const p = on(h); return p ? p.raw.axes.length : -1; }); add("SDL_GetNumJoystickButtons", J + ")I", h => { const p = on(h); return p ? p.raw.buttons.length : -1; });
+	no(J + ")I", "SDL_GetNumJoystickHats", "SDL_GetNumJoystickBalls"); no(J + "I" + D("SdlRefs$ShortRef") + ")Z", "SDL_GetJoystickAxisInitialState");
+	no(G + ")I", "SDL_GetNumGamepadTouchpads"); no(G + "I)I", "SDL_GetNumGamepadTouchpadFingers"); no(G + "I)Z", "SDL_GamepadHasCapSense", "SDL_GetGamepadCapSense");
+	add("SDL_GamepadHasAxis", G + "I)Z", (h, i) => { const p = on(h); return p && i >= 0 && (i < 4 ? i < p.raw.axes.length : i < 6 && p.raw.buttons.length > i + 2) ? 1 : 0; });
+	add("SDL_GamepadHasButton", G + "I)Z", (h, i) => { const p = on(h), n = BUTTONS.indexOf(i | 0); return p && n >= 0 && n < p.raw.buttons.length ? 1 : 0; });
+	add("SDL_GetAudioPlaybackDevices", "()[" + D("SdlAudioDeviceId"), () => rt._newObjectArray(P + "SdlAudioDeviceId", 0));
+	const SDL = P + "ffm/SdlFfm", sdl = {__cls: SDL}, create = () => sdl;
+	rt.registerNativeClass(SDL, {engine: true, overrideMod: true, methods,
+		interfaces: ["Sdl", "SdlInit", "SdlError", "SdlVersion", "SdlPlatform", "SdlHints", "SdlProperties", "SdlEvents", "SdlJoystick", "SdlGamepad", "SdlAudio", "SdlIoStream", "SdlStdinc", "SdlGuidApi", "SdlTimer"].map(n => P + n)});
+	// Steam's library on a computer without Steam: it loads and says that Steam is not running.
+	rt.registerNativeClass("dev/isxander/steam/ffm/SteamApiFfm", {engine: true, overrideMod: true, interfaces: ["dev/isxander/steam/SteamApi"],
+		methods: {"<init>()V"() {}, "SteamAPI_IsSteamRunning()Z": () => 0}});
+	rt.registerNativeClass(P + "ffm/SdlFfmLoader", {engine: true, overrideMod: true, interfaces: [P + "SdlLoader"],
+		methods: {"<init>()V"() {}, ["name()" + LS]: () => "ffm", ["create()" + D("Sdl")]: create, ["create(Ljava/nio/file/Path;)" + D("Sdl")]: create}});
+}
 // libopus for voice mods. They ship it as a native library and fall back to Java code that is far too slow here,
 // because a mod's background threads are interpreted. These classes stand in for the native ones.
 function installOpus(ctx){
@@ -71731,6 +71872,7 @@ installJavaIoAndSystem(ctx);
 installJavaNioBuffers(ctx);
 installOpenAL(ctx);
 installOpus(ctx);
+installGamepads(ctx);
 installNativeLibraries(ctx);
 installNettyUdp(ctx);
 installNettyTransports(ctx);
