@@ -841,7 +841,7 @@
         {
           "path": "port263/java/net/minecraft/client/gui/render/GuiRenderer.java",
           "edits": "port263/net/minecraft/client/gui/render/GuiRenderer.json",
-          "sha256": "442bc94ac57245ff5e296bedaa4e1b4948e27885ba99324f84388978f11a9bba"
+          "sha256": "febdd583040044550597f4f20da5f7c6c30651238395174c0b560ccbb4bce093"
         }
       ]
     },
