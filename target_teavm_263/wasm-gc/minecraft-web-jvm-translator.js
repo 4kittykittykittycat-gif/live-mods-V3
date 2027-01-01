@@ -7012,18 +7012,34 @@ if(typeof setTimeout==="function"){
 const h=setTimeout(function(){try{runTimer(t);}catch(e){if(typeof console!=="undefined")console.warn("[EaglerJvmTranslator] timed task:",formatErrorShort(e));}},ms);
 if(h&&typeof h.unref==="function")h.unref();}
 return t;};
-rt._later=later;
+/** Work for the game's own thread that a mod's thread brought up. It runs when that thread is not in the middle of turns
+    for the others: what it starts may wait for them in its turn. */
+const turns=[];
+rt._onGameThread=function(run){
+if(!rt._bgActiveFiber){run();return;}
+turns.push(run);
+if(typeof setTimeout==="function")setTimeout(takeTurns,0);};
+const takeTurns=rt._takeTurns=function(){
+let n=0;
+while(turns.length>0&&!rt._bgActiveFiber&&!rt._bgSteppingFromMain){turns.shift()();n++;}
+return n;};
 /** Lets everything else go on until cond holds; false when nothing is left that could make it true. */
 const blockUntil=function(cond,limitMs){
 const end=bgNowMs()+limitMs;
 for(let idle=0;idle<3;){
 if(cond())return true;
 if(bgNowMs()>end)return false;
-let did=0;
+let did=takeTurns();
 const th=rt._bgThreads;
-if(!rt._bgActiveFiber&&!rt._bgSteppingFromMain&&rt.hasBackgroundWork()){
+if(did===0&&!rt._bgActiveFiber&&!rt._bgSteppingFromMain&&rt.hasBackgroundWork()){
 rt._bgSteppingFromMain=true;
 try{did=rt.stepBackgroundThreads(5);}finally{rt._bgSteppingFromMain=false;}}
+if(did===0&&turns.length>0&&rt._bgActiveFiber&&!cond()){
+// This thread itself waits for what the game's has to do, and there is no other way to get there.
+const f=rt._bgActiveFiber,any=curBgFiberAny,nd=rt._bgNativeDepth,main=rt._bgSteppingFromMain,was=f._nested;
+f._nested=true;rt._bgActiveFiber=null;curBgFiberAny=null;rt._bgNativeDepth=0;rt._bgSteppingFromMain=false;
+try{did=takeTurns();}
+finally{rt._bgActiveFiber=f;curBgFiberAny=any;rt._bgNativeDepth=nd;rt._bgSteppingFromMain=main;f._nested=was;}}
 if(did===0&&!cond()){
 // Only sleepers are left: time passes for them.
 let at=0,t=null;
@@ -82464,7 +82480,7 @@ rt.invokeVirtual(v,"whenComplete","(Ljava/util/function/BiConsumer;)Ljava/util/c
 const tell=function(){
 if(error!=null)E.x_fail(e,ref(error));
 else E.x_complete(e,ref(value));};
-if(before||!rt._bgActiveFiber||!rt._later)tell();else rt._later(0,tell);})]);
+if(before||!rt._onGameThread)tell();else rt._onGameThread(tell);})]);
 before=false;
 return e;}
 /** Lets the engine work off what it has queued until the future is done; false when that was not enough. */
@@ -89932,7 +89948,7 @@ return{arm,transform,generate,classBytes,flushCache,targets,dropped,prunedCompat
 function engineBlocks(rt,engine){
 const BS=_JUF+"BooleanSupplier",ask=function(s){return rt.invokeInterface(s,BS,"getAsBoolean","()Z",_EA);};
 const look=function(s){
-if(ask(s))return 1;
+if(ask(s)||rt._takeTurns&&rt._takeTurns()>0&&ask(s))return 1;
 if(rt._bgActiveFiber)rt._stepOtherThreads(5);
 else if(!rt._bgSteppingFromMain){
 rt._bgSteppingFromMain=true;
