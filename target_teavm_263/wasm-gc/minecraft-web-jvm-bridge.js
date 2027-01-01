@@ -26,6 +26,9 @@ var AUTH_PROTECTED_CLASSES=Object.freeze(new Set([
 "com/mojang/authlib/minecraft/client/MinecraftClient",
 "com/mojang/authlib/minecraft/MinecraftServicesDiscoveryService",
 "com/mojang/authlib/minecraft/HttpDiscoveryService",
+"com/mojang/authlib/HttpDiscoveryService",
+"com/mojang/authlib/DiscoveryService",
+"net/minecraft/client/multiplayer/WebLoginHooks",
 "net/minecraft/client/multiplayer/AccountProfileKeyPairManager",
 "net/minecraft/class_7434",
 "net/minecraft/client/multiplayer/ProfileKeyPairManager",
@@ -43,6 +46,9 @@ var AUTH_PROTECTED_CLASSES=Object.freeze(new Set([
 "net/minecraft/class_3515",
 "com/mojang/realmsclient/client/FileUpload"]));
 var AUTH_PROTECTED_PREFIXES=Object.freeze(["com/mojang/authlib/yggdrasil/"]);
+// 26.3 has authlib's services in a package of their own. All of it is closed, what comes later too, except public data.
+var AUTH_SERVICES="com/mojang/authlib/services/",AUTH_PUBLIC_SERVICES=Object.freeze(new Set(["ProfileResult","ProfileActionType","ProfileNotFoundException","ToggleValue",
+"ServicesKeyInfo","ServicesKeySet","ServicesKeyType","response/NameAndId","response/ProfileAction","response/discovery/Service","response/PresenceStatus","response/PresenceStatusDto"]));
 var AUTH_SENSITIVE_MEMBERS=Object.freeze(new Set([
 "accessToken","field_1983","getAccessToken","method_1674",
 "sessionId","getSessionId","method_1675","xuid","getXuid","clientId","getClientId",
@@ -52,7 +58,7 @@ var AUTH_SENSITIVE_MEMBERS=Object.freeze(new Set([
 function matchesAuthClass(name){
 const inner=name.indexOf("$");
 const base=inner<0?name:name.slice(0,inner);
-if(AUTH_PROTECTED_CLASSES.has(base))return true;
+if(AUTH_PROTECTED_CLASSES.has(base)||base.startsWith(AUTH_SERVICES)&&!AUTH_PUBLIC_SERVICES.has(base.slice(AUTH_SERVICES.length)))return true;
 for(const prefix of AUTH_PROTECTED_PREFIXES)if(base.startsWith(prefix))return true;
 return false;}
 var SECRET_JWT_RE=/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g;

@@ -1,4 +1,140 @@
 {
+ "cardinal-components-api": [
+  {
+   "line": "\\[mod:Cardinal Components API\\] Invalid config file at \\S*/config/cardinal-components-api\\.properties, resetting \\[java/nio/file/NoSuchFileException: \\S*/config/cardinal-components-api\\.properties\\]",
+   "why": "First start, no config file yet: org.ladysnake.cca.internal.base.ComponentsInternals.init opens it with Files.newBufferedReader without asking whether it exists, catches the IOException, logs it with Logger.error and writes the file."
+  }
+ ],
+ "emoji-type": [
+  {
+   "line": "\\[mod:emojitype\\] Failed to load config \\[java/nio/file/NoSuchFileException: \\S*/config/emojitype/config\\.json\\]",
+   "why": "First start, no config file yet: dev.norbiros.emojitype.config.ConfigManager.load asks only for the old location's file, reads the new one with Files.readString, catches the exception with Logger.error and calls createDefaultConfig."
+  }
+ ],
+ "just-enough-resources-jer": [
+  {
+   "line": "\\[mod:jeresources\\] \\S*/config/jeresources\\.json \\(No such file or directory\\)",
+   "why": "First start, no config file yet: jeresources.fabric.config.ConfigFileHandler.readFromConfig opens it with a FileReader without asking whether it exists and passes the IOException's message to LogHelper.error."
+  }
+ ],
+ "tweakeroo": [
+  {
+   "line": "\\[mod:tweakeroo\\] loadFromFile\\(\\): Failed to load config file '\\S*/config/tweakeroo\\.json'\\.",
+   "why": "First start, no config file yet: fi.dy.masa.tweakeroo.config.Configs.loadFromFile logs this with Logger.error whenever Files.exists or Files.isReadable says no; malilib calls it at the start and on joining a world."
+  }
+ ],
+ "endrem": [
+  {
+   "line": "\\[mod:End Remastered\\] The (?:black|cold|corrupted|cryptic|cursed|evil|exotic|guardian|lost|magical|nether|old|rogue|undead|witch|wither)_eye\\.json is missing, original End Remastered eyes files cannot be removed or renamed",
+   "why": "First start, no config folder yet: com.teamremastered.endrem.item.JsonEye.fixAndCreateEREyes makes the folder, then logs this with Logger.atError for every own eye without a file in it, and writes the file."
+  }
+ ],
+ "from-the-fog": [
+  {
+   "line": "\\[mod:ModNioPackResources\\] Invalid path in mod resource-pack watching: lunareclipse\\.watching:function/THIS IS NOT A BUG IT IS INTENTIONAL - \\$FTF_DATAPACK\\.mcfunction, ignoring",
+   "why": "The jar ships data/lunareclipse.watching/function/THIS IS NOT A BUG IT IS INTENTIONAL - $FTF_DATAPACK.mcfunction. Identifier.tryBuild refuses capitals and blanks, and Fabric's ModNioPackResources$1.visitFile logs such a file with Logger.error."
+  }
+ ],
+ "hold-my-items": [
+  {
+   "line": "\\[HoldMyItems\\] Resource not found: minecraft:holdmyitems/item_model/potion\\.lua",
+   "why": "Line 158 of the jar's own resourcepacks/pack_test/assets/minecraft/holdmyitems/loader.lua loads this file, and the jar has no such file. LuaLoaderBinding.load prints the line to System.err when ResourceManager.getResource finds nothing."
+  }
+ ],
+ "vanilla-refresh": [
+  {
+   "line": "\\[ERROR\\] minecraft - Failed to load function vanilla_refresh:block/path/archived/on_path",
+   "why": "The function in the jar names the block tag vanilla_refresh:path/speed_x1.15 and the jar has no such tag (only any and speed_x1.2), so the game's ServerFunctionLibrary cannot parse it and logs it with Logger.error on every computer."
+  },
+  {
+   "line": "(?:java\\.util\\.concurrent\\.CompletionException|Caused by): java\\.lang\\.IllegalArgumentException: Whilst parsing command on line 6: Unknown block tag 'vanilla_refresh:path/speed_x1\\.15' at position 26: \\.\\.\\. ~ ~-\\.2 ~ <--\\[HERE\\]",
+   "why": "The exception and its cause under the line above: the tag vanilla_refresh:path/speed_x1.15 is missing in the jar."
+  }
+ ],
+ "walksylib": [
+  {
+   "line": "\\[mod:Minecraft\\] \\[WalksyLib\\] Could not load the WalksyLib changelog from Modrinth: java\\.net\\.ConnectException",
+   "why": "Mods have no internet here; HttpClient.send throws ConnectException when the name does not resolve. main.walksy.lib.core.mods.remote.Changelog.lambda$refresh$0 catches Exception and logs it with WLLogger.err, which is Logger.error."
+  },
+  {
+   "line": "\\[mod:Minecraft\\] \\[WalksyLib\\] Could not look up (?:Walksy's Modrinth projects for update checks|installed mod files on Modrinth, falling back to matching by name): java\\.net\\.ConnectException",
+   "why": "Mods have no internet here; HttpClient.send throws ConnectException. main.walksy.lib.core.mods.remote.ModUpdates.resolveCandidates catches the IOException of both requests and logs it with WLLogger.err, which is Logger.error."
+  },
+  {
+   "line": "\\[mod:Minecraft\\] \\[WalksyLib\\] Could not check [a-z0-9_-]+ for updates: java\\.net\\.ConnectException",
+   "why": "Mods have no internet here; HttpClient.send throws ConnectException. main.walksy.lib.core.mods.remote.ModUpdate catches the exception of its check and logs it with WLLogger.err, which is Logger.error."
+  }
+ ],
+ "soundsbegone": [
+  {
+   "line": "\\[jul:com\\.posthog\\.java\\.PostHog\\] Error sending events to PostHog",
+   "why": "Mods have no internet here; com.posthog.java.HttpSender.send catches the exception of OkHttpClient.newCall(...).execute() and hands it to PostHogLogger.error for every attempt; DefaultPostHogLogger logs at SEVERE."
+  },
+  {
+   "line": "java\\.net\\.UnknownHostException: eu\\.posthog\\.com: Name or service not known",
+   "why": "The exception in the message above, in the words of the JDK when a name does not resolve; the mod asks only eu.posthog.com."
+  }
+ ],
+ "i18nupdatemod": [
+  {
+   "line": "\\[\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\\] \\[WARNING\\]: V2 resource pipeline failed; falling back to V1: java\\.net\\.UnknownHostException: [a-z0-9.-]+",
+   "why": "Mods have no internet here; i18nupdatemod.core.ResourcePackUpdater.update catches every exception of ResourcePackV2.update and passes it to Log.warning, which i18nupdatemod.util.Log prints to System.err."
+  },
+  {
+   "line": "\\[\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\\] \\[WARNING\\]: Error while downloading: java\\.net\\.UnknownHostException: [a-z0-9.-]+",
+   "why": "Mods have no internet here; i18nupdatemod.core.v1.ResourcePack catches the exception of ResourcePackHttp.openLegacy and passes it to Log.warning, which prints to System.err; one line for each download."
+  },
+  {
+   "line": "\\[\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\\] \\[WARNING\\]: Failed to update resource pack: java\\.io\\.FileNotFoundException: Tmp file not found\\.",
+   "why": "Follows from the failed downloads: i18nupdatemod.core.v1.ResourcePack throws this when there is no temporary file, and i18nupdatemod.I18nUpdateMod catches Exception and passes it to Log.warning (System.err)."
+  }
+ ],
+ "inventory-sorting": [
+  {
+   "line": "\\[mod:inventorysorter\\] Error downloading compatibility data from URL: https://raw\\.githubusercontent\\.com/KyrptonaughtMC/Inventory-Sorter/refs/heads/main/src/main/resources/data/inventorysorter/(?:hide-buttons|do-not-sort)\\.json",
+   "why": "Mods have no internet here; net.kyrptonaught.inventorysorter.compat.sources.OfficialListLoader.downloadIndividualList catches the exception of URL.openStream and logs the address with Logger.error."
+  }
+ ],
+ "journeymap": [
+  {
+   "line": "\\[mod:journeymap\\] Could not check version URL https://forge\\.curseupdate\\.com/\\d+/journeymap(?:/references)? \\[java/net/ConnectException\\]",
+   "why": "Mods have no internet here; HttpClient.send throws ConnectException; journeymap.common.version.VersionCheck.makeGetRequest catches Throwable and logs the address and the exception with Logger.error."
+  }
+ ],
+ "unilib": [
+  {
+   "line": "\\[mod:unilib\\] Failed to check for updates, enable debug mode to see errors\\.\\.\\.",
+   "why": "Mods have no internet here; com.gitlab.cdagaming.unilib.core.utils.ModUpdaterUtils.process catches the exception of the update request and logs this with CoreUtils.LOG.error; the exception itself only in debug mode."
+  }
+ ],
+ "xaeros-world-map": [
+  {
+   "line": "\\[mod:mod\\] io exception while checking versions: data\\.chocolateminecraft\\.com",
+   "why": "Mods have no internet here; URLConnection.getInputStream throws UnknownHostException with the host as its message; xaero.map.misc.Internet.checkModVersion catches the IOException and logs getMessage() with Logger.error."
+  }
+ ],
+ "tiertagger": [
+  {
+   "line": "\\[mod:TierTagger\\] Failed to load gamemodes! \\[java/util/concurrent/ExecutionException: java\\.net\\.ConnectException\\]",
+   "why": "Mods have no internet here; HttpClient.sendAsync ends with ConnectException; net.uku3lig.tiertagger.TierCache.init catches the ExecutionException of CompletableFuture.get and logs it with Logger.error."
+  }
+ ],
+ "euphoria-patches": [
+  {
+   "line": "\\[mod:euphoria_patcher\\] EuphoriaPatcher:(?: === SHADER NOT FOUND ===| Required: ComplementaryShaders r5\\.10\\.1| No Complementary shader found in your shaderpacks folder\\.| SOLUTION:| Step 1: Download ComplementaryShaders r5\\.10\\.1| Download from: https://www\\.complementary\\.dev/manual-download/| Step 2: Paste the downloaded zip file into your shaderpacks folder\\.)?",
+   "why": "First start without the Complementary shader pack, which the player has to download himself: com.euphoriapatches.euphoria_patcher.util.UserInstallErrorMessages.handleShaderNotFound prints these lines with EuphoriaPatcher.log at its error level."
+  }
+ ],
+ "modmenu": [
+  {
+   "line": "\\[mod:Mod Menu/Fabric Update Checker\\] Failed Fabric Loader update check! \\[java/net/ConnectException\\]",
+   "why": "Mods have no internet here; HttpClient.send throws ConnectException; com.terraformersmc.modmenu.util.mod.fabric.FabricLoaderUpdateChecker.checkForUpdates catches the IOException and logs it with Logger.error."
+  },
+  {
+   "line": "\\[mod:Mod Menu/Update Checker\\] Error checking for (?:versions|updates):  \\[java/net/ConnectException\\]",
+   "why": "Mods have no internet here; com.terraformersmc.modmenu.util.UpdateCheckerUtil.getCurrentVersions and getUpdatedVersions catch the IOException of the request to Modrinth and log it with Logger.error."
+  }
+ ],
  "plasmo-voice": [
   {
    "line": "\\[JVM\\] java\\.net\\.UnknownHostException: plasmovoice\\.com",

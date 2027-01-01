@@ -1023,7 +1023,7 @@
         {
           "path": "port263/java/net/minecraft/client/gui/screens/worldselection/CreateWorldScreen.java",
           "edits": "port263/net/minecraft/client/gui/screens/worldselection/CreateWorldScreen.json",
-          "sha256": "53edaeeddfdd63c4027e83c7f0d66fee9b1a19d54183ef496138ed4502d77281"
+          "sha256": "447c83db5659e5dca288308c143749d936e1a73cd4e91e2a17383e6d8faf943f"
         }
       ]
     },
@@ -1237,7 +1237,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/particle/ParticleResources.java",
           "edits": "twins/net/minecraft/client/particle/ParticleResources.json",
-          "sha256": "c99481386bf00d4c1b0fdb1f09c1b1210ed94305644e8b92e418bd3d5bf8ef2d"
+          "sha256": "6e8139796cbb705965a42c55b4d732deb45cefd45e87bd318d64f6998024db71"
         }
       ]
     },
@@ -1884,7 +1884,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/sounds/SoundEngineExecutor.java",
           "edits": "twins/net/minecraft/client/sounds/SoundEngineExecutor.json",
-          "sha256": "eab813125b5500bfb50fa7cdac7d3e426baaf9245113934125ac26e1b145cba0"
+          "sha256": "60e69000956e7d95170caf958df176ae913d66942362297dc7109dea67695da5"
         }
       ]
     },
@@ -2887,7 +2887,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/world/level/block/WallBlock.java",
           "edits": "twins/net/minecraft/world/level/block/WallBlock.json",
-          "sha256": "5e1becd291821e184cd1f407174cad36198f6b0a216ba9ccc09ede6224846d25"
+          "sha256": "824496d6515579a15479eb8a7d76a4f439781a938415f3bfedcedb37ef347f3e"
         }
       ]
     },

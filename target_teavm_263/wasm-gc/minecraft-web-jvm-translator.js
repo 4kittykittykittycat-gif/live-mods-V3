@@ -7298,6 +7298,7 @@ console.warn("[EaglerJvmTranslator] Executor.execute recursion limit reached ("+
 return;}
 rt._execDepth=d+1;
 try{
+if(r.__inThread){r.__inThread();return;}
 const bgFrame=(typeof r==="object"&&!rt.isInstanceOf(r,_JUC+"FutureTask")&&!rt.isInstanceOf(r,_JUC+"ForkJoinTask")&&typeof rt._resolveBgEntryFrame==="function")?rt._resolveBgEntryFrame(r):null;
 if(bgFrame&&typeof rt._runBgRunnable==="function"){
 rt._runBgRunnable(r,bgFrame,exec);
@@ -7307,9 +7308,33 @@ else rt.invokeInterface(r,_JL+"Runnable","run","()V",_EA);
 dispatchUncaughtBgException(rt,null,exec,err,(exec&&exec.__cls)||"Executor");
 }finally{
 rt._execDepth=d;}}
+const WAITS_FOR_OTHERS=/^java\/(?:util\/concurrent\/(?:(?:Future|CompletableFuture|FutureTask)\.(?:get|join)|(?:CountDownLatch|CyclicBarrier|Phaser|locks\/Condition)\.await|Semaphore\.acquire|Exchanger\.exchange|\w+(?:Queue|Deque)\.(?:take|put))|lang\/(?:Object\.wait|Thread\.(?:join|onSpinWait)))/;
+/** Whether a task waits for other threads, in its own code or what that calls in the same class. Run at once it would
+    wait for ever: it needs a thread. Everything else may run at once, compiled and many times faster. */
+function waitsForOthers(rt,cls,md){
+if(md._waitsForOthers!==undefined)return md._waitsForOthers;
+const seen=new Set([md]);
+let found=false;
+for(const m of seen){
+if(found||seen.size>80)break;
+if(!m.code)continue;
+for(const insn of decodeCodeForBg(m.code,cls.cp).insns){
+if(insn.op<0xB6||insn.op>0xB9)continue;
+const ref=cls.cp[insn.idx];
+if(ref.owner===cls.name){const own=cls.methodDefs&&cls.methodDefs[ref.name+ref.descriptor];if(own)seen.add(own);}
+else if(WAITS_FOR_OTHERS.test(ref.owner+"."+ref.name)){found=true;break;}}}
+return md._waitsForOthers=found;}
 function runIsolatedFutureTask(rt,task,isCallable,res,clsName,exec){
 if(exec&&typeof exec==="object"&&(exec._shutdown||exec._shut)){
 throw rt.makeException(_JUC+"RejectedExecutionException","Executor has been shut down");}
+const own=clsName===_JUC+"Future"&&typeof task==="object"&&typeof rt._resolveBgEntryFrame==="function"?rt._resolveBgEntryFrame(task,isCallable):null;
+if(own&&waitsForOthers(rt,own.cls,own.method)){
+const fut=rt.newInstance(_JUC+"CompletableFuture");
+fut._val=null;fut._err=null;fut._done=false;fut._deps=null;
+const begin=function(){rt._runBgRunnable(task,own,exec,function(v,e){if(!fut._done)rt._settleFuture(fut,isCallable?v:res!==undefined?res:null,e);});};
+if(exec&&exec._maxWorkers>0&&exec._bgFibers&&exec._bgFibers.length>=exec._maxWorkers)enqueueExecTask(rt,exec,{__cls:_JL+"Runnable",__interfaces:[_JL+"Runnable"],__inThread:begin});
+else begin();
+return fut;}
 if(exec&&typeof exec==="object"&&exec._maxWorkers>0&&exec._bgFibers&&exec._bgFibers.length>=exec._maxWorkers&&clsName===_JUC+"Future"){
 const fut=rt.newInstance(_JUC+"CompletableFuture");
 fut._val=null;fut._err=null;fut._done=false;fut._deps=null;
@@ -7565,10 +7590,61 @@ const op=insns[i].op;
 if(op===0xB9&&i<from+3&&cp[insns[i].idx].name==="hasNext"&&cp[insns[i].idx].owner.startsWith("java/util/"))return true;
 if(counts&&op>=0x9F&&op<=0xA4)return true;}
 return false;}
+/** The monitors a thread holds. The running thread's are in the runtime; the others keep theirs here meanwhile. */
+function swapMonitors(rt,to){
+const from={obj:rt._monObj0,count:rt._monCnt0,more:rt._monitorLocks};
+rt._monObj0=to.obj;
+rt._monCnt0=to.count;
+rt._monitorLocks=to.more;
+return from;}
+/** Whether another thread is inside this monitor. One that stays too long in it is taken for code that waits in a way no
+    thread can here, and the monitor is given anyway. */
+const MONITOR_PATIENCE_MS=2000;
+function monitorTaken(rt,fiber,obj){
+if(obj===null||typeof obj!=="object"&&typeof obj!=="function")return false;
+const holds=function(t){return t.obj===obj&&t.count>0||(t.more.get(obj)|0)>0;};
+let taken=rt._monOuter.some(holds);
+for(let i=0;!taken&&i<rt._bgThreads.length;i++){
+const f=rt._bgThreads[i];
+taken=f!==fiber&&f&&!f.done&&f._monitors!==undefined&&holds(f._monitors);}
+if(!taken){fiber._blockedSince=0;return false;}
+const now=bgNowMs();
+if(!fiber._blockedSince)fiber._blockedSince=now;
+return now-fiber._blockedSince<MONITOR_PATIENCE_MS;}
 function stepBgFiber(rt,fiber,maxOps,deadlineMs){
 if(fiber.done||fiber.frames.length===0){
 bgFinishFiber(rt,fiber);
 return 0;}
+const outer=swapMonitors(rt,fiber._monitors||{obj:null,count:0,more:new WeakMap()});
+fiber._monitors=undefined;
+rt._monOuter.push(outer);
+try{
+const left=fiber._waitLeft;
+if(left){
+// Back from Object.wait, which gave its monitor up.
+if(monitorTaken(rt,fiber,left.obj))return 0;
+fiber._waitLeft=null;
+for(let i=0;i<left.count;i++)rt._monEnter(left.obj);}
+return runBgFiber(rt,fiber,maxOps,deadlineMs);
+}finally{
+rt._monOuter.pop();
+fiber._monitors=swapMonitors(rt,outer);
+// Blocks are left in the order opposite to that they were entered in, so the first monitor is there as long as any is.
+if(fiber._monitors.count>0&&!fiber.done)rt._monKeepers.add(fiber);
+else if(rt._monKeepers.size!==0)rt._monKeepers.delete(fiber);}}
+/** The game's thread comes to a monitor a background thread was interrupted in: that one goes on until it is out. */
+function passMonitor(rt,obj){
+if(rt._bgActiveFiber)return;
+const end=bgNowMs()+50;
+rt._monWanted=obj;
+for(const f of rt._monKeepers){
+let idle=0;
+while(idle<2&&!f.done&&bgNowMs()<end){
+const m=f._monitors;
+if(!(m.obj===obj&&m.count>0||(m.more.get(obj)|0)>0))break;
+idle=f.state==="RUNNABLE"&&stepBgFiber(rt,f,25000,end)>0?0:idle+1;}}
+rt._monWanted=null;}
+function runBgFiber(rt,fiber,maxOps,deadlineMs){
 const prevFiber=rt._bgActiveFiber;
 const prevDepth=rt._bgNativeDepth;
 rt._bgActiveFiber=fiber;
@@ -7941,6 +8017,9 @@ if(frame.idx===preIdx)frame.idx++;
 bgPushRet(S,pd.ret,directResult);
 break;}
 const targetFn=found.fn;
+if(targetFn.__locks!==undefined&&monitorTaken(rt,fiber,isStatic?rt.getClassObject(targetFn.__locks):recv)){
+bgRepushInvoke(S,!isStatic,recv,pd.params,args);
+return ops-1;}
 if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!neverWaits(rt,targetFn.__clsObj,targetFn.__methodDef)&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
 frame.idx++;
 const callA=isStatic?args:(args.length===0?[recv]:[recv].concat(args));
@@ -8020,6 +8099,7 @@ S.push(obj!=null&&rt.isInstanceOf(obj,cRef.name)?1:0);
 frame.idx++;
 break;}
 case 0xC2:{
+if(monitorTaken(rt,fiber,S[S.length-1]))return ops-1;
 const obj=S.pop();
 rt._monEnter(obj);
 frame.idx++;
@@ -8028,6 +8108,7 @@ case 0xC3:{
 const obj=S.pop();
 rt._monExit(obj);
 frame.idx++;
+if(rt._monWanted===obj&&rt._monCount(obj)===0)return ops;
 break;}
 case 0xC4:{
 const sub=insn.subOp;
@@ -13270,6 +13351,9 @@ const AUTH_PROTECTED_CLASSES=Object.freeze(new Set([
 "com/mojang/authlib/minecraft/client/MinecraftClient",
 "com/mojang/authlib/minecraft/MinecraftServicesDiscoveryService",
 "com/mojang/authlib/minecraft/HttpDiscoveryService",
+"com/mojang/authlib/HttpDiscoveryService",
+"com/mojang/authlib/DiscoveryService",
+"net/minecraft/client/multiplayer/WebLoginHooks",
 "net/minecraft/client/multiplayer/AccountProfileKeyPairManager",
 "net/minecraft/class_7434",
 "net/minecraft/client/multiplayer/ProfileKeyPairManager",
@@ -13287,6 +13371,9 @@ const AUTH_PROTECTED_CLASSES=Object.freeze(new Set([
 "net/minecraft/class_3515",
 "com/mojang/realmsclient/client/FileUpload"]));
 const AUTH_PROTECTED_PREFIXES=Object.freeze(["com/mojang/authlib/yggdrasil/"]);
+// 26.3 has authlib's services in a package of their own. All of it is closed, what comes later too, except public data.
+const AUTH_SERVICES="com/mojang/authlib/services/",AUTH_PUBLIC_SERVICES=Object.freeze(new Set(["ProfileResult","ProfileActionType","ProfileNotFoundException","ToggleValue",
+"ServicesKeyInfo","ServicesKeySet","ServicesKeyType","response/NameAndId","response/ProfileAction","response/discovery/Service","response/PresenceStatus","response/PresenceStatusDto"]));
 const AUTH_SENSITIVE_MEMBERS=Object.freeze(new Set([
 "accessToken","field_1983","getAccessToken","method_1674",
 "sessionId","getSessionId","method_1675","xuid","getXuid","clientId","getClientId",
@@ -13299,7 +13386,7 @@ const hit=_matchesAuthCache.get(name);
 if(hit!==undefined)return hit;
 const inner=name.indexOf("$");
 const base=inner<0?name:name.slice(0,inner);
-let res=AUTH_PROTECTED_CLASSES.has(base);
+let res=AUTH_PROTECTED_CLASSES.has(base)||base.startsWith(AUTH_SERVICES)&&!AUTH_PUBLIC_SERVICES.has(base.slice(AUTH_SERVICES.length));
 if(!res){
 for(let i=0;i<AUTH_PROTECTED_PREFIXES.length;i++)if(base.startsWith(AUTH_PROTECTED_PREFIXES[i])){res=true;break;}}
 if(_matchesAuthCache.size>=8192)_matchesAuthCache.clear();
@@ -16768,6 +16855,26 @@ return awaitCondition(this,true,Number(end-_is(_JL+"System","currentTimeMillis",
 "signal()V"(){signalCondition(this,false);},
 "signalAll()V"(){signalCondition(this,true);}}});
 /** Waits for a latch: 1 when it is open, 0 when the time is up. */
+// A semaphore keeps a thread that asks for more than is left. Where nothing can wait the permit is given in advance.
+rt._semAcquire=function(s,n,ms){
+n|=0;
+if(n<0)throw _mEx(_IAE,null);
+const f=lockFiber();
+if((s._permits|0)>=n){if(f)f._permitWait=null;s._permits=(s._permits|0)-n;return 1;}
+if(ms!==undefined&&ms<=0)return 0;
+if(f&&rt._bgNativeDepth===0){
+const w=f._permitWait&&f._permitWait.s===s?f._permitWait:(f._permitWait={s,end:ms===undefined?Infinity:rt._bgVirtualNowMs+ms}),left=w.end-rt._bgVirtualNowMs;
+if(left<=0){f._permitWait=null;return 0;}
+suspendLock(f,s,Number.isFinite(left)?left:0);}
+if(!f&&!rt._bgSteppingFromMain&&rt.hasBackgroundWork())rt._blockUntil(()=>(s._permits|0)>=n,ms===undefined?200:Math.min(ms,200));
+if((s._permits|0)<n&&ms!==undefined)return 0;
+s._permits=(s._permits|0)-n;
+return 1;};
+rt._semRelease=function(s,n){
+n|=0;
+if(n<0)throw _mEx(_IAE,null);
+s._permits=(s._permits|0)+n;
+rt._bgNotifyObject(s,true);};
 const awaitLatch=function(l,ms){
 const f=lockFiber();
 if(l._count<=0){if(f)f._latchWait=null;return 1;}
@@ -19308,20 +19415,17 @@ methods:withBare({
 "isReadLocked()Z"(){return(this._readCount|0)>0?1:0;},
 "asReadLock()Ljava/util/concurrent/locks/Lock;"(){return{__cls:_JUC+"locks/ReentrantReadWriteLock$ReadLock",_holds:0};},
 "asWriteLock()Ljava/util/concurrent/locks/Lock;"(){return{__cls:_JUC+"locks/ReentrantReadWriteLock$WriteLock",_holds:0};}})});
-const _semAcq=function(n){const d=n===undefined?1:(n|0);this._permits=(this._permits|0)-d;};
-const _semTry=function(n){const d=n===undefined?1:(n|0);if((this._permits|0)>=d){this._permits-=d;return 1;}return 0;};
-const _semRel=function(n){const d=n===undefined?1:(n|0);this._permits=(this._permits|0)+d;};
 regNew(_JUC+"Semaphore",{
 interfaces:[_SER],
 methods:withBare({
 "<init>(I)V"(p){this._permits=p|0;this._fair=false;},
 "<init>(IZ)V"(p,f){this._permits=p|0;this._fair=!!f;},
-acquire:_semAcq,"acquire()V"(){this._permits=(this._permits|0)-1;},"acquire(I)V":_semAcq,
-acquireUninterruptibly:_semAcq,"acquireUninterruptibly()V"(){this._permits=(this._permits|0)-1;},"acquireUninterruptibly(I)V":_semAcq,
-tryAcquire:_semTry,"tryAcquire()Z"(){return _semTry.call(this,1);},"tryAcquire(I)Z":_semTry,
-"tryAcquire(JLjava/util/concurrent/TimeUnit;)Z"(){return _semTry.call(this,1);},
-"tryAcquire(IJLjava/util/concurrent/TimeUnit;)Z":_semTry,
-release:_semRel,"release()V"(){this._permits=(this._permits|0)+1;},"release(I)V":_semRel,
+"acquire()V":waiting(function(){rt._semAcquire(this,1);}),"acquire(I)V":waiting(function(n){rt._semAcquire(this,n);}),
+"acquireUninterruptibly()V":waiting(function(){rt._semAcquire(this,1);}),"acquireUninterruptibly(I)V":waiting(function(n){rt._semAcquire(this,n);}),
+"tryAcquire()Z"(){return rt._semAcquire(this,1,0);},"tryAcquire(I)Z"(n){return rt._semAcquire(this,n,0);},
+"tryAcquire(JLjava/util/concurrent/TimeUnit;)Z":waiting(function(t,u){return rt._semAcquire(this,1,Number(_iv(u,"toNanos","(J)J",[t]))/1e6);}),
+"tryAcquire(IJLjava/util/concurrent/TimeUnit;)Z":waiting(function(n,t,u){return rt._semAcquire(this,n,Number(_iv(u,"toNanos","(J)J",[t]))/1e6);}),
+"release()V"(){rt._semRelease(this,1);},"release(I)V"(n){rt._semRelease(this,n);},
 "availablePermits()I"(){return this._permits|0;},
 "drainPermits()I"(){const p=Math.max(0,this._permits|0);this._permits=0;return p;},
 "isFair()Z"(){return this._fair?1:0;}})});
@@ -22300,7 +22404,7 @@ const o=_mkIa(new Uint8Array([198,18+(h>>>16&1),h>>>8&255,h&255]),s,null),ip=_fm
 if(held!==undefined&&held!==name)continue;
 _iaStandIns.set(ip,name);
 return o;}}
-throw _mEx(_uhe,s+": offline DNS disabled");};
+throw _mEx(_uhe,s+": Name or service not known");};
 const _iaOfLit=function(ip){
 if(ip==null)throw _mEx(_NPE,"ipAddressLiteral");
 const s=_js(ip),lit=_iaParseLiteral(s,false,true);
@@ -54576,6 +54680,9 @@ _fieldLayoutEpoch:1,
 _boolTrue:null,
 _boolFalse:null,
 _monitorLocks:new WeakMap(),
+_monOuter:[],
+_monKeepers:new Set(),
+_monWanted:null,
 _monObj0:null,
 _monCnt0:0,
 _monCount(obj){
@@ -54583,6 +54690,7 @@ return(this._monObj0===obj?this._monCnt0:0)+(this._monitorLocks.get(obj)|0);},
 _monEnter(obj){
 if(obj==null)throw this.makeException(_NPE,"monitor on null");
 if(typeof obj==="object"||typeof obj==="function"){
+if(this._monKeepers.size!==0)passMonitor(this,obj);
 if(this._monCnt0===0){this._monObj0=obj;this._monCnt0=1;return;}
 if(this._monObj0===obj){this._monCnt0++;return;}
 this._monitorLocks.set(obj,(this._monitorLocks.get(obj)|0)+1);}},
@@ -54660,7 +54768,7 @@ _advanceSleepClock(ms){
 const n=typeof ms==="bigint"?Number(ms):Number(ms||0);
 const delta=Number.isFinite(n)?Math.max(1,Math.min(Math.trunc(n),5000)):1;
 this._sleepOffsetMs=(this._sleepOffsetMs||0)+delta;},
-_resolveBgEntryFrame(targetObj){
+_resolveBgEntryFrame(targetObj,callable){
 if(!targetObj)return null;
 if(targetObj.__lambdaTarget&&targetObj.__lambdaTarget.mh){
 const lt=targetObj.__lambdaTarget;
@@ -54682,7 +54790,7 @@ return makeBgFrame(found.fn.__clsObj,found.fn.__methodDef,lt.captured||_EA);}
 return null;}
 const clsName=this._getClassName(targetObj);
 const cls=this._resolveClassNoInit(clsName);
-const found=this._lookupMethodHierarchy(cls,"run","()V",true);
+const found=callable?this._lookupMethodHierarchy(cls,"call",_DO,true):this._lookupMethodHierarchy(cls,"run","()V",true);
 if(found&&found.fn&&found.fn.__isCompiled&&found.fn.__methodDef&&found.fn.__methodDef.code&&!(found.fn.__methodDef._weaves&&found.fn.__methodDef._weaves.length)){
 return makeBgFrame(found.fn.__clsObj,found.fn.__methodDef,[targetObj]);}
 return null;},
@@ -54780,6 +54888,10 @@ _bgYieldWait(monitorObj,timeoutMs){
 const f=this._bgActiveFiber;
 if(!f)return;
 const n=typeof timeoutMs==="bigint"?Number(timeoutMs):Number(timeoutMs||0);
+const held=monitorObj?this._monCount(monitorObj):0;
+if(held>0){
+f._waitLeft={obj:monitorObj,count:held};
+for(let i=0;i<held;i++)this._monExit(monitorObj);}
 f.state="WAITING";
 f._interruptibleWait=!f._retryInvoke?"wait interrupted":false;
 f.waitObj=monitorObj||null;
@@ -56613,6 +56725,7 @@ rtArg._monEnter(lockObj);
 try{return fn(rtArg,args);}
 finally{rtArg._monExit(lockObj);}};
 wrapped.__isCompiled=true;
+wrapped.__locks=cName;
 if(fn.__jvmRetCode!==undefined)wrapped.__jvmRetCode=fn.__jvmRetCode;
 const dFn=fn.__direct;
 if(dFn){
@@ -81735,9 +81848,13 @@ return t===null?null:rt.invokeInterface(t,IT,"getExtensions","()"+EXT,_EA);}}});
 rt._knotDelegate={__cls:KNOT+"ClassDelegate",mixinTransformer:{__cls:KNOT_MIXIN}};
 return{__cls:KNOT+"ClassLoader",_parent:null,delegate:rt._knotDelegate};}
 /** A class file with nothing in it but the name. */
-function bareClass(name){
+/** A class file without members: its name, what it extends and what it implements. */
+function bareClass(name,above,interfaces,access){
 const utf=function(s){const b=encodeUtf8Bytes(s);return[1,b.length>>8,b.length&255,...b];};
-return new Uint8Array([0xCA,0xFE,0xBA,0xBE,0,0,0,52,0,5,...utf(name),7,0,1,...utf(_OBJ),7,0,3,0,0x21,0,2,0,4,0,0,0,0,0,0,0,0]);}
+const all=[name,above||_OBJ,...(interfaces||[])],cp=[],flags=access===undefined?0x21:access;
+all.forEach(function(n,i){cp.push(...utf(n),7,0,2*i+1);});
+const list=all.slice(2).flatMap(function(_n,i){return[0,2*i+6];});
+return new Uint8Array([0xCA,0xFE,0xBA,0xBE,0,0,0,52,0,2*all.length+1,...cp,flags>>8,flags&255,0,2,0,4,0,all.length-2,...list,0,0,0,0,0,0]);}
 // net.minecraft.client.main.Main with an empty main(String[]).
 const CLIENT_MAIN=_MC+"client/main/Main",CLIENT_MAIN_CLASS="yv66vgAAAEUADAoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClWBwAIAQAebmV0L21pbmVjcmFmdC9jbGllbnQvbWFpbi9NYWluAQAEQ29kZQEABG1haW4BABYoW0xqYXZhL2xhbmcvU3RyaW5nOylWACEABwACAAAAAAACAAEABQAGAAEACQAAABEAAQABAAAABSq3AAGxAAAAAAAJAAoACwABAAkAAAANAAAAAQAAAAGxAAAAAAAA";
 function createEngineMode(rt,int,table,opts){
@@ -82514,11 +82631,31 @@ const unknownOf=new WeakMap();
 let unknownCount=0;
 const COLLECTION_KIND={"-11":"List","-12":"Map","-13":"Collection","-20":"Set"};
 function unknown(e){return ofItsClass(e,"Object");}
+/** An account object of the game that reached a mod through a method or field of another class: a thing without methods,
+    text or interfaces. Who the player is anyone may ask, so a User is the one Minecraft.getUser() gives. */
+const GUARDED=ENGINE_NS+"Guarded",guardedRefs=new WeakMap();
+function guardedIn(e,n){
+let o=guardedRefs.get(e);
+if(o!==undefined)return o;
+reportAuthBlock("engine",n,"an object of the game");
+if(n===_MC+"User"&&rt.nativeClasses.has(n))o={__cls:n};
+else{
+if(!rt.nativeClasses.has(GUARDED))rt.registerNativeClass(GUARDED,{engine:true,_ownMethods:true,methods:{
+"toString()Ljava/lang/String;"(){return"protected";},"equals(Ljava/lang/Object;)Z"(x){return x===this?1:0;},"hashCode()I"(){return 0;}}});
+o={__cls:GUARDED};}
+o.__e=e;
+guardedRefs.set(e,o);
+return o;}
 /** The class JavaScript sees in an object of the engine outside the table; the first one seen is its sample. */
 function itsClass(e,kind){
 const r=E.x_classOf(e);
 let c=unknownOf.get(r);
 if(c===undefined){
+const own=String(E.x_className(e)).replace(/[.]/g,"/");
+if(rt.isAuthProtectedClass(own)){
+c={_engMake:function(x){return guardedIn(x,own);}};
+unknownOf.set(r,c);
+return c;}
 const row=rowOf(e);
 if(row===null&&kind==="Object"&&E.x_is(jdkRef("Ljava/lang/Number;"),e)!==0)c={_engMake:NumberIn};
 else if(row===null&&kind==="Object"&&String(E.x_className(e))==="com.mojang.authlib.properties.PropertyMap")c={_engMake:PropertyMapIn};
@@ -83041,6 +83178,12 @@ const mixins={classes:0,methods:0,split:0,placed:[],sitesWrong:[],whole:[],added
 /** A class file is missing for classes only the port has: what the table says is enough to use them. */
 /** Synthesizes minimal classfile bytes for an engine-table class lacking a pack .class file (e.g. browser LWJGL SDLMouse) so Mixin can inspect/transform it. */
 const madeBytesCache=new Map();
+/** The place of a class of the table among the others, and nothing that is in it. */
+function outline(name){
+const ci=classNo.get(name);
+if(ci===undefined||isJdk(ci))return null;
+const r=CL[ci];
+return bareClass(name,r[1]<0?null:ST[r[1]],r[4].map(function(i){return ST[i];}),r[2]&(1|0x10|0x20|ACC_INTERFACE|0x400|0x4000));}
 function madeClassBytes(name){
 if(!name||!name.startsWith("org/lwjgl/"))return null;
 const ci=classNo.get(name);
@@ -85491,6 +85634,8 @@ const wraps=new Array(nClasses);
 /** The JavaScript object for an engine object seen for the first time. */
 function wrap(ci,e){
 let f=wraps[ci];
+// Resolve gives a closed class only when it has nothing of its own, like the profile screen: a Screen to mods, no more.
+if(f===undefined&&rt.isAuthProtectedClass(ST[CL[ci][0]])&&resolve(ST[CL[ci][0]])===null)return guardedIn(e,ST[CL[ci][0]]);
 if(f===undefined){
 const c=classDef(ci);
 f=ctorOf(c);
@@ -86741,7 +86886,7 @@ else if(typeof console!=="undefined"&&console.warn)console.warn("[mods] The engi
 return{
 lacking,lacks,portAsks,
 initialize:makeReady,
-options:opts,classBytes,madeClassBytes,officialBytes,portOf,mixins,hasFile,generated,clearPackCache:function(){packFileCache.clear();},
+options:opts,classBytes,madeClassBytes,outline,officialBytes,portOf,mixins,hasFile,generated,clearPackCache:function(){packFileCache.clear();},
 isTable,tableClasses,owns,resolve,compile,compileSplit,given,allocFor,sampleIs,arraySet,arrayPut,redirect,restoreCallers,replace,relayout,answer,watchCall,preWatch,postWatch,wakeDormant,drain,imports,
 /** The engine's own body of a method, to call as (rt, [self,] ...arguments), or null if it has none for calls from here. */
 own(name,key){
@@ -86991,7 +87136,8 @@ for(const p of parseMethodDescriptor(call.descriptor).params){
 out.push(p==="J"?0x16:p==="F"?0x17:p==="D"?0x18:p.length>1?0x19:0x15,slot);
 slot+=p==="J"||p==="D"?2:1;}
 copyBlock(b,at,block,md.code.exceptionTable,out,table);
-out.push(creation?0xB0:0xB1);
+const back=desc.slice(desc.lastIndexOf(")")+1);
+out.push(back==="V"?0xB1:back==="J"?0xAD:back==="F"?0xAE:back==="D"?0xAF:back.length>1?0xB0:0xAC);
 return{name,descriptor:desc,accessFlags:0x1002,annotations:[],code:{bytes:new Uint8Array(out),exceptionTable:table,
 maxStack:Math.max(md.code.maxStack,slot+2),maxLocals:Math.max(md.code.maxLocals,slot)}};}
 /**
@@ -87209,13 +87355,14 @@ const s=placeAt===null?-1:placeAt(i,k);
 if(ctor&&o.partial&&runs[k+1]&&runs[k+1][0]==="-"&&(x[ox[i]]===0xB6||x[ox[i]]===0xB7||x[ox[i]]===0xB8||x[ox[i]]===0xB9)){
 const opCode=x[ox[i]],isStaticCall=opCode===0xB8;
 if(opCode===0xB6||isStaticCall){
-const end=at[j-1],handler=b[end]===0xB6?cls.cp[u2At(b,end+1)]:null;
+const end=at[j-1],handler=b[end]===0xB6||b[end]===0xB7||b[end]===0xB8?cls.cp[u2At(b,end+1)]:null;
 const op="Lcom/llamalad7/mixinextras/injector/wrapoperation/Operation;";
-if(handler&&handler.owner===cls.name&&handler.descriptor.endsWith(op+")V")){
+if(handler&&handler.owner===cls.name&&handler.name.indexOf("$")>0){
 const call=o.oldCp[u2At(x,ox[i]+1)],id=s>=0&&o.callee?o.callee(call):null;
-const expectedDesc=(isStaticCall?"(":"(L"+call.owner+";")+call.descriptor.slice(1,-2)+op+")V";
-if(id!==null&&runs[k+1][1]===1&&call.descriptor.endsWith(")V")&&args+(isStaticCall?0:1)+parseMethodDescriptor(call.descriptor).paramSlots<=255&&
-handler.descriptor===expectedDesc){
+// It has the operands of the call, perhaps the call itself (@WrapOperation; @Redirect goes without), and its result.
+const close=call.descriptor.lastIndexOf(")"),takes=(isStaticCall?"(":"(L"+call.owner+";")+call.descriptor.slice(1,close),gives=call.descriptor.slice(close);
+if(id!==null&&runs[k+1][1]===1&&args+(isStaticCall?0:1)+parseMethodDescriptor(call.descriptor).paramSlots<=255&&
+(handler.descriptor===takes+op+gives||handler.descriptor===takes+gives)){
 placed.push([s,block,{call,id,isStatic:isStaticCall}]);
 i++;k++;continue;}}}
 skip(block);
@@ -88759,7 +88906,9 @@ rt._resolveClassNoInit(HN);
 rt.addMethod(HN,"classBytes","(Ljava/lang/String;)[B",function(n){
 let s=signedBytesCache.get(n);
 if(s!==undefined)return s;
-const b=classBytes(n);
+// Mixin reads the classes a method names, to check the types in it. Of a class of the game that has no file here, as
+// those of the login, it gets to know where that stands among the others and no more, and nothing when a mixin aims at it.
+const b=classBytes(n)||(targets.has(n)?null:EM.outline(n));
 s=b?signed(b):null;
 signedBytesCache.set(n,s);
 return s;});
@@ -91772,6 +91921,7 @@ return cir;};
 const result=function(r,cir){return r.invokeVirtual(cir,"getReturnValueZ","()Z",_EA)?1:0;};
 const startWorker=function(r,self){
 if(r._workerServices)r._workerServices(self);
+if(r._workerStarted)r._workerStarted();
 for(const n of before){
 try{
 const cir=call(r,self,n,undefined);
@@ -91897,7 +92047,7 @@ if(config&&b[p]===0xC0&&ref&&ref.name===_MC+"server/WorldStem")return slot;}}
 return -1;};
 // A cancellation returns from main. Leave a zero below each callback's
 // operands so an early return reports cancellation instead of falling through.
-const before=[0x03],early=[0x03],late=[0x03],storage=[0x03],failure=[0x03],placed=[];
+const before=[0x03],early=[0x03],late=[0x03],storage=[0x03],failure=[0x03],finish=[0x03],placed=[];
 // In Main the saves path is already on the stack when createDefault
 // receives it. Only independent callbacks may cross to the worker. The
 // validator rejects code that reads that path or other desktop locals.
@@ -91930,7 +92080,9 @@ if(error>0)slot=error;
 const opening=phase===2&&slot<1&&beforeStorage(k,end);
 // Code at the very start of main only wants to be first.
 const head=phase===0&&k===0;
-if((phase!==1&&!head&&slot<1&&!opening&&!(phase===2&&beforeDirectory(k,end)))||!accept(k,end,slot,error>0?PACK_ERROR:SERVER_SERVICES)){
+// Ends of the launcher before there is a server (--help, no EULA, no world): the worker has none of them.
+if(phase<3&&!head&&slot<1&&b[at[end]]===0xB1&&accept(k,end,-1,"")){k=end;continue;}
+if((phase!==1&&phase!==3&&!head&&slot<1&&!opening&&!(phase===2&&beforeDirectory(k,end)))||!accept(k,end,slot,error>0?PACK_ERROR:SERVER_SERVICES)){
 hooks.left.push([key,what]);
 k=end;
 slot=-1;
@@ -91940,7 +92092,7 @@ continue;}
 // before entrypoints can register content. Unshifted callbacks at the
 // timer can freeze the registries and must still run afterwards.
 const setup=phase===1&&b[at[end]]===0xB8&&siteKeyAt(cp,b,at[end])==="M"+_MC+"server/Bootstrap.validate()V";
-const out=error>0?failure:slot>0?late:opening?storage:setup||head?before:early;
+const out=phase===3?finish:error>0?failure:slot>0?late:opening?storage:setup||head?before:early;
 // Store the method's second argument in the original local. All copied
 // instructions retain their lengths, including short branches.
 if(slot>0&&out.length===1){
@@ -91957,10 +92109,11 @@ slot=-1;
 for(;k<end;k++){
 const ref=siteKeyAt(cp,b,at[k]);
 if(ref==="M"+_MC+"server/Bootstrap.bootStrap()V")phase=1;
-if(ref==="N"+_MC+"server/dedicated/DedicatedServerSettings"&&phase===1)phase=2;}
+if(ref==="N"+_MC+"server/dedicated/DedicatedServerSettings"&&phase===1)phase=2;
+if(phase===2&&ref!==null&&ref.startsWith("M"+_MC+"server/MinecraftServer.spin("))phase=3;}
 if(phase===2&&n>=2&&siteKeyAt(cp,b,at[end-2])===factory)slot=localRef(end-1,true);
 }else throw Error("Invalid server launcher edits");}
-if(k!==at.length-1||phase!==2)throw Error("Missing server bootstrap or settings boundary");
+if(k!==at.length-1||phase<2)throw Error("Missing server bootstrap or settings boundary");
 if(!placed.length)return null;
 hooks.placed.push(...placed);
 const make=function(out,name,extra){
@@ -91969,7 +92122,7 @@ out.push(0x57,0x04,0xAC);
 return{name,descriptor:"([Ljava/lang/String;"+extra+")Z",accessFlags:ACC_STATIC|0x1000,annotations:[],
 code:{bytes:new Uint8Array(out),exceptionTable:[],maxStack:md.code.maxStack+1,maxLocals:md.code.maxLocals}};};
 return{before:make(before,"web$beforeMods",""),early:make(early,"web$bootstrap",""),late:make(late,"web$services",SERVER_SERVICES),
-storage:make(storage,"web$beforeStorage",""),access,failure:make(failure,"web$packFailure",PACK_ERROR)};}
+storage:make(storage,"web$beforeStorage",""),access,finish:make(finish,"web$started",""),failure:make(failure,"web$packFailure",PACK_ERROR)};}
 function startWorkerMods(rt,mixins,start){
 if(!mixins||!mixins.targets.has(SERVER_MAIN))return start();
 const c=rt._resolveClassNoInit(SERVER_MAIN);
@@ -92021,6 +92174,14 @@ rt._engine.replace(worker,"packLoadFailure("+PACK_ERROR+")"+PACK_ERROR,function(
 run(r,[args,error]);
 hooks.packFailures++;
 return error;});}
+if(entry.finish){
+// The launcher goes on beside the server's own thread and ends once, however many worlds follow.
+const run=rt.compileMethod(c,entry.finish),key=SERVER_MAIN+"."+entry.finish.name+entry.finish.descriptor;
+counts[key]=0;
+rt._workerStarted=function(){
+rt._workerStarted=null;
+run(rt,[args]);
+counts[key]++;};}
 if(!entry.late)return;
 const run=rt.compileMethod(c,entry.late),key=SERVER_MAIN+"."+entry.late.name+entry.late.descriptor;
 counts[key]=0;
@@ -92186,6 +92347,21 @@ if(!sn||sn===_OBJ)return false;
 cur=rt._resolveClassNoInit(sn);}
 return false;};
 // Before 1.20.5 a play channel carried the remaining packet bytes, without a length prefix.
+// Fabric puts the server and its registries into a connection's context when the login begins. Login classes are closed to
+// mods, so it happens one step later, with the same calls: where Fabric takes the connection over for the configuration.
+const CONFIG_ADDON="net/fabricmc/fabric/impl/networking/server/ServerConfigurationNetworkAddon";
+function fillPacketContext(cls){
+const S="net/minecraft/server/MinecraftServer",key="<init>(Lnet/minecraft/server/network/ServerConfigurationPacketListenerImpl;L"+S+";)V",md=cls.methodDefs[key];
+if(!md||!md.code)return;
+const C="net/fabricmc/fabric/api/networking/v1/context/PacketContext",I="net/fabricmc/fabric/impl/networking/context/PacketContextImpl",K="L"+C+"$Key;";
+let own=null;
+cls.methods[key]=function(listener,server){
+if(own===null)own=compileJvmMethod(rt,cls,md);
+own(rt,[this,listener,server]);
+const context=rt.invokeInterface(listener,C+"Provider","getPacketContext","()L"+C+";",_EA);
+const set=function(name,value){rt.invokeInterface(context,C,"set","("+K+"Ljava/lang/Object;)V",[rt.getStatic(I,name,K),value]);};
+set("SERVER_INSTANCE",server);
+set("REGISTRY_ACCESS",rt.invokeVirtual(server,"registryAccess","()Lnet/minecraft/core/RegistryAccess$Frozen;",_EA));};}
 function bridgePlayChannel(cls,isClient){
 const owner=cls.name,channel=owner+"$PlayChannelHandler",handler=owner+"$PlayPayloadHandler",context=owner+"$Context";
 const net="net/fabricmc/fabric/api/networking/v1/",registry=net+"PayloadTypeRegistry";
@@ -92247,6 +92423,7 @@ rt._onDefineClass=function(clsObj){
 if(!clsObj||clsObj.isNative||clsObj.isInterface||clsObj._eng!==undefined)return;
 const mDefs=clsObj.methodDefs||{};
 if(clsObj.name===clientPlay||clsObj.name===serverPlay)bridgePlayChannel(clsObj,clsObj.name===clientPlay);
+if(clsObj.name===CONFIG_ADDON)fillPacketContext(clsObj);
 if(clsObj.name==="com/google/gson/JsonParser"&&rt._engine&&rt._engine.isTable("net/minecraft/util/StrictJsonParser")){
 const jpStrK="parseString(Ljava/lang/String;)Lcom/google/gson/JsonElement;";
 const jpRdrK="parseReader(Ljava/io/Reader;)Lcom/google/gson/JsonElement;";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {playerSetup} from "./player_setup.mjs";
-import {welcomeButton} from "./screen_probe.mjs";
+import {answerWelcome} from "./screen_probe.mjs";
 
 test("a mod's set-up follows its slug and the slugs of its libraries", () => {
     assert.deepEqual(playerSetup(["ct-overhaul-village"]).libraries, ["cloth-config"]);
@@ -11,11 +11,13 @@ test("a mod's set-up follows its slug and the slugs of its libraries", () => {
     assert.deepEqual(playerSetup(["jei", "constructor"]), {libraries:[], storage:{}, voiceRelay:false, gamepad:false, titleClicks:[]});
 });
 
-test("only one clear way forward is pressed on a welcome screen", () => {
-    const b = (label, active = true) => ({label, active, point:[label.length, 1]});
-    assert.deepEqual(welcomeButton({buttons:[b("Open Website"), b("Proceed")]}), [7, 1]);
-    assert.equal(welcomeButton({buttons:[b("Download"), b("Accept all")]}), null);
-    assert.equal(welcomeButton({buttons:[b("Next"), b("Done")]}), null);
-    assert.equal(welcomeButton({buttons:[b("Continue", false)]}), null);
-    assert.equal(welcomeButton(null), null);
+test("a greeting before the title gets Escape first, then its button", async () => {
+    const run = async (closesOnEscape) => {
+        let open = true; const done = [];
+        const answered = await answerWelcome({probe:async () => open ? {title:"Hi", buttons:[{label:"Website",active:true,point:[1,1]},{label:"Proceed",active:true,point:[2,2]}]} : null,
+            click:async (...p) => { done.push(p); open = false; }, sleep:async () => {}, escape:async () => { open = !closesOnEscape; }});
+        return [answered, done];
+    };
+    assert.deepEqual(await run(true), [["Escape"], []]);
+    assert.deepEqual(await run(false), [["Escape", "Proceed"], [[2, 2]]]);
 });

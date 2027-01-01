@@ -17,7 +17,7 @@ import {parseVisits, visitWorld} from "./visits.mjs";
 import {checkGeneratedBlocks,readGeneratedBlocks} from "./generated_blocks.mjs";
 import {craftRecipes,readRecipes} from "./crafting.mjs";
 import {readScenario,runScenario} from "./scenario.mjs";
-import {screenProbe,openingState,experimentalWorldButton,welcomeButton,hoverSlot,tapSlot,pressButton,withModifiers} from "./screen_probe.mjs";
+import {screenProbe,openingState,answerWelcome,experimentalWorldButton,hoverSlot,tapSlot,pressButton,withModifiers} from "./screen_probe.mjs";
 import {playerSetup,virtualPad} from "./player_setup.mjs";
 import {readMenus,runMenus} from "./menus.mjs";
 import {canvasFrame,displayedFrame,frameCapture} from "./frame_capture.mjs";
@@ -643,26 +643,16 @@ try {
 		const screen = view && r.invokeVirtual(view,"screen","()Lnet/minecraft/client/gui/screens/Screen;",[]);
 		return screen && r._getClassName(screen).split("/").pop();
 	})()`;
-	// Some mods greet the player with a screen of their own before the title. A
-	// player closes it with Escape or its one way forward, and so does this.
-	// Nothing that opens after the title, such as the page's mod error screen, is touched.
-	const answerWelcome = async (ms) => {
-		const seen = [];
+	// A mod's greeting before the title is answered like one in the world. Nothing that opens after the title, such
+	// as the page's mod error screen, is touched.
+	const welcomeBeforeTitle = async (ms) => {
 		await waitLog(/ screen=(?!GenericMessageScreen)\S*Screen overlay=- /, ms, "title screen");
-		for (let round = 0; round < 8; round++) {
-			await sleep(1000);
-			if (log.some(line => / screen=TitleScreen overlay=- /.test(line))) return;
-			const name = await ev(current);
-			if (!name || name === "TitleScreen") return;
-			const info = await ev(`(${screenProbe})("buttons")`);
-			seen.push({screen:name, title:info?.title, buttons:info?.buttons?.map(b => b.label)});
-			result.welcome = seen;
-			await shot("welcome" + (round || ""));
-			const next = welcomeButton(info);
-			if (seen.filter(s => s.screen === name).length === 1) await key("Escape", "Escape", 27);
-			else if (next) await click(...next);
-			else throw Error("No way past " + name + " before the title");
-		}
+		await sleep(1000);
+		const titled = () => log.some(line => / screen=TitleScreen overlay=- /.test(line));
+		if (titled() || !await ev(`(${screenProbe})("mod")`)) return;
+		await shot("greeting");
+		const answered = await answerWelcome({ probe:async () => titled() ? null : await ev(`(${screenProbe})("mod")`), click, sleep, escape:() => key("Escape", "Escape", 27) });
+		(result.welcome ||= []).push(...answered);
 	};
 	// The jars go straight into the page's storage, where the game keeps them.
 	let t = Date.now();
@@ -728,7 +718,7 @@ try {
 			throw Error("Expected " + dismiss + " before title, found " + result.startup.screen);
 		await key("Escape","Escape",27);
 	}
-	else await answerWelcome(titleMs);
+	else await welcomeBeforeTitle(titleMs);
 	await waitLog(/ screen=TitleScreen overlay=- /, titleMs, "title screen");
 	phase("boot", t);
 	await finishProfiling();
@@ -764,9 +754,14 @@ try {
 	await click(275, 719);
 	const inWorld = `(() => { const s = EaglerMods.getState(); return !!(s && s.inWorld && s.player && !(s.screenName || s.screen)); })()`;
 	const worldTimeout = +(process.env.WORLD_MS || 240000);
-	const opening=await waitEv(`(${openingState})(EaglerMods.getState())`,
+	const modScreen = `(s => !!(s && s.inWorld && s.player && (s.screenName || s.screen) && (${screenProbe})("mod")))(EaglerMods.getState())`;
+	const welcome = async () => {
+		const answered = await answerWelcome({ probe: async () => await ev(modScreen) ? await ev(`(${screenProbe})("mod")`) : null, click, sleep });
+		if (answered.length) { (result.welcome ||= []).push(...answered); await shot("welcome"); }
+	};
+	const opening=await waitEv(`(${openingState})(EaglerMods.getState()) || ${modScreen} && "mod"`,
 		worldTimeout,"world entry or prompt",worldMark);
-	if (opening!==true) {
+	if (opening!==true && opening!=="mod") {
 		const view = `(${screenProbe})("buttons")`;
 		await shot("opening");
 		result.opening=await ev(view);
@@ -779,11 +774,15 @@ try {
 		if (await ev(SCREEN) !== "ConfirmScreen") throw Error("World prompt changed");
 		await click(...experimentalWorldButton(await ev(view)));
 	}
+	// The screen of a mod may open a moment after the world is there.
+	await waitEv(`${inWorld} || ${modScreen}`,worldTimeout,"in-world",worldMark);
+	await welcome();
 	await waitEv(inWorld,worldTimeout,"in-world",worldMark);
 	phase("enterWorld", t);
 	result.enteredWorld = true;
 	await finishProfiling();
 	await sleep(settle);
+	await welcome();
 	if (superflat) result.superflat.terrain = checkSuperflat(log.slice(worldMark));
 	await captureLoaders();
 	if (registryCheck && !result.registryCheck) throw Error("Missing server registry inspection");
@@ -865,7 +864,7 @@ try {
 		await chat("/execute if items entity @s container.* " + steps.item);
 		// During spawn the server can accept both commands while the client is
 		// still busy with the first batch of chunks. Require its actual reply.
-		const response = await replies.waitReply(/\[CHAT\] (?:\[[\d:]+\] )?Test (passed|failed)/, worldTimeout, "inventory check", mark);
+		const response = await replies.waitReply(/\[CHAT\] (?:(?:§.)*\[[\d:]+\] (?:§.)*)?Test (passed|failed)/, worldTimeout, "inventory check", mark);
 		steps.received = /Test passed/.test(log[response]);
 		if (!steps.received) throw Error("Server did not find " + steps.item + " in inventory");
 		// Building a large recipe book and rendering the first chunks can occupy
