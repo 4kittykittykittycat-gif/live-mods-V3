@@ -7,6 +7,9 @@ name: Game build
 #   tests  how to play the corpus afterwards: "" not at all, or "FIRST-LAST" ranks
 #   voice  true puts two players with Simple Voice Chat on a real server and listens (needs a site); "server" only tries
 #          that server and the relays
+#   quick  slugs (space separated; join mods to play together with a comma) to play with this commit's page scripts laid over
+#          the site of an earlier run
+#   site   that run's number
 #   real   "FIRST-LAST" ranks to start on the real game classes without any link (scripts/mod_engine/real_run.mjs)
 #   packs  the commit whose kept class packs to use for that instead of preparing them again
 # Nothing of the game leaves the runner readable: archives are encrypted (ci/seal.sh), only test reports are plain.
@@ -16,7 +19,7 @@ on:
 
 permissions: { contents: read }
 
-concurrency: { group: "${{ github.ref_name }}", cancel-in-progress: false }
+concurrency: { group: "${{ github.sha }}", cancel-in-progress: false }
 
 jobs:
   plan:
@@ -30,6 +33,8 @@ jobs:
       real: ${{ steps.req.outputs.real }}
       packs: ${{ steps.req.outputs.packs }}
       corpus: ${{ steps.req.outputs.corpus }}
+      quick: ${{ steps.req.outputs.quick }}
+      site: ${{ steps.req.outputs.site }}
     steps:
       - uses: actions/checkout@v4
       - id: req
@@ -42,11 +47,13 @@ jobs:
           voice=$(jq -r '.voice // false' ci/request.json); packs=$(jq -r '.packs // ""' ci/request.json)
           echo "shards=$shards" >> "$GITHUB_OUTPUT"; echo "real=$real" >> "$GITHUB_OUTPUT"
           echo "voice=$voice" >> "$GITHUB_OUTPUT"; echo "packs=$packs" >> "$GITHUB_OUTPUT"
+          quick=$(jq -c '(.quick // "") | split(" ") | map(select(. != ""))' ci/request.json)
+          echo "quick=$quick" >> "$GITHUB_OUTPUT"; echo "site=$(jq -r '.site // ""' ci/request.json)" >> "$GITHUB_OUTPUT"
           [ "$shards$real$voice" = '[][]false' ] || echo "corpus=true" >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
-    if: ${{ needs.plan.outputs.link == 'true' || (needs.plan.outputs.links == '' && needs.plan.outputs.packs == '' && needs.plan.outputs.voice != 'server') }}
+    if: ${{ needs.plan.outputs.link == 'true' || (needs.plan.outputs.links == '' && needs.plan.outputs.packs == '' && needs.plan.outputs.voice != 'server' && needs.plan.outputs.quick == '[]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
@@ -415,3 +422,46 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: "real-${{ matrix.shard }}", path: build/real, retention-days: 14 }
+
+  # A few mods with new page scripts, minutes after the push.
+  quick:
+    needs: plan
+    if: ${{ needs.plan.outputs.quick != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mod: ${{ fromJSON(needs.plan.outputs.quick) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: actions/cache/restore@v4
+        with: { fail-on-cache-miss: true, key: "site-${{ needs.plan.outputs.site }}", path: site }
+      - uses: actions/cache/restore@v4
+        with:
+          fail-on-cache-miss: true
+          path: build/mod-corpus
+          key: corpus-${{ hashFiles('scripts/mod_engine/corpus-26.3.lock.json') }}
+      - name: Play
+        env:
+          MODS: ${{ matrix.mod }}
+          CHROME_PATH: /usr/bin/google-chrome
+          CHROME_FLAGS: --no-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist --autoplay-policy=no-user-gesture-required
+          WORLD_MS: 420000
+          TITLE_MS: 300000
+        run: |
+          for f in site/minecraft-web-*.js; do
+            g=target_teavm_263/wasm-gc/$(basename "$f")
+            [ -f "$g" ] && ! cmp -s "$f" "$g" && { rm -f "$f" "$f".br "$f".gz "$f".zst; cp "$g" "$f"; }
+          done || true
+          python3 scripts/serve_minecraft_web.py --web site --port 8264 > serve.log 2>&1 &
+          sleep 3
+          node scripts/mod_engine/live_check.mjs --url "http://127.0.0.1:8264/?webgl&seed=8675309" --repo . --out build/live --settle 5 \
+            --interact --name "$(echo "$MODS" | tr , - | cut -c1-60)" --slugs "$MODS" > live.out 2>&1 || true
+          mkdir -p out && cp build/live/*.json build/live/*.log build/live/*.jpg live.out out/ 2>/dev/null || true
+          echo "name=quick-$(echo "$MODS" | tr , - | cut -c1-60)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "${{ env.name }}", path: out, retention-days: 7 }
