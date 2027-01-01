@@ -30,7 +30,7 @@ EXCLUDED_MOD_FIXTURES = {"run_packs": "Binds an HTTP server and writes build/."}
 MOD_FIXTURES = """
 access_widener aes animals area_tools armor async_spin atomic_fields attachments campaign canopy check_table
 class_guard class_pack compare_terrain compat_120 compatibility compiled_calls compressed_stack computer crafting
-crops crosshair_compat cursor decay display empty_lists engine_arrays engine_download engine_enum engine_init
+crops crosshair_compat cursor decay display empty_lists engine_arrays engine_download engine_enum engine_init engine_streams
 engine_time entrypoints exhibit face_storage factories fancymenu_compat feature_checks field_slots files food
 fork_join frame_capture gallery game_data game_input generated_blocks gson_output habitat handling harvest
 hidden_class_and_executor hud_cache inherited_button initializer_readers inspect_actions inspector_pipe jar_inflate

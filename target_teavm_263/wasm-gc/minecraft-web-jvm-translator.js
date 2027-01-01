@@ -81884,6 +81884,8 @@ case-32:{
 const bytes=other(-18,E.x_readBytes(e));
 const o=rt.newInstance(_JI+"ByteArrayInputStream");
 rt.invokeSpecial(o,_JI+"ByteArrayInputStream","<init>","([B)V",[bytes]);
+// What the game reads saved chunks and structures from: whoever takes it over (Lithium does for compound tags) needs a DataInput.
+if(String(E.x_className(e))==="java.io.DataInputStream")return rt.newInstance(_JI+"DataInputStream","(Ljava/io/InputStream;)V",[o]);
 return o;}
 case-33:{
 const o=rt.newInstance(_JI+"StringReader"),b=rt.newInstance(_JI+"BufferedReader");
@@ -89397,7 +89399,8 @@ return ENGINE_IMPOSSIBLE_MODS.get(raw)||ENGINE_IMPOSSIBLE_MODS.get(dashed)||"";}
 const ENGINE_NATIVE_SAFE_MODS=new Set(["voicechat","simple-voice-chat","plasmovoice","plasmo-voice",
 "distanthorizons","distant-horizons","bobby","vivecraft",
 "sound-physics-remastered","sound_physics_remastered","replaymod","flashback",
-"create-fly","create","flywheel","lithium","ferritecore","c2me",
+// C2ME's math module looks for a library of this system, finds none and leaves its mixins off.
+"create-fly","create","flywheel","lithium","ferritecore","c2me","c2me-opts-natives-math",
 "entityculling","immediatelyfast","scalablelux","noisium",
 "fabric-api","fabric","cloth-config","cloth-config2","architectury",
 "yet-another-config-lib-v3","yacl","malilib"]);
