@@ -90715,6 +90715,10 @@ let started=false;
 function start(){
 if(started)return 0;
 started=true;
+// The port times the reload of every resource listener, a developer's setting. Mods that change that path (ModernFix) are
+// made for the plain one: the loading screen never ends otherwise.
+const RRM="net/minecraft/server/packs/resources/ReloadableResourceManager";
+if(side==="client"&&rt._engine&&typeof rt._engine.isTable==="function"&&rt._engine.isTable(RRM))try{rt.putStatic(RRM,"forceProfiledReload","Z",0);}catch(x){say("The timed reload stays on",x);}
 if(side==="client")for(const[name,tell]of AUTH_MIXINS_NOT_NEEDED){
 const m=tell&&mods.find(function(x){return x.dir.entries.has(name+".class");});
 if(m)try{withEngineMod(rt,m.id,()=>tell(rt));}catch(x){failed(m.id,"Login stand-in",x);}}
