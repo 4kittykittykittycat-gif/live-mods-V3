@@ -1551,6 +1551,16 @@ public final class EngineWeaver {
         node.methods.add(code);
     }
 
+    /** Object.clone copies what JavaScript calls the object too: without this the copy would cross as its original. */
+    static void clones(MethodNode method) {
+        for (AbstractInsnNode insn : method.instructions.toArray()) {
+            if (insn instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKESPECIAL
+                    && call.owner.equals(OBJ) && call.name.equals("clone")) {
+                method.instructions.insert(insn, new MethodInsnNode(Opcodes.INVOKESTATIC, H, "copied", "(" + LOBJ + ")" + LOBJ, false));
+            }
+        }
+    }
+
     byte[] weave(Cls cls) throws IOException {
         byte[] data = cls.source.read(cls.name + ".class");
         if (cls.name.equals(TEA_CLASS)) {
@@ -1588,6 +1598,7 @@ public final class EngineWeaver {
             if (game) {
                 adapt(cls, method);
             }
+            clones(method);
             if (method.name.equals("<clinit>") && cls.methods.containsKey(INIT + "()V")) {
                 initializer(node, method, cls.methods.get(INIT + "()V"));
                 continue;

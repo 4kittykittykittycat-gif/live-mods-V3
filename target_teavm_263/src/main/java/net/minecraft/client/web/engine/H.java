@@ -132,6 +132,18 @@ public final class H {
 		return js;
 	}
 
+	/** What Object.clone made of an engine object, which JavaScript does not know yet. A mod's own object keeps its half there. */
+	public static Object copied(Object copy) {
+		if (copy instanceof WebObject) {
+			if (!(copy instanceof WebPeerable) || ((WebPeerable) copy).web$pc == null) {
+				((WebObject) copy).web$js = null;
+			}
+		} else if (copy instanceof WebHolder && ((WebHolder) copy).web$pc() == null) {
+			((WebHolder) copy).web$js(null);
+		}
+		return copy;
+	}
+
 	private static JSObject jsOther(Object object) {
 		if (object instanceof String) {
 			return Ref.outS((String) object);
