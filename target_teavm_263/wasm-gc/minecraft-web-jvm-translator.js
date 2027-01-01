@@ -7103,12 +7103,22 @@ const frame=rt._resolveBgEntryFrame(fn);
 if(!frame||!frame.insns.some(function(i){return i.op===0xB8&&frame.cp[i.idx].name==="onSpinWait";}))return false;
 rt._runBgRunnable(fn,frame,null,function(v,e){if(!isDone(d))put(d,v,e?encode(e):null);post(d);});
 return true;};
+/** Whoever hands this over is in a synchronized block, which another thread could not enter (Guava's caches ask whether
+    it is their own thread that loads): code that runs at once would be inside, so it gets a thread. */
+const apart=function(d,fn,exec){
+if(rt._monCnt0===0||rt._execDepth>=16||!fn||!fn.__lambdaTarget||typeof rt._resolveBgEntryFrame!=="function")return false;
+const frame=rt._resolveBgEntryFrame(fn);
+if(!frame)return false;
+rt._runBgRunnable(fn,frame,exec,function(v,e){if(!isDone(d))put(d,v===undefined?null:v,e?encode(e):null);post(d);});
+return true;};
 const supply=function(d,make,exec,fn){
 const task=function(){
 if(!isDone(d))try{put(d,make(),null);}catch(x){put(d,null,encode(caught(x)));}
 post(d);};
-if(exec===null){if(!spins(d,fn))onPool(task);}
-else ii(exec,EXEC,"execute","(Ljava/lang/Runnable;)V",[asRunnable(task)]);
+if(exec===null){if(!spins(d,fn)&&!apart(d,fn,null))onPool(task);}
+else{
+const pool=rt.isInstanceOf(exec,_JUC+"ExecutorService");
+ii(exec,EXEC,"execute","(Ljava/lang/Runnable;)V",[asRunnable(function(){if(!pool||!apart(d,fn,null))task();})]);}
 return d;};
 const getOf=function(s){need(s);return function(){return ii(s,SUP,"get",_DO,_EA);};};
 const runOf=function(r){need(r);return function(){ii(r,RUN,"run","()V",_EA);return null;};};
@@ -7192,7 +7202,7 @@ const statics={
 ["failedFuture(Ljava/lang/Throwable;)L"+CF+";"]:ofError,
 ["failedStage(Ljava/lang/Throwable;)L"+CS+";"]:ofError,
 ["supplyAsync(L"+SUP+";)L"+CF+";"](s){return supply(fresh(),getOf(s),null,s);},
-["supplyAsync(L"+SUP+";L"+EXEC+";)L"+CF+";"](s,x){need(x);return supply(fresh(),getOf(s),x);},
+["supplyAsync(L"+SUP+";L"+EXEC+";)L"+CF+";"](s,x){need(x);return supply(fresh(),getOf(s),x,s);},
 ["runAsync(Ljava/lang/Runnable;)L"+CF+";"](r){return supply(fresh(),runOf(r),null,r);},
 ["runAsync(Ljava/lang/Runnable;L"+EXEC+";)L"+CF+";"](r,x){need(x);return supply(fresh(),runOf(r),x);},
 ["allOf([L"+CF+";)L"+CF+";"](all){
@@ -59036,8 +59046,9 @@ canFast=false;}}
 const self=this;
 const capNPlan=capturedDescs.length;
 const samNPlan=samParsed.params.length;
-// Who starts it may want to run it as a thread: then it says what it calls. Suppliers only where the class spins.
-const keeps=samIface===_JL+"Runnable"||samIface===_JUF+"Supplier"&&_IA(cls.cp)&&cls.cp.some(function(e){return!!e&&e.name==="onSpinWait";});
+// Who starts it may want to run it as a thread: then it says what it calls. Suppliers only where the class spins
+// or hands them to another thread.
+const keeps=samIface===_JL+"Runnable"||samIface===_JUF+"Supplier"&&_IA(cls.cp)&&cls.cp.some(function(e){return!!e&&(e.name==="onSpinWait"||e.name==="supplyAsync");});
 const samRetCode=fieldDescCode(samParsed.ret);
 const _PRL="net/minecraft/server/packs/resources/PreparableReloadListener";
 const _PRL_NEW_DESC="(Lnet/minecraft/server/packs/resources/PreparableReloadListener$SharedState;Ljava/util/concurrent/Executor;Lnet/minecraft/server/packs/resources/PreparableReloadListener$PreparationBarrier;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;";
