@@ -705,12 +705,11 @@ try {
 	const modScreen = `(s => !!(s && s.inWorld && s.player && (s.screenName || s.screen) && (${screenProbe})("mod")))(EaglerMods.getState())`;
 	const welcome = async () => {
 		const answered = await answerWelcome({ probe: async () => await ev(modScreen) ? await ev(`(${screenProbe})("mod")`) : null, click, sleep });
-		if (answered.length) (result.welcome ||= []).push(...answered);
+		if (answered.length) { (result.welcome ||= []).push(...answered); await shot("welcome"); }
 	};
 	const opening=await waitEv(`(${openingState})(EaglerMods.getState()) || ${modScreen} && "mod"`,
 		worldTimeout,"world entry or prompt",worldMark);
-	if (opening==="mod") { await sleep(1500); await shot("opening"); await welcome(); }
-	else if (opening!==true) {
+	if (opening!==true && opening!=="mod") {
 		const view = `(${screenProbe})("buttons")`;
 		await shot(opening==="ConfirmScreen" && experimentalWorld?"experimental":"opening");
 		result.opening=await ev(view);
@@ -721,6 +720,9 @@ try {
 		if (await ev(SCREEN) !== "ConfirmScreen") throw Error("World prompt changed");
 		await click(...experimentalWorldButton(await ev(view)));
 	}
+	// The screen of a mod may open a moment after the world is there.
+	await waitEv(`${inWorld} || ${modScreen}`,worldTimeout,"in-world",worldMark);
+	await welcome();
 	await waitEv(inWorld,worldTimeout,"in-world",worldMark);
 	phase("enterWorld", t);
 	result.enteredWorld = true;
