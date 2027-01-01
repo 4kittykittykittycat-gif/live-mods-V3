@@ -81870,6 +81870,8 @@ case-32:{
 const bytes=other(-18,E.x_readBytes(e));
 const o=rt.newInstance(_JI+"ByteArrayInputStream");
 rt.invokeSpecial(o,_JI+"ByteArrayInputStream","<init>","([B)V",[bytes]);
+// What the game reads saved chunks and structures from: whoever takes it over (Lithium does for compound tags) needs a DataInput.
+if(String(E.x_className(e))==="java.io.DataInputStream")return rt.newInstance(_JI+"DataInputStream","(Ljava/io/InputStream;)V",[o]);
 return o;}
 case-33:{
 const o=rt.newInstance(_JI+"StringReader"),b=rt.newInstance(_JI+"BufferedReader");
