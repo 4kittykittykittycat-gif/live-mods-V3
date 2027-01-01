@@ -86820,6 +86820,13 @@ const set=changed.get(c);
 if(set!==undefined&&set.has(k)){
 const key=c.name+"."+k,local=mixins.bytecodeOnly[key]!==undefined;
 if(!md.code)return null;
+// Called from here before the engine used the class: fields that mods added have their values only once it is ready.
+if((md.accessFlags&ACC_STATIC)!==0&&k!=="<clinit>()V"&&set.has("<clinit>()V")&&c._engReady!==true&&counts===null&&!local){
+const body=compileJvmMethod(rt,md._source||c,md);
+if(!body||body.__isCompiled!==true)return null;
+return wrapPw(compiledFn(function(r,...a){
+if(c._engReady!==true)makeReady(c);
+return body(r,a);}));}
 if(counts===null&&!local){
 if(pws||pews){const b=compileJvmMethod(rt,md._source||c,md);return b&&b.__isCompiled===true?wrapPw(b):null;}
 return md._source?compileJvmMethod(rt,md._source,md):null;}
