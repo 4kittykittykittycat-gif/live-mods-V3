@@ -90570,8 +90570,6 @@ const ENGINE_IMPOSSIBLE_MODS=new Map([
 ["macos-input-fixes-helper","MacOS Input Fixes bundles native macOS input libraries (.dylib) that browsers cannot run"],
 ["windows-priority-boost","Windows Priority Boost calls native Windows MMCSS APIs that browsers cannot run"],
 ["windowspriorityboost","Windows Priority Boost calls native Windows MMCSS APIs that browsers cannot run"],
-["cubes-without-borders","Cubes Without Borders controls native desktop borderless windows, which do not exist in a browser"],
-["cwb","Cubes Without Borders controls native desktop borderless windows, which do not exist in a browser"],
 ["slipstream","Slipstream hooks native macOS Metal/OpenGL frame presentation, which cannot run in a browser"],
 ["irenehotwire","Hotwire live-hotswaps desktop JVM classes and hooks native mod loading, which browsers cannot run"],
 ["hotwire","Hotwire live-hotswaps desktop JVM classes and hooks native mod loading, which browsers cannot run"],

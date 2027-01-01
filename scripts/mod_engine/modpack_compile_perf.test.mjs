@@ -350,7 +350,6 @@ test("OneClient desktop/native mods are blocked with plain-English reasons and s
 		["gla", "I8Eiesvj", "", /macOS|OpenGL|libgla/i],
 		["macos-input-fixes", "x9BrsVME", "macos-input-fixes-helper", /macOS|dylib/i],
 		["windows-priority-boost", "7ZoK90Xo", "windowspriorityboost", /Windows|MMCSS/i],
-		["cubes-without-borders", "ETlrkaYF", "cwb", /borderless|window/i],
 		["slipstream", "XDGYMuZ6", "", /macOS|Metal|OpenGL/i],
 		["irenehotwire", "6CCeZxnF", "hotwire", /hotswap|JVM|native/i],
 	];
@@ -418,13 +417,6 @@ test("OneClient desktop/native mods are blocked with plain-English reasons and s
 				fileSize: 3130093,
 			},
 			{
-				path: "mods/cwb-5.0.1+26.3.jar",
-				hashes: { sha1: sha1Hex(dummyBytes), sha512: sha512Hex(dummyBytes) },
-				env: { client: "required", server: "unsupported" },
-				downloads: ["https://cdn.modrinth.com/data/ETlrkaYF/versions/CGyl1P7E/cwb-5.0.1%2B26.3.jar"],
-				fileSize: 94784,
-			},
-			{
 				path: "mods/slipstream-26.3-fabric-0.3.1.jar",
 				hashes: { sha1: sha1Hex(dummyBytes), sha512: sha512Hex(dummyBytes) },
 				env: { client: "required", server: "unsupported" },
@@ -457,7 +449,7 @@ test("OneClient desktop/native mods are blocked with plain-English reasons and s
 	assert.equal(parsed.ok, true);
 	assert.equal(parsed.clientFiles.length, 1, "only fabric-api should remain in clientFiles");
 	assert.equal(parsed.clientFiles[0].filename, "fabric-api-0.170.0+26.3.jar");
-	assert.equal(parsed.skippedIncompatible.length, 9, "all 8 blocked downloads + 1 blocked override skipped");
+	assert.equal(parsed.skippedIncompatible.length, 8, "all 7 blocked downloads + 1 blocked override skipped");
 	assert.equal(parsed.overrides.length, 0, "blocked override mod must not be extracted");
 
 	const prep = await M.prepareModpackInstall(mrpackZip, "oneclient-test.mrpack", {});
@@ -465,7 +457,7 @@ test("OneClient desktop/native mods are blocked with plain-English reasons and s
 	assert.equal(fetchedUrls.length, 1, "must never fetch any blocked mod URL");
 	assert.match(fetchedUrls[0], /fabric-api/);
 	assert.equal(prep.entries.length, 1);
-	assert.equal(prep.skippedIncompatible.length, 9);
-	assert.equal(prep.manifest.skippedIncompatibleCount, 9);
-	assert.ok(prep.warnings.length >= 9, "warnings should list skipped incompatible mods");
+	assert.equal(prep.skippedIncompatible.length, 8);
+	assert.equal(prep.manifest.skippedIncompatibleCount, 8);
+	assert.ok(prep.warnings.length >= 8, "warnings should list skipped incompatible mods");
 });

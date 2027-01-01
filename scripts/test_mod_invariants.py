@@ -106,7 +106,7 @@ class ModInvariants(unittest.TestCase):
             "sable-rapier": "sable", "valkyrienskies": "valkyrien-skies",
             "e4mc-minecraft": "e4mc", "craft-presence": "craftpresence", "simplerpc": "simple-discord-rpc",
             "macos-input-fixes-helper": "macos-input-fixes", "windowspriorityboost": "windows-priority-boost",
-            "cwb": "cubes-without-borders", "hotwire": "irenehotwire", "chunksfadein": "chunks-fade-in",
+            "hotwire": "irenehotwire", "chunksfadein": "chunks-fade-in",
         }
         for alias, slug in aliases.items():
             self.assertEqual(self.slugs[alias], self.slugs[slug], alias)
