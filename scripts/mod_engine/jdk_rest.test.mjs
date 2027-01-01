@@ -74,3 +74,54 @@ test("arrays by reflection, and what a class is called in a descriptor", () => {
     assert.equal(thrown(() => at(api.array("java/lang/Integer", null), 0)), "java/lang/IllegalArgumentException: Argument is not an array of primitive type");
     assert.deepEqual(["I", "[J", `[${S}`, S].map(d => call(rt._classForDescriptor(d), "descriptorString()" + S)), ["I", "[J", `[${S}`, S]);
 });
+
+// javac --release 25 -g:none of:
+//   import java.beans.*;import java.util.*;import java.util.concurrent.*;import java.util.concurrent.locks.*;import java.util.stream.*;
+//   public class Q extends RecursiveTask<Integer>{
+//    int a,b;Q(int a,int b){this.a=a;this.b=b;}
+//    protected Integer compute(){if(b-a<3){int s=0;for(int i=a;i<b;i++)s+=i;return s;}Q l=new Q(a,(a+b)/2),r=new Q((a+b)/2,b);l.fork();return r.compute()+l.join();}
+//    public int getId(){return 1;}public void setId(int i){}public boolean isOn(){return true;}public String getURL(){return "";}public void setBad(long l){}public int getBad(){return 1;}public int getAt(int i){return i;}
+//    static String run()throws Exception{
+//     StringBuilder o=new StringBuilder();
+//     for(PropertyDescriptor d:Introspector.getBeanInfo(Q.class,RecursiveTask.class).getPropertyDescriptors())o.append(d.getName()).append(':').append(d.getPropertyType()).append(d.getReadMethod()==null?"-":"r").append(d.getWriteMethod()==null?"-":"w").append(' ');
+//     o.append('|').append(new ForkJoinPool(2).invoke(new Q(0,20))).append(' ').append(new Q(0,5).invoke()).append(ForkJoinTask.getPool());
+//     ForkJoinWorkerThread t=ForkJoinPool.defaultForkJoinWorkerThreadFactory.newThread(ForkJoinPool.commonPool());
+//     o.append(t.isDaemon()).append(t.getPool()==ForkJoinPool.commonPool()).append('|');
+//     Latch l=new Latch(2);o.append(l.tryAcquireSharedNanos(1,5)).append(l.releaseShared(1)).append(l.releaseShared(1)).append(l.releaseShared(1));l.acquireShared(1);
+//     o.append('|').append(Arrays.toString(LongStream.of(3,1,2).sorted().toArray())).append(LongStream.of(3,1,2).average()).append(LongStream.empty().average());
+//     return o.toString();}
+//   }
+//   class Latch extends AbstractQueuedSynchronizer{
+//    Latch(int n){setState(n);}
+//    protected int tryAcquireShared(int a){return getState()==0?1:-1;}
+//    protected boolean tryReleaseShared(int d){int c=getState();return c>0&&compareAndSetState(c,c-1)&&c==1;}
+//   }
+const Q = ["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"];
+
+test("getters and setters, fork and join, a latch of one's own, long streams", () => {
+    for (const c of Q) rt.defineClass(ctx.EaglerJvmTranslator.parseClass(new ctx.Uint8Array(gunzipSync(Buffer.from(c, "base64")))));
+    assert.equal(rt.asJsString(stat("Q", "run()" + S)), "URL:class java.lang.Stringr- at:null-- bad:intr- id:intrw on:booleanr- |190 10nulltruetrue|falsefalsetruefalse|[1, 2, 3]OptionalDouble[2.0]OptionalDouble.empty");
+});
+
+test("management beans, script engines and distinguished names", () => {
+    const M = "javax/management/", ON = M + "ObjectName", srv = stat("java/lang/management/ManagementFactory", `getPlatformMBeanServer()L${M}MBeanServer;`);
+    const os = stat(ON, `getInstance(${S})L${ON};`, "java.lang:type=OperatingSystem"), l = call(srv, `getAttributes(L${ON};[${S})L${M}AttributeList;`, os, api.array("java/lang/String", "ProcessCpuLoad", "Nope"));
+    assert.equal(call(l, "size()I"), 1);
+    assert.equal(thrown(() => call(srv, `getAttribute(L${ON};${S})${O}`, make(`${ON}(${S})V`, "a:type=b"), "x")), M + "InstanceNotFoundException: a:type=b");
+    assert.equal(call(make("javax/script/ScriptEngineManager()V"), `getEngineByName(${S})Ljavax/script/ScriptEngine;`, "js"), null);
+    const n = make(`javax/naming/ldap/LdapName(${S})V`, 'CN=a\\,b+OU=q, O="x,y",C=US');
+    assert.equal(text(call(n, "getRdns()Ljava/util/List;")), "[C=US, O=x\\,y, CN=a\\,b+OU=q]");
+    assert.equal(thrown(() => make(`javax/naming/ldap/LdapName(${S})V`, "foo")), "javax/naming/InvalidNameException: Invalid name: foo");
+});
+
+test("what needs an operating system is refused", () => {
+    const H = "com/sun/net/httpserver/HttpServer";
+    assert.equal(thrown(() => stat(H, `create(Ljava/net/InetSocketAddress;I)L${H};`, make("java/net/InetSocketAddress(I)V", 8080), 0)), "java/net/BindException: Permission denied");
+    assert.match(thrown(() => make("javax/swing/JFrame()V")), /^java\/awt\/HeadlessException/);
+});
+
+test("compact numbers", () => {
+    const N = "java/text/NumberFormat", f = stat(N, `getCompactNumberInstance(Ljava/util/Locale;L${N}$Style;)L${N};`, get("java/util/Locale", "US"), get(N + "$Style", "SHORT"));
+    assert.deepEqual([1234n, 999n, 1500000n, -2500n, 999999n].map(v => call(f, "format(J)" + S, v)), ["1K", "999", "2M", "-2K", "1M"]);
+});
