@@ -13927,6 +13927,8 @@ if(c&&c.parsed&&_IA(c.parsed.innerClasses)){
 for(let i=0;i<c.parsed.innerClasses.length;i++){
 const ic=c.parsed.innerClasses[i];
 if(ic&&ic.inner===n&&ic.outer)return _gco(ic.outer);}}
+// A stand-in has no class file; its name tells.
+else if(c&&!c.parsed&&!this._isPrimitive&&n.charCodeAt(0)!==91&&classKindOf(c,n)===1)return _gco(n.slice(0,n.lastIndexOf("$")));
 return null;},
 "getEnclosingClass()Ljava/lang/Class;"(){
 const c=getCls(this);
