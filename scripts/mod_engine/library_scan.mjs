@@ -593,15 +593,21 @@ function skippedJars() {
 	const m = /const SKIP_JIJ_PATTERNS=\/(.+?)\/i;/.exec(src);
 	return new RegExp(m[1], "i");
 }
-/** What one jar names of the libraries and which library classes it brings. why(id, names): a reason why it never runs, or "". */
+/** What one jar names of the libraries and which library classes it brings. why(id, names): a reason why it never runs, or "".
+    As in the loader, native code in a nested jar counts for the mod that brings it, unless that one is known to do without. */
 export function scanJar(bytes, skip, refs, why) {
 	const out = { defined: new Set(), skipped: new Set(), uses: new Set(), never: "" };
+	let top = "";
 	const jar = (u8, depth, skipped) => {
 		let z;
 		try { z = readZip(u8); } catch { return; }
 		if (why && !out.never) {
-			const id = /"id"\s*:\s*"([^"]+)"/.exec(z.read("fabric.mod.json") || "");
-			out.never = why(depth === 0 && id ? id[1] : "", [...z.entries.keys()]);
+			const json = z.read("fabric.mod.json"), names = [...z.entries.keys()];
+			let id = "";
+			try { id = JSON.parse(json).id || ""; } catch { id = (/"id"\s*:\s*"([^"]+)"/.exec(json || "") || ["", ""])[1]; }
+			if (depth === 0) top = id;
+			out.never = why(top, names);
+			if (!out.never && depth > 0 && id && why(id, names)) return;
 		}
 		for (const name of z.entries.keys()) {
 			if (name.endsWith(".class") && !/^META-INF\/|module-info|package-info/.test(name)) {
