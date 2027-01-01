@@ -87374,7 +87374,7 @@ const call=o.oldCp[u2At(x,ox[i]+1)],isStaticCall=x[ox[i]]===0xB8;
 const asked="("+(isStaticCall?"":"L"+call.owner+";")+call.descriptor.slice(1,call.descriptor.lastIndexOf(")"))+")Z";
 let over=false;
 for(let m=block[0]+1;m<block[1];m++){
-const p=at[m],ask=b[p]===0x99&&p+s2At(b,p+1)===at[j+1]&&b[at[m-1]]>=0xB6&&b[at[m-1]]<=0xB8?cls.cp[u2At(b,at[m-1]+1)]:null;
+const p=at[m],ask=b[p]===0x99&&p+s2At(b,p+1)===at[j+1]&&b[at[m-1] ]>=0xB6&&b[at[m-1]]<=0xB8?cls.cp[u2At(b,at[m-1]+1)]:null;
 if(ask&&ask.owner===cls.name&&ask.name.indexOf("$")>0&&ask.descriptor===asked)over=true;}
 const id=over&&call.descriptor.endsWith(")V")?o.callee(call):null;
 if(id!==null&&args+(isStaticCall?0:1)+parseMethodDescriptor(call.descriptor).paramSlots<=255){
