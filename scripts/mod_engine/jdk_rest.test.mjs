@@ -125,3 +125,14 @@ test("compact numbers", () => {
     const N = "java/text/NumberFormat", f = stat(N, `getCompactNumberInstance(Ljava/util/Locale;L${N}$Style;)L${N};`, get("java/util/Locale", "US"), get(N + "$Style", "SHORT"));
     assert.deepEqual([1234n, 999n, 1500000n, -2500n, 999999n].map(v => call(f, "format(J)" + S, v)), ["1K", "999", "2M", "-2K", "1M"]);
 });
+
+test("images are copied pixel by pixel and scaled", () => {
+    const I = "java/awt/image/BufferedImage", R = "Ljava/awt/image/Raster;", img = () => make(`${I}(III)V`, 3, 2, 2), rgb = (i, x, y) => call(i, "getRGB(II)I", x, y) >>> 0;
+    const a = img(), b = img();
+    for (let y = 0; y < 2; y++) for (let x = 0; x < 3; x++) call(a, "setRGB(III)V", x, y, 0xff000000 | (y * 3 + x + 1) * 0x102030);
+    call(b, `setData(${R})V`, call(a, "getData(Ljava/awt/Rectangle;)" + R, make("java/awt/Rectangle(IIII)V", 1, 0, 2, 1)));
+    assert.deepEqual([0, 1, 2].map(x => rgb(b, x, 0)), [0, 0xff204060, 0xff306090]);
+    assert.equal(rgb(b, 1, 1), 0);
+    const s = call(a, "getScaledInstance(III)Ljava/awt/Image;", 6, 2, 2);
+    assert.deepEqual([0, 1, 2, 5].map(x => rgb(s, x, 0)), [0xff102030, 0xff102030, 0xff204060, 0xff306090]);
+});

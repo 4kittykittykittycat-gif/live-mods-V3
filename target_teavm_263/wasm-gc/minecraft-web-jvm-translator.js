@@ -22367,6 +22367,7 @@ staticMethods:{
 "ofString(Ljava/nio/charset/Charset;)Ljava/net/http/HttpResponse$BodyHandler;"(){return{__cls:"java/net/http/HttpResponse$BodyHandler",_kind:"string"};},
 "ofByteArray()Ljava/net/http/HttpResponse$BodyHandler;"(){return{__cls:"java/net/http/HttpResponse$BodyHandler",_kind:"bytes"};},
 "ofInputStream()Ljava/net/http/HttpResponse$BodyHandler;"(){return{__cls:"java/net/http/HttpResponse$BodyHandler",_kind:"stream"};},
+"ofLines()Ljava/net/http/HttpResponse$BodyHandler;"(){return{__cls:"java/net/http/HttpResponse$BodyHandler",_kind:"lines"};},
 "discarding()Ljava/net/http/HttpResponse$BodyHandler;"(){return{__cls:"java/net/http/HttpResponse$BodyHandler",_kind:"discard"};}}});
 regNew("java/net/http/HttpRequest$BodyPublisher",{isInterface:true});
 regNew("java/net/http/HttpRequest$BodyPublishers",{
@@ -23821,6 +23822,8 @@ regNew(_awtImg+"SinglePixelPackedSampleModel",{superName:_sampleModel,methods:{
 regNew(_awtImg+"ComponentSampleModel",{superName:_sampleModel,methods:{
 "getBandOffsets()[I":_rasterBands,"getScanlineStride()I":_scanline,"getPixelStride()I"(){return this._r._step;}}});
 regNew(_awtImg+"PixelInterleavedSampleModel",{superName:_awtImg+"ComponentSampleModel"});
+// An empty raster whose pixels lie as in r.
+function _rasterLike(r,w,h,p){return _raster(null,r._buffer._type,w,h,r._step*w,r._step,r._bands,p);}
 regNew(_ras,{staticMethods:{
 "createInterleavedRaster(IIIILjava/awt/Point;)Ljava/awt/image/WritableRaster;"(t,w,h,n,p){
 if(n<=0||n>65536)_rasterError();
@@ -23828,8 +23831,12 @@ return _byteRaster(null,t,w,h,n*w,n,Array.from({length:n},(_,i)=>i),p);},
 "createInterleavedRaster(IIIII[ILjava/awt/Point;)Ljava/awt/image/WritableRaster;"(t,w,h,s,d,b,p){return _byteRaster(null,t,w,h,s,d,b,p);},
 "createInterleavedRaster(Ljava/awt/image/DataBuffer;IIII[ILjava/awt/Point;)Ljava/awt/image/WritableRaster;"(buf,w,h,s,d,b,p){return _byteRaster(buf,buf._type,w,h,s,d,b,p);},
 "createPackedRaster(III[ILjava/awt/Point;)Ljava/awt/image/WritableRaster;"(t,w,h,b,p){return _intRaster(null,t,w,h,w,b,p);},
-"createPackedRaster(Ljava/awt/image/DataBuffer;III[ILjava/awt/Point;)Ljava/awt/image/WritableRaster;"(buf,w,h,s,b,p){return _intRaster(buf,buf._type,w,h,s,b,p);}},
+"createPackedRaster(Ljava/awt/image/DataBuffer;III[ILjava/awt/Point;)Ljava/awt/image/WritableRaster;"(buf,w,h,s,b,p){return _intRaster(buf,buf._type,w,h,s,b,p);},
+"createWritableRaster(Ljava/awt/image/SampleModel;Ljava/awt/Point;)Ljava/awt/image/WritableRaster;"(m,p){return _rasterLike(m._r,m._width,m._height,p);},
+"createWritableRaster(Ljava/awt/image/SampleModel;Ljava/awt/image/DataBuffer;Ljava/awt/Point;)Ljava/awt/image/WritableRaster;"(m,buf,p){return _raster(buf,buf._type,m._width,m._height,m._r._stride,m._r._step,m._r._bands,p);}},
 methods:{
+"createCompatibleWritableRaster()Ljava/awt/image/WritableRaster;"(){return _rasterLike(this,this._width,this._height,null);},
+"createCompatibleWritableRaster(II)Ljava/awt/image/WritableRaster;"(w,h){return _rasterLike(this,w,h,null);},
 "getWidth()I"(){return this._width;},
 "getHeight()I"(){return this._height;},
 "getNumBands()I"(){return this._bands.length;},
@@ -24084,6 +24091,7 @@ const g2dMethods={
 "getColor()Ljava/awt/Color;"(){return{__cls:"java/awt/Color",_argb:this._argb===undefined?(0xFF000000|0):(this._argb|0)};},
 "setPaint(Ljava/awt/Paint;)V"(c){if(c&&c._argb!==undefined)this._argb=c._argb|0;},
 "setComposite(Ljava/awt/Composite;)V"(c){this._comp=c;},
+"getComposite()Ljava/awt/Composite;"(){return this._comp||rt.getStatic("java/awt/AlphaComposite","SrcOver","Ljava/awt/AlphaComposite;");},
 "setRenderingHint(Ljava/awt/RenderingHints$Key;Ljava/lang/Object;)V"(k,v){if(!this._hints)this._hints=new Map();if(k!=null)this._hints.set(k,v);},
 "getRenderingHint(Ljava/awt/RenderingHints$Key;)Ljava/lang/Object;"(k){return this._hints&&this._hints.has(k)?this._hints.get(k):null;},
 "translate(II)V"(x,y){const ix=x|0,iy=y|0;this._tx=(this._tx||0)+ix;this._ty=(this._ty||0)+iy;_atMul(_g2dAt(this),1,0,0,1,ix,iy);},
@@ -24304,6 +24312,41 @@ return makeBufferedImage(w,h,this._type,null,_childRaster.call(this._raster,x,y,
 const dest=makeBufferedImage(this._width,this._height,this._type)._raster;
 _pasteRaster.call(dest,0,0,this._raster);
 return dest;},
+"getData(Ljava/awt/Rectangle;)Ljava/awt/image/Raster;"(r){
+const x=_iv(r,"getX","()D",_EA)|0,y=_iv(r,"getY","()D",_EA)|0,w=_iv(r,"getWidth","()D",_EA)|0,h=_iv(r,"getHeight","()D",_EA)|0;
+const src=_childRaster.call(this._raster,x,y,w,h,x,y,null),dest=makeBufferedImage(w,h,this._type)._raster;
+dest._x=x;dest._y=y;
+_pasteRaster.call(dest,0,0,src);
+return dest;},
+// Only what lies on both is copied, each at its own coordinates.
+"setData(Ljava/awt/image/Raster;)V"(r){if(!r)throw _mEx(_NPE);_pasteRaster.call(this._raster,0,0,r);},
+"copyData(Ljava/awt/image/WritableRaster;)Ljava/awt/image/WritableRaster;"(dest){
+if(!dest)return _iv(this,"getData","()Ljava/awt/image/Raster;",_EA);
+_pasteRaster.call(dest,0,0,this._raster);
+return dest;},
+"<init>(Ljava/awt/image/ColorModel;Ljava/awt/image/WritableRaster;ZLjava/util/Hashtable;)V"(model,raster,pre){
+const t=model._type;
+if(t===undefined||raster._bands.length!==(t>7?4:_imageAlpha(t)?4:3))throw _mEx(_IAE,"Raster "+_js(_iv(raster,"toString",_DS,_EA))+" is incompatible with ColorModel "+_js(_iv(model,"toString",_DS,_EA)));
+if(raster._x||raster._y)throw _mEx(_IAE,"Raster "+_js(_iv(raster,"toString",_DS,_EA))+" has minX or minY not equal to zero: "+raster._x+" "+raster._y);
+// The flag says what the pixels are, the model follows it.
+_initImage(this,raster._width,raster._height,_imageAlpha(t)?({2:[2,3],3:[2,3],6:[6,7],7:[6,7]})[t][pre?1:0]:t,null,raster);},
+"getTransparency()I"(){return _imageAlpha(this._type)?3:1;},
+"getScaledInstance(III)Ljava/awt/Image;"(w,h,hints){
+if(w===0||h===0)throw _mEx(_IAE,"Width ("+w+") and height ("+h+") must be non-zero");
+const W=this._width,H=this._height;
+if(w<0&&h<0){w=W;h=H;}else if(w<0)w=Math.max(1,Math.trunc(W*h/H));else if(h<0)h=Math.max(1,Math.trunc(H*w/W));
+const out=makeBufferedImage(w,h,2),smooth=(hints&20)!==0;
+for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+if(!smooth){_writeArgb(out,x,y,_readArgb(this,Math.trunc(x*W/w),Math.trunc(y*H/h)));continue;}
+// The mean of the source under the pixel, weighted by alpha.
+const x0=x*W/w,x1=(x+1)*W/w,y0=y*H/h,y1=(y+1)*H/h;
+let a=0,r=0,g=0,b=0;
+for(let j=Math.floor(y0);j<Math.ceil(y1)&&j<H;j++)for(let i=Math.floor(x0);i<Math.ceil(x1)&&i<W;i++){
+const k=(Math.min(x1,i+1)-Math.max(x0,i))*(Math.min(y1,j+1)-Math.max(y0,j)),v=_readArgb(this,i,j),q=k*(v>>>24);
+a+=q;r+=q*(v>>>16&255);g+=q*(v>>>8&255);b+=q*(v&255);}
+const all=(x1-x0)*(y1-y0);
+_writeArgb(out,x,y,a?Math.round(a/all)<<24|Math.round(r/a)<<16|Math.round(g/a)<<8|Math.round(b/a):0);}
+return out;},
 "createGraphics()Ljava/awt/Graphics2D;"(){return{__cls:"java/awt/Graphics2D",_img:this,_argb:0xFF000000|0,_tx:0,_ty:0,_sx:1,_sy:1};},
 "getGraphics()Ljava/awt/Graphics;"(){return{__cls:"java/awt/Graphics2D",_img:this,_argb:0xFF000000|0,_tx:0,_ty:0,_sx:1,_sy:1};},
 "flush()V":_NOOP}});
@@ -78597,6 +78640,9 @@ const sig="firePropertyChange("+LS,box={I:"Integer",Z:"Boolean"},pcs={["<init>("
 for(const d in box)pcs[sig+d+d+")V"]=function(n,a,b){const c=v=>is(JL+box[d],"valueOf","("+d+")Ljava/lang/"+box[d]+";",[v]);iv(this,"firePropertyChange","("+LS+LO+LO+")V",[n,c(a),c(b)]);};
 own(PCS,{interfaces:[JI+"Serializable"],methods:pcs});
 });
+for(const[c,d]of[["Long","J"],["Double","D"]]){const N=JUC+"atomic/"+c+"Accumulator",OP=JU+"function/"+c+"BinaryOperator",to={intValue:"I",longValue:"J",floatValue:"F",doubleValue:"D"},val=function(){return this._v;},own1=()=>c.toLowerCase()+"Value()"+d;
+lazy([N],()=>own(N,{superName:JL+"Number",methods:{["<init>(L"+OP+";"+d+")V"](f,v){this._f=need(f);this._v=this._id=v;},["accumulate("+d+")V"](x){this._v=ii(this._f,OP,"applyAs"+c,"("+d+d+")"+d,[this._v,x]);},["get()"+d]:val,"reset()V"(){this._v=this._id;},["getThenReset()"+d](){const v=this._v;this._v=this._id;return v;},
+["toString()"+LS](){return is(JL+c,"toString","("+d+")"+LS,[this._v]);},...Object.fromEntries(Object.entries(to).map(([n,r])=>[n+"()"+r,function(){return n+"()"+r===own1()?this._v:iv(is(JL+c,"valueOf","("+d+")L"+JL+c+";",[this._v]),n,"()"+r);}]))}}));}
 // ---- java.util.stream: numbers in order, their mean, and collecting them
 for(const[c,d,w,cmp]of[["Long","J","ObjLongConsumer",(a,b)=>a<b?-1:a>b?1:0],["Double","D","ObjDoubleConsumer",null]]){const S=JU+"stream/"+c+"Stream",L="L"+S+";",arr=s=>iv(s,"toArray","()["+d);
 more(S,{methods:{["sorted()"+L](){const a=arr(this);is(JU+"Arrays","sort","(["+d+")V",[a]);return is(S,"of","(["+d+")"+L,[a]);},
