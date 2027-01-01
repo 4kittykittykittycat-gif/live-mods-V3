@@ -7842,6 +7842,9 @@ function installGamepads(ctx){
 	const SDL = P + "ffm/SdlFfm", sdl = {__cls: SDL}, create = () => sdl;
 	rt.registerNativeClass(SDL, {engine: true, overrideMod: true, methods,
 		interfaces: ["Sdl", "SdlInit", "SdlError", "SdlVersion", "SdlPlatform", "SdlHints", "SdlProperties", "SdlEvents", "SdlJoystick", "SdlGamepad", "SdlAudio", "SdlIoStream", "SdlStdinc", "SdlGuidApi", "SdlTimer"].map(n => P + n)});
+	// Steam's library on a computer without Steam: it loads and says that Steam is not running.
+	rt.registerNativeClass("dev/isxander/steam/ffm/SteamApiFfm", {engine: true, overrideMod: true, interfaces: ["dev/isxander/steam/SteamApi"],
+		methods: {"<init>()V"() {}, "SteamAPI_IsSteamRunning()Z": () => 0}});
 	rt.registerNativeClass(P + "ffm/SdlFfmLoader", {engine: true, overrideMod: true, interfaces: [P + "SdlLoader"],
 		methods: {"<init>()V"() {}, ["name()" + LS]: () => "ffm", ["create()" + D("Sdl")]: create, ["create(Ljava/nio/file/Path;)" + D("Sdl")]: create}});
 }
