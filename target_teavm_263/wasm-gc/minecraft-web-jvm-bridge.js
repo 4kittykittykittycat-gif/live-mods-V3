@@ -9839,11 +9839,20 @@ function installOpenAL(ctx){
 		const getString = alc["alcGetString(JI)Ljava/lang/String;"];
 		alc["alcGetString(JI)Ljava/lang/String;"] = (d,p) => p === 0x310 || p === 0x311 ? voice.captureNames()[0] :
 			!isDevice(toNum(d)) ? getString(d, p) : p === 0x1006 ? "ALC_EXT_CAPTURE ALC_ENUMERATION_EXT ALC_ENUMERATE_ALL_EXT ALC_EXT_thread_local_context" : "WebAudio";
-		const deviceInt = (d,p) => p === 0x312 ? voice.available(toNum(d)) : p === 0x313 ? 1 : p === 0x1000 || p === 0x1001 ? 1 : p === 0x1007 ? 48000 : 0;
+		// The context a mod makes current is so for its thread: the game keeps its own.
+		const mainCurrent = alc["alcMakeContextCurrent(J)Z"];
+		alc["alcMakeContextCurrent(J)Z"] = c => {
+			const id = toNum(c);
+			if (id && voice.context(id)) { threadCtx.set(thread(), id); return true; }
+			if (!id && threadCtx.has(thread())) { threadCtx.delete(thread()); return true; }
+			return mainCurrent(c);
+		};
+		const attributes = () => [0x1007, 48000, 0x1010, voice.sourceLimit - 1, 0x1011, 1, 0];
+		const deviceInt = (d,p) => p === 0x1002 ? attributes().length : p === 0x1010 ? voice.sourceLimit - 1 : p === 0x1011 ? 1 : p === 0x312 ? voice.available(toNum(d)) : p === 0x313 ? 1 : p === 0x1000 || p === 0x1001 ? 1 : p === 0x1007 ? 48000 : 0;
 		over("alcGetInteger(JI)I", isDevice, deviceInt);
 		for (const desc of ints) {
 			over("alcCreateContext(J" + desc + ")J", voice.hasDevice, d => makeLong(ctx, voice.newContext(toNum(d))));
-			over("alcGetIntegerv(JI" + desc + ")V", isDevice, (d,p,v) => output(v, [deviceInt(d,p)]));
+			over("alcGetIntegerv(JI" + desc + ")V", isDevice, (d,p,v) => output(v, p === 0x1003 ? attributes().slice(0, remaining(v)) : [deviceInt(d,p)]));
 		}
 		alc["alcCaptureStart(J)V"] = d => voice.startCapture(toNum(d));
 		alc["alcCaptureStop(J)V"] = d => voice.stopCapture(toNum(d));

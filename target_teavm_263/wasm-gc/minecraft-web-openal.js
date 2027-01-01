@@ -1020,7 +1020,7 @@ root.WebcraftOpenAL = {
 		for (const line of String(text).split(/\r?\n/)) {
 			const l = line.replace(/#.*/, "").trim(), head = /^\[(.*)\]$/.exec(l), v = /^sources\s*=\s*(\d+)$/.exec(l);
 			if (head) section = head[1].trim().toLowerCase();
-			else if (v && (section === "" || section === "general") && +v[1] > 0) load().setSources(+v[1]);
+			else if (v && (section === "" || section === "general") && +v[1] > 1) { load().setSources(+v[1]); if (root.WebcraftVoiceAudio) root.WebcraftVoiceAudio.sourceLimit = +v[1]; }
 		}
 	},
 	openDevice(name) {
@@ -1239,7 +1239,7 @@ function createContext() {
 		},
 		bufferType: (format) => (FORMATS[format] || [0, ""])[1],
 		genSource() {
-			if (sources.size >= 256) return fail(A.INVALID_VALUE);
+			if (sources.size >= root.WebcraftVoiceAudio.sourceLimit) return fail(A.INVALID_VALUE);
 			const id = nextId++;
 			sources.set(id, {id, state: A.INITIAL, queue: [], done: 0, head: 0, gain: 1, minGain: 0, maxGain: 1, pitch: 1, looping: 0, relative: 0,
 				pos: [0, 0, 0], ref: 1, max: 3.4028235e38, roll: 1, model: 0xd002, dir: [0, 0, 0], inner: 360, outer: 360, outerGain: 0, out: null, pan: null, fixed: 0, fed: false, dry: 0});
@@ -1429,6 +1429,7 @@ function openCapture(name, rate, format, size) {
 
 root.WebcraftVoiceAudio = {
 	get micState() { return micState; },
+	sourceLimit: 256,
 	attenuation, createContext, FORMATS,
 	alcError() { const e = alcError; alcError = 0; return e; },
 	openDevice() { const id = nextHandle++; devices.add(id); return id; },

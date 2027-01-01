@@ -7493,7 +7493,7 @@ return md._whole!==undefined&&md._whole.ok;}
 /** Which classes have a method of a name, and which names wait in the JDK. Grows with the classes. */
 function waitIndex(rt){
 let ix=rt._waitIndex;
-if(ix===undefined)ix=rt._waitIndex={version:0,classes:0,natives:0,impls:new Map(),waits:new Set(),asked:new Set(),seen:new WeakSet(),lambdas:rt._lambdaIfaces||new Set(),left:0};
+if(ix===undefined)ix=rt._waitIndex={version:0,classes:0,natives:0,impls:new Map(),related:new Map(),waits:new Set(),asked:new Set(),seen:new WeakSet(),lambdas:rt._lambdaIfaces||new Set(),left:0};
 rt._lambdaIfaces=ix.lambdas;
 if(ix.classes!==rt.definedClasses.size){
 ix.classes=rt.definedClasses.size;
@@ -7561,16 +7561,24 @@ continue;}
 if(to.isInterface){
 for(const n of ix.lambdas)if(n===to.name||rt._isAssignableFrom(n,to.name))return false;}
 ix.asked.add(k);
-const impls=ix.impls.get(k);
-if(impls===undefined)continue;
+// Only those a call through this class can get to: half of all classes have a toString().
+const impls=implsOf(rt,ix,to,k);
 if(impls.length>24)return false;
 for(const c of impls){
-if(!to.isInterface&&!rt._isAssignableFrom(c.name,to.name)&&!rt._isAssignableFrom(to.name,c.name))continue;
 const ok=endsSoon(rt,ix,c,c.methodDefs[k]);
 if(ok===null)return later();
 if(!ok)return false;}}
 md._whole={at:ix.version,ok:true};
 return true;}
+function implsOf(rt,ix,to,k){
+const all=ix.impls.get(k);
+if(all===undefined)return _EA;
+if(to.isInterface)return all;
+const key=to.name+"."+k,had=ix.related.get(key);
+if(had!==undefined&&had.of===all.length)return had.l;
+const l=all.filter(c=>rt._isAssignableFrom(c.name,to.name)||rt._isAssignableFrom(to.name,c.name));
+ix.related.set(key,{of:all.length,l});
+return l;}
 /** Some class of the JDK has a method of this name that waits: does a call through this class get there? */
 function mayWait(rt,c,k){
 for(;c&&c.name!==_OBJ;c=c.superName?rt._resolveClassNoInit(c.superName):null){
@@ -82439,7 +82447,15 @@ return bufferIn(E.x_bufferView(d,1),orderOf(b));}
 function bufferReadOnly(b){return bufferIn(E.x_bufferView(b.__e,2),orderOf(b));}
 function bufferAs(b,kind){return bufferIn(E.x_bufferView(b.__e,kind+2),b._le);}
 /** A direct buffer, or null while there is no engine. */
-function newBuffer(kind,n,le){return E===null?null:bufferIn(E.x_newBuffer(kind|16|(le?32:0),n),kind===0?null:le);}
+function newBuffer(kind,n,le){
+if(E===null)return null;
+const one=[1,2,2,4,8,4,8][kind],whole=Math.ceil(n*one/8)*8/one;
+const b=bufferIn(E.x_newBuffer(kind|16|(le?32:0),whole),kind===0?null:le);
+if(whole===n)return b;
+// The engine's memory is handed out without gaps, and its arrays of doubles need their place at a multiple of eight.
+const p=bufferPart(b,0,n);
+if(kind===0)p._le=le;
+return p;}
 // A buffer JavaScript has in an array gets a twin in the engine's memory. Content, position, limit and order go there
 // when it crosses and come back after the call.
 function bufferOut(v){
@@ -82929,9 +82945,13 @@ let stubs=0;
 function argCode(d,last,access){
 if(d.charCodeAt(0)===91)return last&&(access&0x80)!==0?"v":"a";
 if(BUFFER_TYPES.has(d))return"b";
-return ENGINE_COLLECT[d.slice(1,-1)]!==undefined?"x":"o";}
+const t=d.slice(1,-1);
+return ENGINE_COLLECT[t]!==undefined||ownOnly(t)?"x":"o";}
 function exactOut(type){
 const kind=ENGINE_COLLECT[type];
+if(kind===undefined)return function(v){
+if(v.__only===true)settle(v,type);
+return ref(v);};
 return function(v){
 // Something the engine gave out is of its own class already.
 if(v.__e!==undefined&&peerOf.get(v)===undefined)return v.__e;
@@ -85439,7 +85459,7 @@ switch(kind){
 case"L":{
 if(desc.charCodeAt(0)===91){const h=hintOf(desc);return function(v){return v==null?null:arrayOut(v,h);};}
 const t=desc.slice(1,-1);
-if(ENGINE_COLLECT[t]!==undefined){const x=exactOut(t);return function(v){return v==null?null:x(v);};}
+if(ENGINE_COLLECT[t]!==undefined||ownOnly(t)){const x=exactOut(t);return function(v){return v==null?null:x(v);};}
 return ref;}
 case"S":return str;
 case"J":return big;
@@ -85697,6 +85717,35 @@ o.__e=f(lo,o,peer.ref);
 }else o.__e=f(lo,o,null);
 return o;};}
 const ONLY_BELOW="it/unimi/dsi/fastutil/";
+/** Whether the engine takes only its own objects for this type: a fastutil class rather than an interface. */
+function ownOnly(t){
+const ci=t.startsWith(ONLY_BELOW)?classNo.get(t):undefined;
+return ci!==undefined&&(CL[ci][2]&0x200)===0;}
+/** A mod's object of a class below a fastutil one lives here. Where the engine wants that very class (a field of
+    type Object2IntOpenHashMap), its state moves into an engine object of it and both sides work on that one. The engine
+    calls the methods of fastutil's class there, not what the mod's class puts in their place. */
+function settle(v,type){
+const c=rt._resolveClassNoInit(rt._getClassName(v));
+if(!c||c.isNative)return;
+const base=baseOf(c),n=base===undefined?undefined:allocNo.get(base._eng);
+if(n===undefined||!rt._isAssignableFrom(base.name,type))return;
+const e=E["a_"+(n>>8)](n&255,v,null),o=new(ctorOf(base))(null),all=[];
+o.__e=e;
+for(let u=base,d=0;u&&u._eng!==undefined&&d<64;d++){
+const p=protoOf(u);
+for(const k of Object.getOwnPropertyNames(p)){
+const a=Object.getOwnPropertyDescriptor(p,k);
+if(!a||!a.set||k==="__fields"||k==="__proto__")continue;
+const x=v[k];
+// Not its cached views (keySet() and the like): those live here and read it from here; the engine makes its own.
+if(x!==undefined&&!(x!==null&&x.__only===true))a.set.call(o,x);
+all.push([k,a]);}
+u=u.superName?rt._resolveClassNoInit(u.superName):null;}
+v.__only=false;
+v.__e=e;
+v.__ev=undefined;
+peerOf.delete(v);
+for(const[k,a]of all)Object.defineProperty(v,k,{get:a.get,set:a.set,configurable:true,enumerable:false});}
 /** Whether a class is declared inside one whose methods run here for objects that live here. */
 function nestedBelow(c){
 const i=c.name.lastIndexOf("$");
@@ -90882,8 +90931,38 @@ let t=tweaks.get(p[1]);
 if(t===undefined)tweaks.set(p[1],t=[]);
 const n=p.slice(2).join(" ").replace(/<.*$/,"");
 if(t.indexOf(n)<0)t.push(n);}}
+/** The game's skin manager asks its session service for two things that need no account: the "textures" property of a
+    profile, and what such a property holds (nothing, offline). Mods do not get that service, and the manager's own
+    code runs here once a mod changed it, so it asks these two of this class instead, which knows no account. */
+const TEXTURES="webcraft/engine/Textures",AUTHLIB="com/mojang/authlib/";
+function publicTextures(parsed){
+const cp=parsed.cp,S="net/minecraft/server/Services",P="L"+AUTHLIB+"properties/Property;",T=AUTHLIB+"minecraft/MinecraftProfileTextures";
+const at=new Map();
+for(const m of parsed.methods){
+const b=m.code&&m.code.bytes;
+if(!b)continue;
+for(let i=0;i+9<=b.length;i++){
+// services.sessionService().x(one local)
+if(b[i]!==182||b[i+3]<42||b[i+3]>45||b[i+4]!==185||b[i+7]!==2||b[i+8]!==0)continue;
+const a=cp[b[i+1]<<8|b[i+2]],c=cp[b[i+5]<<8|b[i+6]];
+if(!a||a.owner!==S||a.name!=="sessionService"||!c||c.owner!==AUTHLIB+"minecraft/SessionService"||c.name!=="getPackedTextures"&&c.name!=="unpackTextures")continue;
+let n=at.get(c.name);
+if(n===undefined){
+n=cp.length;
+cp.push({tag:10,owner:TEXTURES,name:c.name,descriptor:"(L"+S+";"+c.descriptor.slice(1)});
+at.set(c.name,n);}
+b[i]=b[i+1]=b[i+2]=0;
+b[i+4]=184;b[i+5]=n>>8;b[i+6]=n&255;b[i+7]=b[i+8]=0;}}
+if(at.size===0||rt.nativeClasses.has(TEXTURES))return;
+rt.registerNativeClass(TEXTURES,{engine:true,staticMethods:{
+["getPackedTextures(L"+S+";L"+AUTHLIB+"GameProfile;)"+P](services,profile){
+const all=rt.invokeVirtual(rt.invokeVirtual(profile,"properties","()L"+AUTHLIB+"properties/PropertyMap;",[]),"get","(Ljava/lang/Object;)Ljava/util/Collection;",["textures"]);
+const it=rt.invokeInterface(all,"java/util/Collection","iterator","()Ljava/util/Iterator;",[]);
+return rt.invokeInterface(it,"java/util/Iterator","hasNext","()Z",[])?rt.invokeInterface(it,"java/util/Iterator","next","()Ljava/lang/Object;",[]):null;},
+["unpackTextures(L"+S+";"+P+")L"+T+";"](){return rt.getStatic(T,"EMPTY","L"+T+";");}}});}
 /** Adds to a parsed class what class tweakers asked for, and takes out what a mod marked for the other side. */
 function tweakClass(parsed){
+if(parsed.name.startsWith("net/minecraft/client/resources/SkinManager"))publicTextures(parsed);
 const t=tweaks.get(parsed.name);
 if(t!==undefined)for(let i=0;i<t.length;i++)if(parsed.interfaces.indexOf(t[i])<0)parsed.interfaces.push(t[i]);
 if(!classOwner.has(parsed.name))return;
