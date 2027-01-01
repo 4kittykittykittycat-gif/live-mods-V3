@@ -43,7 +43,7 @@ registry_sync renderer_compat_and_url routes runtime_events runtime_proof scenar
 settings_trial shader_pacing shaping shared_save signals slabs smithing spawn_control
 spin_yield_and_map_perf spr_audio_burst starter station_activity station_evidence station_heat station_hotbar station_service
 stations statue stonecutting storage storage_evidence superflat surface_frame
-template_evidence terminal throwable_trace translation_scan translator_data
+template_evidence terminal thread_turns throwable_trace translation_scan translator_data
 translator_text travel unsupported_mods uses vein virtual_paths workbench worker_boot worker_boot_diagnostics worker_entry
 worker_threads workshop world_evidence worldedit
 """.split()
