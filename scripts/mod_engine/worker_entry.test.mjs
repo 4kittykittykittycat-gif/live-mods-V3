@@ -493,3 +493,12 @@ test("unrelated warnings, wrong catch ranges, incorrect locals and non-pack erro
         assert.equal(f.handlers.size,1);
     }
 });
+
+test("code at the very start of main runs before the entrypoints",()=>{
+    const f=fixture();
+    f.bytes.set([1,0xb8,0,2,0xb8,0,1]); // the first handler, then the bootstrap
+    f.mixins.launcher=[key,key,"+2=2+16=3"];
+    f.run(()=>f.seen.push("register"));
+    assert.deepEqual(f.seen,["first","register","second","last"]);
+    assert.equal(f.hooks.left.length,0);
+});

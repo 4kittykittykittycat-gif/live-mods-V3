@@ -7045,6 +7045,7 @@ const msOf=function(n,unit){return Number(rt.invokeVirtual(need(unit),"toMillis"
 rt._settleFuture=function(f,v,e){
 put(f,e==null?v:null,e==null?null:rt.wrapException(e));
 post(f);};
+rt._blockUntil=blockUntil;
 /** Waits for f, for ms or without end (ms<0); whether it has a result then. */
 const wait=function(f,ms){
 if(isDone(f))return true;
@@ -7415,6 +7416,34 @@ const fn=found&&found.fn,md=fn&&fn.__isCompiled?fn.__methodDef:null;
 return md&&md.code&&!(md._weaves&&md._weaves.length)?makeBgFrame(fn.__clsObj,md,all):null;}
 /** Marks natives that hand the thread over when they are called in a background thread. */
 function waiting(fn){fn.__waits=true;return fn;}
+const CALCULATES=/^java\/(?:lang\/(?:Math|StrictMath|Short|Byte|Integer|Long|Float|Double|Character|Boolean)|nio\/\w*Buffer)$/;
+/** Whether a method only calculates: with its arguments and plain fields of its class, without locks and without calls but
+    to others like it. It can never have to hand the thread over, so a background thread runs it compiled. A volatile
+    field may be what a loop waits for; others Java keeps in registers too. Audio mods spend nearly all their time in
+    such loops over samples. Null: not known before a class it uses is initialized. */
+function onlyCalculates(rt,cls,md){
+if(md._calculates!==undefined)return md._calculates;
+md._calculates=false; // for one that calls itself
+if((md.accessFlags&0x0020)!==0||!md.code||md.name[0]==="<"||md._weaves&&md._weaves.length||!cls.parsed)return false;
+const cp=cls.cp;
+for(const insn of decodeCodeForBg(md.code,cp).insns){
+const op=insn.op;
+if(op===0xBA||op===0xC2||op===0xC3)return false;
+if(op<0xB2||op>0xB9)continue;
+const ref=cp[insn.idx];
+if(op<0xB6){
+const f=ref.owner===cls.name?cls.parsed.fields.find(x=>x.name===ref.name&&x.descriptor===ref.descriptor):null;
+if(!f||(f.accessFlags&0x0040)!==0)return false;
+continue;}
+if(CALCULATES.test(ref.owner)||op===0xB7&&/^java\/lang\/\w*(?:Exception|Error)$/.test(ref.owner))continue;
+const to=ref.owner===cls.name?cls:op===0xB8?rt._resolveClassNoInit(ref.owner):null;
+if(to===null||op!==0xB7&&op!==0xB8||to._eng!==undefined)return false;
+const own=to.methodDefs&&to.methodDefs[ref.name+ref.descriptor];
+if(!own)return false;
+const its=to===cls||to.initState===2?onlyCalculates(rt,to,own):null;
+if(its===null)md._calculates=undefined;
+if(!its)return its;}
+return md._calculates=true;}
 function stepBgFiber(rt,fiber,maxOps,deadlineMs){
 if(fiber.done||fiber.frames.length===0){
 bgFinishFiber(rt,fiber);
@@ -7791,7 +7820,7 @@ if(frame.idx===preIdx)frame.idx++;
 bgPushRet(S,pd.ret,directResult);
 break;}
 const targetFn=found.fn;
-if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
+if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!onlyCalculates(rt,targetFn.__clsObj,targetFn.__methodDef)&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
 frame.idx++;
 const callA=isStatic?args:(args.length===0?[recv]:[recv].concat(args));
 fiber.frames.push(makeBgFrame(targetFn.__clsObj,targetFn.__methodDef,callA));
@@ -13927,6 +13956,8 @@ if(c&&c.parsed&&_IA(c.parsed.innerClasses)){
 for(let i=0;i<c.parsed.innerClasses.length;i++){
 const ic=c.parsed.innerClasses[i];
 if(ic&&ic.inner===n&&ic.outer)return _gco(ic.outer);}}
+// A stand-in has no class file; its name tells.
+else if(c&&!c.parsed&&!this._isPrimitive&&n.charCodeAt(0)!==91&&classKindOf(c,n)===1)return _gco(n.slice(0,n.lastIndexOf("$")));
 return null;},
 "getEnclosingClass()Ljava/lang/Class;"(){
 const c=getCls(this);
@@ -16626,10 +16657,9 @@ const w=f._latchWait&&f._latchWait.l===l?f._latchWait:(f._latchWait={l,end}),lef
 if(left<=0){f._latchWait=null;return 0;}
 suspendLock(f,l,Number.isFinite(left)?left:0);}
 if(!f&&!rt._bgSteppingFromMain){
-const stop=bgNowMs()+(IS_HEADLESS_JS?5000:200);
-rt._bgSteppingFromMain=true;
-try{while(l._count>0&&rt._bgVirtualNowMs<end&&bgNowMs()<stop&&rt.hasBackgroundWork())rt.stepBackgroundThreads(Math.min(25,Math.max(1,end-rt._bgVirtualNowMs)));}
-finally{rt._bgSteppingFromMain=false;}}
+// Threads and timed tasks go on meanwhile.
+const now=()=>Date.now()+(rt._sleepOffsetMs||0),until=now()+(ms===undefined?Infinity:ms);
+rt._blockUntil(()=>l._count<=0||now()>=until,IS_HEADLESS_JS?5000:200);}
 if(l._count<=0)return 1;
 if(ms!==undefined&&rt._bgVirtualNowMs<end)rt._advanceSleepClock(end-rt._bgVirtualNowMs);
 return 0;};
@@ -27988,13 +28018,61 @@ staticMethods:{
 "getInstance(Ljava/lang/String;)Ljava/security/KeyFactory;"(alg){return{__cls:"java/security/KeyFactory",_alg:_js(alg)||"RSA"};},
 "getInstance(Ljava/lang/String;Ljava/lang/String;)Ljava/security/KeyFactory;"(alg){return{__cls:"java/security/KeyFactory",_alg:_js(alg)||"RSA"};}}});
 const _cx="javax/crypto/",_cj=function(a,b){const o=new Uint8Array(a.length+b.length);o.set(a);o.set(b,a.length);return o;};
+// RSA as the JDK has it: the whole message at doFinal, with PKCS #1 v1.5 padding unless NoPadding is asked for.
+const _rsaKey=function(key){
+const der=u8FromJava(key._encoded||_iv(key,"getEncoded","()[B",_EA)),hidden=rt.isInstanceOf(key,"java/security/PrivateKey");
+const at=function(p){
+let n=der[p+1],q=p+2;
+if(n>127){let k=n&127;n=0;while(k-->0)n=n*256+der[q++];}
+return{tag:der[p],from:q,to:q+n};};
+const number=function(t){let h="0x0";for(let i=t.from;i<t.to;i++)h+=der[i].toString(16).padStart(2,"0");return BigInt(h);};
+// X.509: {algorithm, bits{n, e}}. PKCS #8: {version, algorithm, bytes{version, n, e, d, ...}}.
+let t=at(at(at(0).from).to);
+if(hidden)t=at(t.to);
+t=at(at(t.from+(hidden?0:1)).from);
+if(hidden)t=at(t.to);
+const n=number(t),e=at(t.to);
+return{n,x:number(hidden?at(e.to):e),hidden,size:Math.ceil(n.toString(16).length/2)};};
+const _rsaFinal=function(self,src){
+if(!self._rsa)throw _mEx(_ISE,"Cipher not initialized");
+const bad=function(m){return _mEx(_cx+"BadPaddingException",m);},k=self._rsa,enc=self._mode===1,most=k.size-(enc&&self._pad?11:0);
+if(src.length)self._cb.push(Uint8Array.from(src));
+let d=_cipherAll(self);
+self._cb=[];
+if(d.length>most)throw _mEx(_cx+"IllegalBlockSizeException","Data must not be longer than "+most+" bytes");
+if(enc&&self._pad){
+const b=new Uint8Array(k.size),end=k.size-d.length-1;
+b[1]=k.hidden?1:2;
+for(let i=2;i<end;i++){b[i]=255;if(!k.hidden)do globalThis.crypto.getRandomValues(b.subarray(i,i+1));while(b[i]===0);}
+b.set(d,end+1);
+d=b;}
+let v=0n,x=k.x,r=1n;
+for(const b of d)v=v<<8n|BigInt(b);
+if(v>=k.n)throw bad("Message is larger than modulus");
+for(;x>0n;x>>=1n){if(x&1n)r=r*v%k.n;v=v*v%k.n;}
+let o=new Uint8Array(k.size);
+for(let i=k.size-1;i>=0;i--){o[i]=Number(r&255n);r>>=8n;}
+if(!enc&&self._pad){
+const end=o.indexOf(0,2);
+let fits=o[0]===0&&o[1]===(k.hidden?2:1)&&end>=10;
+for(let i=2;fits&&!k.hidden&&i<end;i++)fits=o[i]===255;
+if(!fits)throw bad("Padding error in "+(k.hidden?"decryption":"verification"));
+o=o.subarray(end+1);}
+return toJavaBytes(o);};
 const _cipherOf=function(alg){
+const rsa=/^RSA(?:\/ECB\/(PKCS1|No)Padding)?$/i.exec(_js(alg)||"");
+if(rsa)return{__cls:_cx+"Cipher",_alg:_js(alg),_cm:"RSA",_pad:!rsa[1]||rsa[1].toLowerCase()!=="no",_mode:0,_rsa:null,_cb:[],_aad:[]};
 const name=_js(alg)||"",p=name.toUpperCase().split("/"),mode=p[1]||"ECB",pad=p[2]||"PKCS5PADDING";
 if(!/^AES(_(128|192|256))?$/.test(p[0])||!/^(ECB|CBC|CTR|GCM|CFB8)$/.test(mode))throw _mEx("java/security/NoSuchAlgorithmException","Cannot find any provider supporting "+name);
 if(!/^(NOPADDING|PKCS5PADDING)$/.test(pad)||(mode==="GCM"&&pad!=="NOPADDING"&&p.length>2))throw _mEx(_cx+"NoSuchPaddingException","Padding "+p[2]+" unknown.");
 return{__cls:_cx+"Cipher",_alg:name,_cm:mode,_pad:pad==="PKCS5PADDING"&&mode!=="GCM"&&mode!=="CTR"&&mode!=="CFB8",_mode:0,_ks:null,_cb:[],_aad:[]};};
 const _cipherInit=function(self,mode,key,spec){
 if(mode!==1&&mode!==2)throw _mEx("java/lang/UnsupportedOperationException","Cipher mode "+mode);
+if(self._cm==="RSA"){
+const a=key?String(_iv(key,"getAlgorithm","()Ljava/lang/String;",_EA)):"";
+if(a!=="RSA")throw _mEx("java/security/InvalidKeyException",key?"java.security.ProviderException: Unsupported algorithm "+a:"No installed provider supports this key: (null)");
+self._rsa=_rsaKey(key);self._mode=mode;self._cb=[];
+return;}
 const kb=key?u8FromJava(key._encoded||_iv(key,"getEncoded","()[B",_EA)):null;
 if(!kb||(kb.length!==16&&kb.length!==24&&kb.length!==32))throw _mEx("java/security/InvalidKeyException","Invalid AES key length: "+(kb?kb.length:0)+" bytes");
 self._mode=mode;self._ks=aesCore.expand(kb);self._cb=[];self._aad=[];self._tag=16;
@@ -28009,6 +28087,7 @@ const _cipherReady=function(self){if(!self._ks)throw _mEx(_ISE,"Cipher not initi
 const _cipherAll=function(self){let n=0;for(const b of self._cb)n+=b.length;const o=new Uint8Array(n);n=0;for(const b of self._cb){o.set(b,n);n+=b.length;}return o;};
 // Streams without blocks answer update at once; the others keep what they get until doFinal.
 const _cipherUpdate=function(self,src){
+if(self._cm==="RSA"&&self._rsa){self._cb.push(Uint8Array.from(src));return toJavaBytes(new Uint8Array(0));}
 _cipherReady(self);
 if(self._cm==="CTR"||self._cm==="CFB8"){
 const st=self._stream||(self._stream={iv:Uint8Array.from(self._ivb),used:0});
@@ -28024,6 +28103,7 @@ return toJavaBytes(o);}
 self._cb.push(Uint8Array.from(src));
 return null;};
 const _cipherFinal=function(self,src){
+if(self._cm==="RSA")return _rsaFinal(self,src);
 _cipherReady(self);
 const dec=self._mode===2;
 if(self._cm==="CTR"||self._cm==="CFB8"){const r=_cipherUpdate(self,src);self._stream=null;return r;}
@@ -28071,9 +28151,9 @@ regNew(_cx+"Cipher",{
 staticFields:{ENCRYPT_MODE:1,DECRYPT_MODE:2,WRAP_MODE:3,UNWRAP_MODE:4,PUBLIC_KEY:1,PRIVATE_KEY:2,SECRET_KEY:3},
 methods:{
 "getAlgorithm()Ljava/lang/String;"(){return this._alg;},
-"getBlockSize()I"(){return 16;},
+"getBlockSize()I"(){return this._cm==="RSA"?0:16;},
 "getIV()[B"(){return this._ivb?toJavaBytes(this._ivb):null;},
-"getOutputSize(I)I"(n){_cipherReady(this);let t=n|0;for(const b of this._cb)t+=b.length;return this._cm==="GCM"?(this._mode===1?t+this._tag:Math.max(0,t-this._tag)):this._pad&&this._mode===1?(t|15)+1:t;},
+"getOutputSize(I)I"(n){if(this._rsa)return this._rsa.size;_cipherReady(this);let t=n|0;for(const b of this._cb)t+=b.length;return this._cm==="GCM"?(this._mode===1?t+this._tag:Math.max(0,t-this._tag)):this._pad&&this._mode===1?(t|15)+1:t;},
 "init(ILjava/security/Key;)V"(m,k){_cipherInit(this,m|0,k,null);},
 "init(ILjava/security/Key;Ljava/security/SecureRandom;)V"(m,k){_cipherInit(this,m|0,k,null);},
 "init(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V"(m,k,s){_cipherInit(this,m|0,k,s);},
@@ -53973,19 +54053,31 @@ _bgRoundRobinIdx:0,
 _bgLoggedErrors:new Set(),
 _bgPendingExecs:new Set(),
 hasBackgroundWork(){return this._bgThreads.length>0||this._bgPendingExecs.size>0;},
+/** A mod draws on the HUD. The port shows its last picture of the HUD again while nothing of the game's own on it has
+    changed, so what a mod changes there came late and stayed too long. Gui has a switch for that; the game sets it back
+    when it looks at the mods of the page again. */
+_modsDrawHud(){
+if(this._hudTimer||typeof setInterval!=="function")return;
+const rt=this,G="net/minecraft/client/gui/Gui",F="webModHudOverlayActive";
+const live=function(){try{if(!rt.getStatic(G,F,"Z"))rt.putStatic(G,F,"Z",1);}catch(e){clearInterval(rt._hudTimer);}};
+this._hudTimer=setInterval(live,1000);
+if(typeof this._hudTimer.unref==="function")this._hudTimer.unref();},
 /** Threads and scheduled tasks of mods in the linked game. Its loop runs in Wasm and calls nothing here by itself, so a
-    timer gives them their turns between the frames. They go on on loading screens and when frames are slow. */
+    timer gives them their turns between the frames. They go on on loading screens and when frames are slow. After a
+    long frame they may catch up, for up to a quarter of the time they missed: voice and network cannot wait longer. */
 _keepThreadsGoing(){
 if(this._bgTurns||typeof setInterval!=="function")return;
 const rt=this;
-let said=false;
+let said=false,last=bgNowMs();
 this._bgTurns=setInterval(function(){
 if(rt._bgActiveFiber||rt._bgSteppingFromMain)return;
+const now=bgNowMs(),end=now+Math.min(40,Math.max(3,(now-last)/4));
 try{
 if(rt._runDueTasks)rt._runDueTasks();
-if(rt.hasBackgroundWork())rt.stepBackgroundThreads(3);
+for(let left=end-now;left>0&&rt.hasBackgroundWork()&&rt.stepBackgroundThreads(left)>0;)left=end-bgNowMs();
 }catch(e){
-if(!said&&typeof console!=="undefined"){said=true;console.warn("[mods] background work:",formatErrorShort(e));}}},8);
+if(!said&&typeof console!=="undefined"){said=true;console.warn("[mods] background work:",formatErrorShort(e));}}
+last=bgNowMs();},8);
 if(typeof this._bgTurns.unref==="function")this._bgTurns.unref();},
 _enqueueExecTask(exec,r){enqueueExecTask(this,exec,r);},
 _execAwaitTermination:waiting(function(exec,t,u){return execAwaitTermination(this,exec,t,u);}),
@@ -85682,6 +85774,15 @@ continue;}
 if(DORMANT_ANY_MIXIN_RE.test(ref.name))return -1;
 if(typeof ref.owner==="string"&&ref.owner!==c.name&&!DORMANT_SAFE_OWNER_RE.test(ref.owner))return -1;}
 return found;}
+/** Whether a method or a part of it calls a handler of these mods, whatever else is in it. */
+function callsFabricHook(c,md,mods){
+const b=md.code.bytes,at=insnStarts(b)||[];
+for(let i=0;i+1<at.length;i++){
+if(b[at[i]]<0xB6||0xB9<b[at[i]])continue;
+const ref=c.cp[u2At(b,at[i]+1)],m=ref&&typeof ref.name==="string"?DORMANT_HANDLER_RE.exec(ref.name):null;
+if(m!==null&&mods.indexOf(m[1])>=0)return true;}
+if(md._callSites)for(const w of md._callSites.values())if(w&&w.method&&w.method.code&&callsFabricHook(c,w.method,mods))return true;
+return false;}
 function solelyFabricMixin(c,md,allowedMods){
 let total=scanFabricBytecode(c,md,allowedMods);
 if(total<0)return false;
@@ -85700,7 +85801,11 @@ if(rule===undefined&&k.startsWith("web$site$"))rule=DORMANT_SITE_RULES.get(c.nam
 if(rule===undefined)return null;
 const gs=_IA(rule.g)?rule.g:[rule.g];
 for(let i=0;i<gs.length;i++){if(awakeGroups.has(gs[i]))return null;}
-return solelyFabricMixin(c,md,rule.m)?gs:null;}
+if(solelyFabricMixin(c,md,rule.m))return gs;
+// Where a mod's own change keeps one of these hooks running, the others have to: LevelRenderer.render() prepares the
+// context that the rest hand to their listeners.
+if(gs.includes("level_render_events")&&callsFabricHook(c,md,rule.m))wakeDormant("level_render_events");
+return null;}
 function parkDormant(groups,ci,id,c,k,run){
 replaced.set(id,run);
 E.x_replace(id,0);
@@ -87403,10 +87508,11 @@ return false;}
 function readMixinConfig(c){
 if(c.json!==undefined)return c.json;
 const m=c.mod,b=rt.getResourceBytes(c.name)||(m&&m.dir&&m.dir.entries.has(c.name)?extractZipEntry(m.dir,m.dir.entries.get(c.name),false):null);
-return c.json=b?JSON.parse(decodeUtf8Bytes(b)):null;}
+// Mixin reads these files with a lenient Gson: comments and trailing commas are fine.
+return c.json=b?parseLenientJson(decodeUtf8Bytes(b)):null;}
 function readMixinConfigByName(cfgName,mod){
 const b=rt.getResourceBytes(cfgName)||(mod&&mod.dir&&mod.dir.entries.has(cfgName)?extractZipEntry(mod.dir,mod.dir.entries.get(cfgName),false):null);
-return b?JSON.parse(decodeUtf8Bytes(b)):null;}
+return b?parseLenientJson(decodeUtf8Bytes(b)):null;}
 // Resolves static parent mixin configs (e.g. adventure-platform-mod-shared.parent.mixins.json)
 // that only provide default settings without plugins or extra mixin lists.
 function staticParentSafe(cfg,mod,allowPurePlugin,seen){
@@ -87985,9 +88091,10 @@ if(tn.indexOf("org/spongepowered/asm/mixin/injection/Inject")>=0&&targetsDesktop
 if(String(md.descriptor||"").indexOf("net/minecraft/client/gui/layouts/LinearLayout;")>=0)return true;
 if(a.values.cancellable&&ats.some(function(at){const v=at&&at.values&&at.values.value;return String(v||"").toUpperCase()==="HEAD";}))return true;}}}
 return false;}
+const guarded=new Set();
 function filterMixinConfigJson(cfgName,rawBytes,modObj){
 try{
-const cfg=JSON.parse(decodeUtf8Bytes(rawBytes));
+const cfg=parseLenientJson(decodeUtf8Bytes(rawBytes));
 const pkg=String(cfg.package||"").replace(/\./g,"/");
 let changed=false;
 const filterArr=function(arr){
@@ -88000,6 +88107,15 @@ const mxClass=(pkg?(pkg.endsWith("/")?pkg:pkg+"/"):"")+String(mxName).replace(/\
 if(AUTH_MIXINS_NOT_NEEDED.has(mxClass)){
 changed=true;
 if(typeof console!=="undefined"&&console.info)console.info("[mods] Login mixin "+cfgName+":"+mxName+" stays blocked; the mod does without it");
+continue;}
+// The guard gives Mixin no bytes of this class, and one class it cannot read costs a required configuration all others.
+if(rt.isAuthProtectedClass(mxClass)){
+changed=true;
+if(!guarded.has(mxClass)){
+guarded.add(mxClass);
+const e={target:null,mixin:mxClass.replace(/\//g,"."),config:cfgName,modId:modObj?modObj.id:null,reason:"It reaches for the player's account, which is closed to mods"};
+dropped.push(e);
+o.say("Mixin "+cfgName+":"+e.mixin+" is left out: "+e.reason);}
 continue;}
 const rel=mxClass+".class";
 const mbRaw=rt.getResourceBytes(rel)||(modObj&&modObj.dir&&modObj.dir.entries.has(rel)?extractZipEntry(modObj.dir,modObj.dir.entries.get(rel),false):null);
@@ -88019,6 +88135,23 @@ if(_IA(cfg.server))cfg.server=filterArr(cfg.server);
 return changed?encodeUtf8Bytes(JSON.stringify(cfg)):rawBytes;
 }catch(_eF){return rawBytes;}}
 const mixinConfigNames=new Map();
+// A config no fabric.mod.json names: a mod's plugin may add more of them with Mixins.addConfiguration.
+function mixinConfigIn(bytes){
+try{const j=parseLenientJson(decodeUtf8Bytes(bytes));return!!j&&typeof j.package==="string"&&(_IA(j.mixins)||_IA(j.client)||_IA(j.server));}catch(_e){return false;}}
+function ownerOfFile(p){
+for(const c of o.configs)if(c.mod&&c.mod.dir&&c.mod.dir.entries.has(p))return c.mod;
+return null;}
+function adoptAddedConfigs(seen){
+const ext="org/spongepowered/asm/mixin/extensibility/IMixinConfig",all=rt.getStatic("org/spongepowered/asm/mixin/transformer/Config","allConfigs","Ljava/util/Map;");
+if(!all)return;
+const known=rt.getStatic(WM,"CONFIGS","Ljava/util/List;");
+for(const x of rt.invokeInterface(rt.invokeInterface(all,_MAP,"values","()Ljava/util/Collection;",_EA),_COL,"toArray","()[Ljava/lang/Object;",_EA)){
+const c=rt.invokeVirtual(x,"getConfig","()L"+ext+";",_EA),name=rt.asJsString(rt.invokeInterface(c,ext,"getName",_DS,_EA)),m=seen.has(name)?null:ownerOfFile(name);
+if(!m)continue;
+seen.add(name);modOf.set(name,m.id);
+o.configs.push({name,mod:m,level:engineMixinLevel(m.json)});
+rt.invokeInterface(c,ext,"decorate","(Ljava/lang/String;Ljava/lang/Object;)V",[rt.getStatic("org/spongepowered/asm/mixin/FabricUtil","KEY_MOD_ID","Ljava/lang/String;"),m.id]);
+if(!rt.invokeInterface(known,_COL,"contains",_DOZ,[c]))rt.invokeInterface(known,_COL,"add",_DOZ,[c]);}}
 for(let ci=0;ci<o.configs.length;ci++)mixinConfigNames.set(o.configs[ci].name,o.configs[ci].mod);
 /** What the port changed in one of Mojang's classes; null for all others. */
 const portOf=function(n){const p=rt.isAuthProtectedClass(n)?null:EM.portOf(n);return p===null||p[3]!==0?null:p;};
@@ -88065,6 +88198,7 @@ for(let i=0;i<a.length;i++)a[i]=names[i];
 return a;});
 rt.addMethod(HN,"resource","(Ljava/lang/String;)[B",function(p){
 let b=rt.getResourceBytes(p);
+if(b&&p&&!mixinConfigNames.has(p)&&p.endsWith(".json")&&mixinConfigIn(b)){const m=ownerOfFile(p);if(m)mixinConfigNames.set(p,m);}
 if(b&&p&&mixinConfigNames.has(p)){
 b=filterMixinConfigJson(p,b,mixinConfigNames.get(p));}
 if(b&&(INTERMEDIARY_CLASSES.size>0||SRG_METHODS.size>0)&&p&&p.endsWith("refmap.json")){
@@ -88416,7 +88550,8 @@ c.mod.errors.push("Mixin config "+c.name+": "+reasonOf(x));
 o.say("Mixin config "+c.name+" of "+c.mod.id+" cannot be read",x);}}
 java("finish","()V",_EA);
 const first="net/minecraft/SharedConstants";
-java("transform","(Ljava/lang/String;[B)[B",[first.replace(/\//g,"."),signed(EM.classBytes(first))]);}
+java("transform","(Ljava/lang/String;[B)[B",[first.replace(/\//g,"."),signed(EM.classBytes(first))]);
+adoptAddedConfigs(seen);}
 function getEdits(){return lastCacheRec!==undefined?(lastCacheRec?lastCacheRec.edits:null):java("edits","()[Ljava/lang/String;",_EA);}
 function getBase(){
 if(lastCacheRec!==undefined)return lastCacheRec?lastCacheRec.base:null;
@@ -89028,7 +89163,7 @@ engine.answer(SI,"install("+L+")V",function(r,s,to){if(to!==s.current||s.lazy)ai
 /** Wires exact Fabric API registration/mutation triggers to wake dormant mixins on demand. */
 function engineFabricDormant(rt,engine){
 if(!engine||typeof engine.watchCall!=="function"||!engine.mixins||engine.mixins.dormant.length===0)return;
-const wake=function(g){engine.wakeDormant(g);};
+const wake=function(g){if(g==="hud_elements")rt._modsDrawHud();engine.wakeDormant(g);};
 const watch=function(cls,key,cb,once){if(rt._classExists(cls))engine.watchCall(cls,key,cb,once);};
 const wakeOn=function(cls,key,groups){
 const gs=_IA(groups)?groups:[groups];
@@ -89449,7 +89584,7 @@ if(cfgEnv==="client"){hasClientHook=true;continue;}
 const meta=m.dir&&m.dir.entries&&m.dir.entries.get(cfgName.replace(/^\/+/,""));
 if(!meta)return true;
 try{
-const parsed=JSON.parse(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
+const parsed=parseLenientJson(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
 if(parsed.parent||(typeof parsed.plugin==="string"&&parsed.plugin.trim()))return true;
 if((_IA(parsed.mixins)&&parsed.mixins.length>0)||(_IA(parsed.server)&&parsed.server.length>0))return true;
 if(_IA(parsed.client)&&parsed.client.length>0)hasClientHook=true;
@@ -89658,7 +89793,7 @@ if(cfgEnv==="client")continue;
 const meta=m.dir.entries.get(cfgName.replace(/^\/+/,""));
 if(!meta)continue;
 try{
-const parsed=JSON.parse(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
+const parsed=parseLenientJson(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
 if((_IA(parsed.mixins)&&parsed.mixins.length>0)||(_IA(parsed.server)&&parsed.server.length>0))
 return true;
 }catch(_e){return true;}}
@@ -90153,7 +90288,8 @@ n++;
 if(m)m.ran.push(key+":"+e.spec);});
 }catch(x){
 failed(e.modId,"Entrypoint "+key+":"+e.spec,x);
-discardOrphanIntrusiveHolders(rt);}}
+// The game has no registries yet before its launch, and asking for them would make them too early.
+if(key!=="preLaunch")discardOrphanIntrusiveHolders(rt);}}
 return n;}
 /** The object of an entrypoint; asking again for the same one gives the same object. */
 function instance(e,type){
@@ -90506,7 +90642,7 @@ let cfgRec=droppedCfgCache.get(d.config);
 if(cfgRec===undefined){
 let pkg="",cj=null;
 const cfgB=rt.getResourceBytes(d.config)||(m&&m.dir&&m.dir.entries.has(d.config)?extractZipEntry(m.dir,m.dir.entries.get(d.config),false):null);
-if(cfgB){try{cj=JSON.parse(decodeUtf8Bytes(cfgB));if(cj&&typeof cj.package==="string")pkg=cj.package.replace(/\./g,"/");}catch(_eCj){}}
+if(cfgB){try{cj=parseLenientJson(decodeUtf8Bytes(cfgB));if(cj&&typeof cj.package==="string")pkg=cj.package.replace(/\./g,"/");}catch(_eCj){}}
 cfgRec={pkg,cj};
 droppedCfgCache.set(d.config,cfgRec);}
 const pkg=cfgRec.pkg,cj=cfgRec.cj;
@@ -90718,6 +90854,10 @@ let started=false;
 function start(){
 if(started)return 0;
 started=true;
+// The port times the reload of every resource listener, a developer's setting. Mods that change that path (ModernFix) are
+// made for the plain one: the loading screen never ends otherwise.
+const RRM="net/minecraft/server/packs/resources/ReloadableResourceManager";
+if(side==="client"&&rt._engine&&typeof rt._engine.isTable==="function"&&rt._engine.isTable(RRM))try{rt.putStatic(RRM,"forceProfiledReload","Z",0);}catch(x){say("The timed reload stays on",x);}
 if(side==="client")for(const[name,tell]of AUTH_MIXINS_NOT_NEEDED){
 const m=tell&&mods.find(function(x){return x.dir.entries.has(name+".class");});
 if(m)try{withEngineMod(rt,m.id,()=>tell(rt));}catch(x){failed(m.id,"Login stand-in",x);}}
@@ -91191,7 +91331,9 @@ continue;}
 const error=phase===2&&failure.length===1?errorLocal(k,end):-1;
 if(error>0)slot=error;
 const opening=phase===2&&slot<1&&beforeStorage(k,end);
-if((phase!==1&&slot<1&&!opening&&!(phase===2&&beforeDirectory(k,end)))||!accept(k,end,slot,error>0?PACK_ERROR:SERVER_SERVICES)){
+// Code at the very start of main only wants to be first.
+const head=phase===0&&k===0;
+if((phase!==1&&!head&&slot<1&&!opening&&!(phase===2&&beforeDirectory(k,end)))||!accept(k,end,slot,error>0?PACK_ERROR:SERVER_SERVICES)){
 hooks.left.push([key,what]);
 k=end;
 slot=-1;
@@ -91201,7 +91343,7 @@ continue;}
 // before entrypoints can register content. Unshifted callbacks at the
 // timer can freeze the registries and must still run afterwards.
 const setup=phase===1&&b[at[end]]===0xB8&&siteKeyAt(cp,b,at[end])==="M"+_MC+"server/Bootstrap.validate()V";
-const out=error>0?failure:slot>0?late:opening?storage:setup?before:early;
+const out=error>0?failure:slot>0?late:opening?storage:setup||head?before:early;
 // Store the method's second argument in the original local. All copied
 // instructions retain their lengths, including short branches.
 if(slot>0&&out.length===1){
@@ -91301,8 +91443,9 @@ const started=function(){
 const l=rt._modLoader;
 if(!l||launched)return;
 launched=true;
-if(side==="server")startWorkerMods(rt,l.mixins,l.start);
-else l.start();};
+if(side==="server"){startWorkerMods(rt,l.mixins,l.start);return;}
+l.start();
+if(l.mixins&&["Hud","Gui"].some(n=>[...l.mixins.mixinsTargeting("net/minecraft/client/gui/"+n)].some(m=>!m.startsWith("net/fabricmc/fabric/"))))rt._modsDrawHud();};
 const ownerIdFor=function(x,fallback){
 const c=extractErrorCulpritModId(x)||extractProvidedByModId(x);
 if(c)return c;
@@ -91632,7 +91775,9 @@ clsObj.methods[oldNm+desc]=_mkCompiledFn(function(r,scr){return r.invokeStatic(c
 // 1.20/1.21 AbstractWidget/AbstractButton/Button subclasses: bridge renderWidget -> extractContents/extractWidgetRenderState and 0-arg onPress -> onPress(InputWithModifiers).
 const _WGT_D="(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V";
 if(_isSubclassOfAny(clsObj,["net/minecraft/client/gui/components/AbstractButton","net/minecraft/client/gui/components/Button"])){
-if(!mDefs["extractContents"+_WGT_D]){
+// A button that inherits its contents from another one of its mod, or from the game's own, keeps them.
+const drawn=clsObj.superName&&rt._lookupMethodHierarchy(rt._resolveClassNoInit(clsObj.superName),"extractContents",_WGT_D,true);
+if(!mDefs["extractContents"+_WGT_D]&&(mDefs["renderWidget"+_WGT_D]||!drawn||!drawn.fn||drawn.isAbstract)){
 const hasRw=!!rt._lookupMethodHierarchy(clsObj,"renderWidget",_WGT_D,false);
 clsObj.methodDefs["extractContents"+_WGT_D]={name:"extractContents",descriptor:_WGT_D,accessFlags:ACC_PUBLIC,code:null};
 clsObj.methods["extractContents"+_WGT_D]=_mkCompiledFn(function(r,self,gg,mx,my,pt){

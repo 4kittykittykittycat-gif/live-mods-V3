@@ -945,6 +945,60 @@ var workerRelayHost=null;
 // With an engine that runs the game's own classes, the game's file system is the store: see attachEngine.
 var engineFs=null;
 var carryPending=false;
+// Mods find the shader packs in the game folder, the game keeps them under /config (ShaderPacks.java), which is stored.
+// The game's list takes zips only, so a pack that a mod leaves as a folder gets a zip beside it, which mods do not see.
+var PACKS="/config/shaderpacks";
+function zipOf(entries){
+var parts=[],dir=[],at=0,enc=new TextEncoder();
+var head=function(sig,e,extra){
+var b=new Uint8Array((extra?46:30)+e.name.length),d=new DataView(b.buffer),o=extra?6:4;
+d.setUint32(0,sig,true);if(extra){d.setUint16(4,20,true);}
+d.setUint16(o,20,true);d.setUint16(o+2,2048,true);d.setUint16(o+4,e.method,true);d.setUint16(o+6,0,true);d.setUint16(o+8,33,true);
+d.setUint32(o+10,e.crc,true);d.setUint32(o+14,e.data.length,true);d.setUint32(o+18,e.size,true);d.setUint16(o+22,e.name.length,true);
+if(extra){d.setUint32(42,e.at,true);}
+b.set(e.name,extra?46:30);return b;};
+entries.forEach(function(x){
+var e={name:enc.encode(x.name),data:x.packed||x.bytes,size:x.bytes.length,method:x.packed?8:0,crc:JDigest.crc32(x.bytes)>>>0,at:at},h=head(0x04034b50,e,false);
+parts.push(h,e.data);at+=h.length+e.data.length;dir.push(head(0x02014b50,e,true));});
+var size=dir.reduce(function(n,b){return n+b.length;},0),end=new Uint8Array(22),d=new DataView(end.buffer);
+d.setUint32(0,0x06054b50,true);d.setUint16(8,dir.length,true);d.setUint16(10,dir.length,true);d.setUint32(12,size,true);d.setUint32(16,at,true);
+var out=new Uint8Array(at+size+22),p=0;
+parts.concat(dir,[end]).forEach(function(b){out.set(b,p);p+=b.length;});
+return out;}
+function withShaderPacks(ops){
+var at=function(p){p=String(p);return p==="/shaderpacks"||p.startsWith("/shaderpacks/")?"/config"+p:p;};
+var waiting=Object.create(null);
+var files=function(dir,rel,out){
+(ops.list(dir)||[]).forEach(function(n){var p=dir+"/"+n;if(ops.kind(p)===2){files(p,rel+n+"/",out);}else{out.push({name:rel+n,path:p});}});
+return out;};
+var pack=function(name){
+var dir=PACKS+"/"+name;
+if(ops.kind(dir)!==2){ops.remove(dir+".zip");return;}
+if(ops.kind(dir+"/shaders")!==2){return;}
+var list=files(dir,"",[]);
+list.forEach(function(e){e.bytes=ops.read(e.path)||new Uint8Array(0);});
+Promise.all(list.map(function(e){
+if(typeof CompressionStream!=="function"||e.bytes.length<64){return null;}
+return new Response(new Blob([e.bytes]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer().then(function(b){if(b.byteLength<e.bytes.length){e.packed=new Uint8Array(b);}},function(){});
+})).then(function(){
+if(waiting[name]||ops.kind(dir)!==2){return;}
+if(ops.write(dir+".zip",zipOf(list),false)!==1){console.warn("[webcraft-shaderpacks] could not store "+name+".zip");}});};
+var changed=function(p){
+if(!p.startsWith(PACKS+"/")){return;}
+var name=p.slice(PACKS.length+1).split("/")[0];
+// A file on the top level is a pack, or the settings of one, as it is.
+if(p===PACKS+"/"+name&&ops.kind(p)===1||/\.(?:zip|txt)$/i.test(name)||typeof setTimeout!=="function"){return;}
+if(waiting[name]){clearTimeout(waiting[name]);}
+waiting[name]=setTimeout(function(){delete waiting[name];pack(name);},2000);};
+var wrap=Object.assign({},ops);
+["kind","read","size","modified","owned","fail"].forEach(function(n){if(typeof ops[n]==="function"){wrap[n]=function(p){return ops[n](at(p));};}});
+["write","mkdirs","remove"].forEach(function(n){wrap[n]=function(p){var a=Array.from(arguments);a[0]=at(p);var v=ops[n].apply(ops,a);if(v===1||v===true){changed(a[0]);}return v;};});
+wrap.move=function(a,b){a=at(a);b=at(b);var v=ops.move(a,b);if(v===1||v===true){changed(a);changed(b);}return v;};
+wrap.list=function(p){
+p=at(p);
+var l=ops.list(p);
+return l&&p===PACKS?l.filter(function(n){return!(/\.zip$/i.test(n)&&l.indexOf(n.slice(0,-4))>=0);}):l;};
+return wrap;}
 // When mods last changed a path here, and how often: open channels look at both. A time a mod sets holds until the
 // path changes again.
 var startedAt=Date.now(),changedAt=Object.create(null),changes=Object.create(null),setTimes=Object.create(null);
@@ -1204,7 +1258,7 @@ decodeUtf8:decodeUtf8,
 // ops: {kind, read, write, list, mkdirs, remove, move, size, modified, owned, fail} over the game's file system.
 // The paths kept from mods are refused here before the engine is asked, and by the engine again.
 attachEngine(ops){
-engineFs=ops||null;
+engineFs=ops?withShaderPacks(ops):null;
 if(!engineFs){return;}
 var std=["/config","/logs","/mods","/shaderpacks","/screenshots","/defaultconfigs","/schematics"];
 for(var si=0;si<std.length;si++){
@@ -7151,8 +7205,11 @@ if(n==="lastModifiedTime"){pSetTime(p,v);}
 else if(n==="lastAccessTime"||n==="creationTime"){pNeed(p);}
 else{throw rt.makeException(_JL+"IllegalArgumentException","'"+n+"' not recognized");}
 return p;};
-filesStatics.getFileAttributeView=function(p,cls){return attrCls(cls)==="BasicFileAttributeView"?_O(_JN+ATTR+"BasicFileAttributeView",{_file:p}):null;};
-["getPosixFilePermissions","setPosixFilePermissions","getOwner","setOwner","createSymbolicLink","createLink"].forEach(function(n){filesStatics[n]=function(){throw unsup();};});
+filesStatics.getFileAttributeView=function(p,cls){if(attrCls(cls)==="FileOwnerAttributeView")return _O(_JN+ATTR+"FileOwnerView",{_file:p});return attrCls(cls)==="BasicFileAttributeView"?_O(_JN+ATTR+"BasicFileAttributeView",{_file:p}):null;};
+// Files have an owner on every desktop, so mods ask without a check: it is the player.
+var OWNER=_O(_JN+ATTR+"FileOwner",{});
+filesStatics.getOwner=function(p){pNeed(p);return OWNER;};
+["getPosixFilePermissions","setPosixFilePermissions","setOwner","createSymbolicLink","createLink"].forEach(function(n){filesStatics[n]=function(){throw unsup();};});
 filesStatics.readSymbolicLink=function(p){pNeed(p);throw fsEx("NotLinkException",p);};
 filesStatics.getFileStore=function(p){pNeed(p);return fileStore;};
 var fileStore=_O(_JN+"file/FileStore",{});ctx._fileStore=fileStore;
@@ -7204,7 +7261,7 @@ getPath(first,more){
 var p=joinPathArgs(first,more);
 if(this._zip){p._zfs=this._zip;}
 return p;},
-supportedFileAttributeViews(){return makeJavaSet(ctx,["basic"]);},
+supportedFileAttributeViews(){return makeJavaSet(ctx,["basic","owner"]);},
 getRootDirectories(){var p=makePathObj("/");if(this._zip){p._zfs=zipOpen(this);}return makeJavaList(ctx,[p]);},
 getFileStores(){return makeJavaList(ctx,[ctx._fileStore]);},
 getUserPrincipalLookupService(){throw rt.makeException(_JL+"UnsupportedOperationException",null);},
@@ -7319,6 +7376,13 @@ fsStatics["newFileSystem(Ljava/nio/file/Path;Ljava/util/Map;"+PFS]=fsStatics["ne
 _R(_JN+"file/FileSystems",{staticMethods:fsStatics});
 _R("java/security/Principal",{isInterface:true});
 _R(_JN+ATTR+"UserPrincipal",{isInterface:true,interfaces:["java/security/Principal"]});
+_R(_JN+ATTR+"FileOwner",{interfaces:[_JN+ATTR+"UserPrincipal"],methods:{
+"getName()Ljava/lang/String;"(){return rt.invokeStatic(_JL+"System","getProperty","(Ljava/lang/String;)Ljava/lang/String;",["user.name"]);},
+"toString()Ljava/lang/String;"(){return rt.invokeVirtual(this,"getName","()Ljava/lang/String;",[]);}}});
+_R(_JN+ATTR+"FileOwnerView",{interfaces:[_JN+ATTR+"FileOwnerAttributeView"],methods:{
+"name()Ljava/lang/String;"(){return"owner";},
+"getOwner()Ljava/nio/file/attribute/UserPrincipal;"(){return filesStatics.getOwner(this._file);},
+"setOwner(Ljava/nio/file/attribute/UserPrincipal;)V"(){throw rt.makeException(_JL+"UnsupportedOperationException",null);}}});
 _R(_JN+ATTR+"GroupPrincipal",{isInterface:true,interfaces:[_JN+ATTR+"UserPrincipal"]});
 _R(_JN+ATTR+"AttributeView",{isInterface:true});
 _R(_JN+ATTR+"FileAttributeView",{isInterface:true,interfaces:[_JN+ATTR+"AttributeView"]});
@@ -7717,8 +7781,7 @@ function installOpus(ctx){
 		"decode([BI)[[S"(v, count) {
 			check(this, "Decoder");
 			const n = Math.max(1, count | 0), size = this._frame * this._ch, out = rt.createArray("[[S", n);
-			const lost = n > 1 ? decode(this, null, Math.min(3, n - 1) * this._frame) : null;
-			for (let i = 0; i < n - 1; i++) { const f = new Int16Array(size); if (lost) f.set(lost.subarray(i * size, (i + 1) * size)); out[i] = shorts(f); }
+			for (let i = 0; i < n - 1; i++) out[i] = shorts(i < 10 ? decode(this, null, this._frame) : new Int16Array(size));
 			out[n - 1] = shorts(decode(this, v, this._frame));
 			return out;
 		}
@@ -9182,6 +9245,9 @@ function installNettyTransports(ctx){
 	const reg = (name, spec) => rt.registerNativeClass(name, {fallbackOnly: true, ...spec});
 	const FACTORY = "()L" + C + "IoHandlerFactory;";
 	const tasks = () => rt.invokeStatic(C + "local/LocalIoHandler", "newFactory", FACTORY, []);
+	// Without Netty's own classes in the pack the group that takes such a handler runs its tasks as the other groups here do.
+	const group = rt.nativeClasses.get(C + "DefaultEventLoopGroup");
+	if (group) reg(C + "MultiThreadIoEventLoopGroup", {superName: C + "DefaultEventLoopGroup", interfaces: [C + "IoEventLoopGroup"], methods: {"<init>"() { rt.invokeSpecial(this, C + "DefaultEventLoopGroup", "<init>", "()V", []); }}});
 	reg(C + "nio/NioIoHandler", {interfaces: [C + "IoHandler"], staticMethods: {newFactory: tasks}});
 	for (const [dir, name] of [["epoll/", "Epoll"], ["kqueue/", "KQueue"]]) {
 		const cause = () => rt.makeException("java/lang/UnsatisfiedLinkError", "no netty_transport_native_" + name.toLowerCase() + " in java.library.path: ");
@@ -25433,7 +25499,7 @@ isClient:_B(function(){return ctx._envSide!=="SERVER";}),
 isDedicatedServer:_B(function(){return ctx._envSide==="SERVER";}),
 getNaming(){return "mojang";},
 getGamePath(){return _O(_JN+"file/Path",{_path:"/"});},
-getGameDir(){return _O(_JN+"file/Path",{_path:"/"});},
+getGameDir(){return _O(_JN+"file/Path",{_path:"/",_gameDir:true});},
 getGameDirectory(){return _O(_JN+"file/Path",{_path:"/"});},
 getConfigDir(){return _O(_JN+"file/Path",{_path:"/config"});},
 getProgramArgs(){return fmlProgramArgsInst;},

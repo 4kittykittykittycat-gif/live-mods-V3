@@ -36,7 +36,7 @@ test("an accessor without a target is a failure only for code that asks for it",
 	const rt = {
 		_engine: { options: {}, isTable: () => false, restoreCallers() {}, classBytes: () => Uint8Array.of(1), answer() {} },
 		nativeClasses: new Map(), _registerServiceProvider() {}, addMethod() {}, _invalidateCaches() {}, _resolveClassNoInit() {}, _classExists: () => false, newInstance: () => ({}),
-		isAuthProtectedClass: () => false, getResourceBytes: (p) => files[p] || null, asJsString: String, wrapException: (x) => x,
+		isAuthProtectedClass: () => false, getResourceBytes: (p) => files[p] || null, asJsString: String, getStatic: () => null, wrapException: (x) => x,
 		invokeStatic: (o, m, d, a) => {
 			if (m === "packages") return ["a.mixin."];
 			if (m === "targets") return ["a.Here"];

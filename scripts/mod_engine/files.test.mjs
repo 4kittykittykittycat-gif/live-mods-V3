@@ -41,11 +41,11 @@ test("attributes by name; rights, owners and links as on a file system without t
 	assert.equal(text(get("size")), "6"); assert.equal(text(get("basic:isDirectory")), "false"); fails(() => get("nope"), "lang/IllegalArgumentException", "'nope' not recognized"); fails(() => get("posix:permissions"), UOE);
 	const m = call("readAttributes", "(" + P + "Ljava/lang/String;" + LO + ")Ljava/util/Map;", f, "size,isDirectory"); assert.equal(Number(rt.invokeInterface(m, "java/util/Map", "size", "()I", [])), 2);
 	const view = n => call("getFileAttributeView", "(" + P + "Ljava/lang/Class;" + LO + ")Ljava/nio/file/attribute/FileAttributeView;", f, cls(n));
-	for (const n of ["PosixFileAttributeView", "FileOwnerAttributeView", "AclFileAttributeView", "DosFileAttributeView"]) assert.equal(view(n), null);
+	for (const n of ["PosixFileAttributeView", "AclFileAttributeView", "DosFileAttributeView"]) assert.equal(view(n), null);
 	assert.equal(String(rt.invokeInterface(view("BasicFileAttributeView"), "java/nio/file/attribute/FileAttributeView", "name", "()Ljava/lang/String;", [])), "basic");
-	fails(() => call("getPosixFilePermissions", "(" + P + LO + ")Ljava/util/Set;", f), UOE); fails(() => call("getOwner", "(" + P + LO + ")Ljava/nio/file/attribute/UserPrincipal;", f), UOE);
+	fails(() => call("getPosixFilePermissions", "(" + P + LO + ")Ljava/util/Set;", f), UOE); assert.equal(text(call("getOwner", "(" + P + LO + ")Ljava/nio/file/attribute/UserPrincipal;", f)), text(rt.invokeStatic("java/lang/System", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", ["user.name"]))); // as on every desktop
 	fails(() => call("createSymbolicLink", "(" + P + P + FA + ")" + P, no, f), UOE); fails(() => call("setAttribute", "(" + P + "Ljava/lang/String;Ljava/lang/Object;" + LO + ")" + P, f, "dos:hidden", null), UOE);
-	const fs = rt.invokeInterface(f, "java/nio/file/Path", "getFileSystem", "()Ljava/nio/file/FileSystem;", []); assert.equal(text(rt.invokeVirtual(fs, "supportedFileAttributeViews", "()Ljava/util/Set;", [])), "[basic]");
+	const fs = rt.invokeInterface(f, "java/nio/file/Path", "getFileSystem", "()Ljava/nio/file/FileSystem;", []); assert.equal(text(rt.invokeVirtual(fs, "supportedFileAttributeViews", "()Ljava/util/Set;", [])), "[basic, owner]");
 	const perms = rt.invokeStatic("java/nio/file/attribute/PosixFilePermissions", "fromString", "(Ljava/lang/String;)Ljava/util/Set;", ["rw-r-x--x"]); assert.equal(String(rt.invokeStatic("java/nio/file/attribute/PosixFilePermissions", "toString", "(Ljava/util/Set;)Ljava/lang/String;", [perms])), "rw-r-x--x");
 });
 test("mismatch, content types and free space", () => {

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Two players in the real game with Simple Voice Chat, on a real Fabric server: does each of them hear the other?
 //   node scripts/voice_e2e/game.mjs --site site --java /jdk25/bin/java --relay /path/to/vex [--out build/voice-game]
-//   ... --alone        only Alice: does her voice connection come up? One game instead of two, for small machines
+//   ... --alone        only Alice, and VoiceEcho.java on the server hears her and plays 660 Hz: one game, for small machines
 //   ... --check-server   only starts the server, the relays and a first connection through them: needs no site
 // Alice's microphone is a 440 Hz tone and Bob's a 660 Hz tone. Passed means: both joined, the server validated both
 // voice connections, Bob's page plays 440 Hz and Alice's page plays 660 Hz. Everything runs on this machine.
-import fs from "node:fs"; import path from "node:path"; import { spawn } from "node:child_process";
+import fs from "node:fs"; import path from "node:path"; import { spawn, execFileSync } from "node:child_process";
 import { createRelay } from "../voice_relay.mjs";
 
 const args = process.argv.slice(2), opt = (n, d) => { const i = args.indexOf("--" + n); return i < 0 ? d : args[i + 1]; };
@@ -47,15 +47,25 @@ async function server() {
 	fs.writeFileSync(dir + "/server.properties", ["online-mode=false", "white-list=false", "enforce-whitelist=false", "server-ip=127.0.0.1", "server-port=25565", "level-type=minecraft\\:flat", "generate-structures=false", "enforce-secure-profile=false",
 		"spawn-protection=0", "view-distance=3", "simulation-distance=3", "gamemode=creative", "difficulty=peaceful", "network-compression-threshold=256", "max-tick-time=-1", ""].join("\n"));
 	for (const m of mods) fs.copyFileSync(m.file, path.join(dir, "mods", m.name));
+	if (ALONE) {
+		const made = path.join(W, "echo"), bin = path.dirname(JAVA), env = { ...process.env }; delete env.JAVA_TOOL_OPTIONS; delete env._JAVA_OPTIONS;
+		execFileSync(path.join(bin, "javac"), ["-nowarn", "-d", made, "-cp", mods.map((m) => m.file).join(path.delimiter), path.join(REPO, "scripts/voice_e2e/VoiceEcho.java")], { env, stdio: "inherit" });
+		fs.writeFileSync(made + "/fabric.mod.json", JSON.stringify({ schemaVersion: 1, id: "voiceecho", version: "1.0.0", environment: "server", entrypoints: { voicechat: ["VoiceEcho"] } }));
+		execFileSync(path.join(bin, "jar"), ["cf", path.join(dir, "mods/voiceecho.jar"), "-C", made, "."], { env });
+	}
 	const p = start("server", JAVA, ["-Xmx1500m", "-jar", "server.jar", "nogui"], { cwd: dir });
 	await until("the server", 300000, () => { if (p.gone) throw new Error("The server ended"); return /Done \(/.test(p.text); });
 	p.stdin.write("gamerule minecraft:respawn_radius 0\ngamerule minecraft:spawn_mobs false\n");
 	return p;
 }
 
-// Cheap pictures: this is about sound, and the two games may have to share a small machine without a graphics card.
-const OPTIONS = ["version:5023", "maxFps:20", "renderDistance:2", "simulationDistance:5", "renderClouds:\"false\"", "tutorialStep:none", ""].join("\n");
+// Nothing but voices is to be heard. Cheap pictures: this is about sound, and the two games may have to share a small machine without a graphics card.
+const OPTIONS = ["version:5023", "maxFps:20", "renderDistance:2", "simulationDistance:5", "renderClouds:\"false\"", "tutorialStep:none",
+	...["music", "record", "weather", "block", "hostile", "neutral", "player", "ambient", "ui"].map((c) => `soundCategory_${c}:0.0`), ""].join("\n");
 const TAP = `(() => { // hears what the page plays
+	// The microphones are steady tones here: noise and echo suppression exist to remove just that.
+	const ask = navigator.mediaDevices && navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+	if (ask) navigator.mediaDevices.getUserMedia = (c) => ask({ ...c, audio: { ...c.audio, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
 	const connect = AudioNode.prototype.connect, taps = globalThis.__taps = [];
 	AudioNode.prototype.connect = function (to, ...rest) {
 		if (to === this.context.destination) {
@@ -67,17 +77,20 @@ const TAP = `(() => { // hears what the page plays
 	};
 })()`;
 const LISTEN = (S) => `(async (seconds) => {
-	const heard = {}, end = performance.now() + seconds * 1000; let samples = 0;
+	const heard = {}, began = performance.now(), end = began + seconds * 1000, frames = []; let samples = 0, silent = 0, on = true, before = began;
+	const frame = () => { const t = performance.now(); frames.push(t - before); before = t; if (on) requestAnimationFrame(frame); }; requestAnimationFrame(frame);
 	while (performance.now() < end) {
 		for (const tap of globalThis.__taps) {
 			const bins = new Float32Array(tap.frequencyBinCount); tap.getFloatFrequencyData(bins);
 			const at = (hz) => Math.round(hz * tap.fftSize / tap.context.sampleRate);
 			let best = at(200); for (let i = best; i < at(2000); i++) if (bins[i] > bins[best]) best = i;
 			if (bins[best] > -80) { const hz = Math.round(best * tap.context.sampleRate / tap.fftSize / 20) * 20; heard[hz] = (heard[hz] || 0) + 1; }
+			const wave = new Float32Array(1024); tap.getFloatTimeDomainData(wave); if (wave.every((v) => Math.abs(v) < 0.002)) silent++;
 		}
 		samples++; await new Promise((ok) => setTimeout(ok, 50));
 	}
-	return { samples, heard, contexts: globalThis.__taps.map((t) => t.context.state) };
+	on = false; frames.sort((a, b) => a - b);
+	return { samples, heard, silent: silent / samples, fps: frames.length * 1000 / (before - began), longestFrame: Math.round(frames[frames.length - 1]), contexts: globalThis.__taps.map((t) => t.context.state) };
 })(${S})`;
 
 async function player(name, hz, relays) {
@@ -131,6 +144,10 @@ async function player(name, hz, relays) {
 		if (p.gone) throw new Error("Chrome ended"); if (crashed) throw crashed;
 		const s = await ev("(() => { const s = window.EaglerMods && EaglerMods.getState && EaglerMods.getState(); return s ? String(s.screenName || s.screen || '-') + ' ' + !!s.inWorld : 'loading'; })()").catch(() => "-");
 		if (s !== last) { last = s; note("[test] screen " + s); say(name + ": " + s); }
+		// On a busy machine the game can miss the time it gives the relay. Only that is tried again, and result.retries says so.
+		if (/^DisconnectedScreen/.test(s) && lines.slice(-40).some((l) => /relay socket connect timed out/.test(l)) && (result.retries = (result.retries || 0) + 1) <= 3) {
+			say(name + " missed the relay's time, joins again"); lines.length = 0; await send("Page.navigate", { url: url + "?webgl&server=127.0.0.1:25565" }); await sleep(5000); return false;
+		}
 		return ev(inWorld).catch(() => false);
 	}).catch(async (e) => { await shot("failed").catch(() => {}); throw e; });
 	const key = async (key, code, vk, ms = 90) => {
@@ -176,15 +193,21 @@ try {
 	await until("both voice connections", 120000, () => (srv.text.match(/Successfully validated connection of player/g) || srv.text.match(/Successfully connected/g) || []).length >= players.length).catch((e) => { say(String(e)); });
 	result.server = srv.text.split("\n").filter((l) => /voicechat|Alice|Bob/i.test(l)).slice(-40);
 	say("listening for " + LISTEN_S + " s");
+	const was = { ...udp.stats }, from = Date.now();
 	const heard = await Promise.all(players.map((p) => p.ev(LISTEN(LISTEN_S))));
+	const s = (Date.now() - from) / 1000;
+	// Each voice is 50 packets a second.
+	result.packetsPerSecond = { fromEachPage: (udp.stats.toServer - was.toServer) / s / players.length, toEachPage: (udp.stats.toBrowser - was.toBrowser) / s / players.length };
 	players.forEach((p, i) => {
-		const other = players[1 - i] || p, h = heard[i], all = Object.values(h.heard).reduce((a, b) => a + b, 0), right = h.heard[other.hz] || 0;
+		const other = players[1 - i] || { hz: 660 }, h = heard[i], all = Object.values(h.heard).reduce((a, b) => a + b, 0), right = h.heard[other.hz] || 0;
 		result.players[p.name] = { ...h, expected: other.hz, share: all ? right / all : 0, of: right / h.samples, voice: p.lines.filter((l) => /voicechat|voice chat/i.test(l)).slice(0, 30) };
 	});
 	const valid = (srv.text.match(/Successfully validated connection of player/g) || srv.text.match(/Successfully connected/g) || []).length;
 	for (const p of players) await p.shot("end");
 	result.relay = udp.stats;
-	result.ok = ALONE ? valid > 0 : Object.values(result.players).every((p) => p.of > 0.5 && p.share > 0.6);
+	result.echo = [...srv.text.matchAll(/ECHO packets=(\d+) tone=(\d+)Hz level=(\d+)/g)].map((m) => m.slice(1).map(Number)).slice(-20);
+	result.ok = valid >= players.length && Object.values(result.players).every((p) => p.of > 0.5 && p.share > 0.6);
+	if (ALONE) result.ok = result.ok && result.echo.length > 2 && result.echo.every((e) => Math.abs(e[1] - 440) < 15);
 	if (DRIVE_S) { // steps by hand: put the body of an async function into drive.js, the answer comes as drive.out
 		say("result so far: " + result.ok); const file = path.join(W, "drive.js"), F = (async () => {}).constructor;
 		for (const end = Date.now() + DRIVE_S * 1000; Date.now() < end; await sleep(500)) {
@@ -198,4 +221,4 @@ try {
 } catch (e) { failure = e; result.error = String(e && e.stack || e); }
 fs.writeFileSync(path.join(W, "result.json"), JSON.stringify(result, null, 1)); console.log(JSON.stringify(result, null, 1).slice(0, 6000));
 for (const p of children) p.kill("SIGKILL"); if (udp) udp.close();
-console.log(result.ok ? ALONE ? "VOICE_GAME CONNECTED (one player, nothing heard yet)" : "VOICE_GAME PASS" : "VOICE_GAME FAIL" + (failure ? ": " + failure.message : "")); process.exit(result.ok ? 0 : 1);
+console.log(result.ok ? ALONE ? "VOICE_GAME ALONE PASS (one game and a server plugin, not two players)" : "VOICE_GAME PASS" : "VOICE_GAME FAIL" + (failure ? ": " + failure.message : "")); process.exit(result.ok ? 0 : 1);
