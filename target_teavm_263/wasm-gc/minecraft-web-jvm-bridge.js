@@ -944,9 +944,11 @@ var pendingIdbOps=[];
 var workerRelayHost=null;
 // With an engine that runs the game's own classes, the game's file system is the store: see attachEngine.
 var engineFs=null;
-// Times: the engine keeps them itself; without one they are kept here. What a mod sets holds until the next change.
-var bootMs=Date.now(),changedAt=Object.create(null),setTimes=Object.create(null);
 var carryPending=false;
+// When mods last changed a path here, and how often: open channels look at both. A time a mod sets holds until the
+// path changes again.
+var startedAt=Date.now(),changedAt=Object.create(null),changes=Object.create(null),setTimes=Object.create(null);
+function touch(norm){changedAt[norm]=Date.now();changes[norm]=(changes[norm]|0)+1;delete setTimes[norm];}
 // What the browser lets this page store. It answers later, and only pages that came over https; until then a guess.
 var space={total:10737418240,free:10737418240};
 try{
@@ -1157,8 +1159,7 @@ return null;}
 function rawSet(norm,encoded){
 if(isBlockedVfsPath(norm)){recordAuthBlock("vfs",norm,"blocked write");return;}
 dirtyKeys[norm]=true;
-changedAt[norm]=Date.now();
-delete setTimes[norm];
+touch(norm);
 memFiles[norm]=encoded;
 queueIdbOp(norm,encoded,false);
 if(idbFailed&&workerRelayHost){relayWorkerVfsWrite(norm,encoded);}
@@ -1168,6 +1169,7 @@ root.localStorage.setItem(FS_PREFIX+norm,encoded);
 if(root.localStorage.getItem(FS_PREFIX+norm)===encoded){return;}}catch(e){}}}
 function rawRemove(norm){
 dirtyKeys[norm]=true;
+touch(norm);
 delete memFiles[norm];
 queueIdbOp(norm,null,true);
 if(idbFailed&&workerRelayHost){relayWorkerVfsWrite(norm,null);}
@@ -1186,11 +1188,11 @@ if(typeof raw!=="string"||engineFs.kind(k)!==0){continue;}
 var cb=raw.indexOf("b64:")===0?base64ToBytes(raw.slice(4)):encodeUtf8(raw.indexOf("utf8:")===0?raw.slice(5):raw);
 if(cb){engineFs.write(k,cb,false);}}catch(_eCo){}}}
 function engineWrite(norm,u8,append){
+touch(norm);
 var r=engineFs.write(norm,u8,append);
 if(r<0){engineFs.fail(norm);}
-delete setTimes[norm];
 return r===1;}
-function rawModified(norm){return engineFs?engineFs.modified(norm):(changedAt[norm]||bootMs);}
+function rawModified(norm){return engineFs?(typeof engineFs.modified==="function"?Number(engineFs.modified(norm))||0:0):changedAt[norm]||startedAt;}
 function timeOf(norm){
 var s=setTimes[norm],at=rawModified(norm);
 return s&&s.at===at?s.ms:at;}
@@ -1209,6 +1211,8 @@ for(var si=0;si<std.length;si++){
 try{if(engineFs.kind(std[si])===0){engineFs.mkdirs(std[si]);}}catch(_eStd){}}
 if(idbReady){carryOver();}else if(!idbFailed){carryPending=true;}},
 hasEngine(){return engineFs!==null;},
+/** Called with a path before it is read: a file that is open may have changes that are not here yet. */
+onRead:null,
 // Only hand local, existing directories to the page. Never turn a remote file URI into a local path.
 openDirectory(path,uriOnly){
 var web=root.MinecraftWeb;
@@ -1224,12 +1228,15 @@ return !!norm&&!isBlockedVfsPath(norm)&&this.isDirectory(norm)&&web.openVfsDirec
 size(p){
 var norm=normalizePath(p);
 if(isBlockedVfsPath(norm)){return -1;}
+if(this.onRead!==null){this.onRead(norm);}
 if(engineFs){return engineFs.size(norm);}
 var bytes=this.readBytes(norm);
 return bytes===null?-1:bytes.length;},
-// Milliseconds as java.io.File.lastModified has them, 0 if nothing is there.
+/** When a file or folder last changed, in milliseconds; 0 if there is none. Without the engine: since this page started. */
 modified(p){var norm=normalizePath(p);return this.exists(norm)?timeOf(norm):0;},
 setModified(p,ms){var norm=normalizePath(p);if(!this.exists(norm)){return false;}setTime(norm,ms);return true;},
+/** How often mods changed this path. */
+changes(p){return changes[normalizePath(p)]|0;},
 owned(p){var norm=normalizePath(p);return!isBlockedVfsPath(norm)&&(!engineFs||engineFs.owned(norm));},
 space(){return space;},
 isIdbReady(){return idbReady;},
@@ -1280,6 +1287,7 @@ saveDirs(dirs);
 return true;},
 readString(p){
 var norm=normalizePath(p);
+if(this.onRead!==null){this.onRead(norm);}
 if(engineFs){
 var eb=isBlockedVfsPath(norm)?null:engineFs.read(norm);
 return eb===null?null:decodeUtf8(eb);}
@@ -1300,6 +1308,7 @@ if(existing!==null){content=existing+content;}}
 rawSet(norm,"utf8:"+content);},
 readBytes(p){
 var norm=normalizePath(p);
+if(this.onRead!==null){this.onRead(norm);}
 if(engineFs){return isBlockedVfsPath(norm)?null:engineFs.read(norm);}
 var raw=rawGet(norm);
 if(raw===null){return null;}
@@ -1327,6 +1336,7 @@ deleteEntry(p){
 var norm=normalizePath(p);
 if(engineFs){
 if(isBlockedVfsPath(norm)){return false;}
+touch(norm);
 var dr=engineFs.remove(norm);
 if(dr<0){engineFs.fail(norm);}
 return dr===1;}
@@ -1341,11 +1351,14 @@ return true;}
 return false;},
 renameRaw(from,to){
 var a=normalizePath(from),b=normalizePath(to);
+if(this.onRead!==null){this.onRead(a);}
 if(engineFs){
 if(isBlockedVfsPath(a)||isBlockedVfsPath(b)){recordAuthBlock("vfs",b,"blocked write");return false;}
-var mt=timeOf(a),rr=engineFs.move(a,b);
+var mt=timeOf(a);
+touch(a);touch(b);
+var rr=engineFs.move(a,b);
 if(rr<0){engineFs.fail(b);}
-if(rr===1&&a!==b){delete setTimes[a];setTime(b,mt);}
+if(rr===1&&a!==b){setTime(b,mt);}
 return rr===1;}
 var raw=rawGet(a);
 if(raw===null){return false;}
@@ -1358,6 +1371,7 @@ setTime(b,mt0);
 return true;},
 copyRaw(from,to){
 var a=normalizePath(from),b=normalizePath(to);
+if(this.onRead!==null){this.onRead(a);}
 if(engineFs){
 if(isBlockedVfsPath(a)||isBlockedVfsPath(b)){recordAuthBlock("vfs",b,"blocked write");return false;}
 var cb=engineFs.kind(a)===1?engineFs.read(a):null;
