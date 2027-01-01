@@ -31,7 +31,7 @@ MOD_FIXTURES = """
 access_widener aes animals area_tools armor async_spin atomic_fields attachments awt_font campaign canopy check_table
 class_guard class_pack compare_terrain compat_120 compatibility compiled_calls compressed_stack computer crafting
 crops crosshair_compat cursor decay display empty_lists engine_arrays engine_download engine_enum engine_init
-engine_streams engine_time entrypoints exhibit face_storage factories fancymenu_compat feature_checks field_slots foreign
+engine_streams engine_time entrypoints exhibit face_storage factories fancymenu_compat feature_checks field_slots fullscreen foreign
 files food fork_join frame_capture gallery game_data game_input gamepads generated_blocks gson_output habitat handling
 harvest hidden_class_and_executor hud_cache inherited_button initializer_readers inspect_actions inspector_pipe
 jar_inflate jdk_channels jdk_net jdk_rest jdk_security jdk_xml joined_mods key_options key_trials ladder lambda_fast
@@ -42,7 +42,7 @@ movement narrowed_callback native_libraries netty_loops netty_stand_ins object_i
 openal_efx opus_loss orbs packet_context pairs pasture pipeline_capture player_setup port_interface portable portal
 prewarm profile_cost profile_properties recording recovery reflection_and_plugins registry_check registry_sync
 renderer_compat_and_url reviewed_errors routes rsa runtime_events runtime_proof scenario screen_probe server_side_mods
-server_start settings_trial shader_pacing shader_pack_folder shaping shared_save signals skin_data slabs smithing spawn_control
+server_start session_facade settings_trial shader_pacing shader_pack_folder shaping shared_save signals skin_data slabs smithing spawn_control
 spin_yield_and_map_perf spr_audio_burst starter station_activity station_evidence station_heat station_hotbar
 station_service stations statue stonecutting storage storage_evidence superflat surface_frame template_evidence
 terminal thread_calculations thread_locks thread_monitors thread_polls thread_submits thread_turns thread_whole_methods

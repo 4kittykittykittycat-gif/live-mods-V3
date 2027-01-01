@@ -7204,7 +7204,7 @@ const statics={
 ["supplyAsync(L"+SUP+";)L"+CF+";"](s){return supply(fresh(),getOf(s),null,s);},
 ["supplyAsync(L"+SUP+";L"+EXEC+";)L"+CF+";"](s,x){need(x);return supply(fresh(),getOf(s),x,s);},
 ["runAsync(Ljava/lang/Runnable;)L"+CF+";"](r){return supply(fresh(),runOf(r),null,r);},
-["runAsync(Ljava/lang/Runnable;L"+EXEC+";)L"+CF+";"](r,x){need(x);return supply(fresh(),runOf(r),x);},
+["runAsync(Ljava/lang/Runnable;L"+EXEC+";)L"+CF+";"](r,x){need(x);return supply(fresh(),runOf(r),x,r);},
 ["allOf([L"+CF+";)L"+CF+";"](all){
 const d=fresh(),n=need(all).length;
 for(let i=0;i<n;i++)need(all[i]);
@@ -91340,38 +91340,76 @@ let t=tweaks.get(p[1]);
 if(t===undefined)tweaks.set(p[1],t=[]);
 const n=p.slice(2).join(" ").replace(/<.*$/,"");
 if(t.indexOf(n)<0)t.push(n);}}
-/** The game's skin manager asks its session service for two things that need no account: the "textures" property of a
-    profile, and what such a property holds (nothing, offline). Mods do not get that service, and the manager's own
-    code runs here once a mod changed it, so it asks these two of this class instead, which knows no account. */
-const TEXTURES="webcraft/engine/Textures",AUTHLIB="com/mojang/authlib/";
-function publicTextures(parsed){
-const cp=parsed.cp,S="net/minecraft/server/Services",P="L"+AUTHLIB+"properties/Property;",T=AUTHLIB+"minecraft/MinecraftProfileTextures";
-const at=new Map();
+/** What a session service tells of a profile without any account: its "textures" property, and what that holds. Mods do
+    not get that service. Where a class of a mod, or the skin manager with a mod's changes, asks for it, it gets an
+    object that holds nothing, and these questions go to this class instead. Any other question to it is refused.
+    The skin manager's textures hold nothing, as in this port's own service. */
+const TEXTURES="webcraft/engine/Textures",AUTHLIB="com/mojang/authlib/",SESSION=AUTHLIB+"minecraft/SessionService";
+function publicTextures(parsed,ofGame){
+const cp=parsed.cp,S="net/minecraft/server/Services",P="L"+AUTHLIB+"properties/Property;",T=AUTHLIB+"minecraft/MinecraftProfileTextures",TX=AUTHLIB+"minecraft/MinecraftProfileTexture";
+const REFUSED=["joinServer(Ljava/util/UUID;Ljava/lang/String;Ljava/lang/String;)V","joinServerProtected(Ljava/util/UUID;Ljava/lang/String;)V",
+"hasJoinedServer(Ljava/lang/String;Ljava/lang/String;Ljava/net/InetAddress;)L"+AUTHLIB+"services/ProfileResult;","fetchProfile(Ljava/util/UUID;Z)L"+AUTHLIB+"services/ProfileResult;",
+"getSecurePropertyValue("+P+")Ljava/lang/String;"];
+const PROFILE="(L"+AUTHLIB+"GameProfile;)",STR="Ljava/lang/String;",OBJ="Ljava/lang/Object;",to=new Map();
+for(let i=1,n=cp.length;i<n;i++){
+const c=cp[i];
+if(!c||c.tag!==10&&c.tag!==11)continue;
+const key=c.name+c.descriptor;
+let name=null,desc=null;
+if(c.owner===S&&key==="sessionService()L"+SESSION+";"){name="service";desc="(L"+S+";)"+OBJ;}
+else if(c.owner===SESSION&&(key==="getPackedTextures"+PROFILE+P||key==="unpackTextures("+P+")L"+T+";"||key==="getTextures"+PROFILE+"L"+T+";")){
+name=ofGame&&c.name==="unpackTextures"?"noTextures":c.name;desc="("+OBJ+c.descriptor.slice(1);}
+else if(c.owner===SESSION&&REFUSED.includes(key)){name=c.name;desc="("+OBJ+c.descriptor.slice(1);}
+if(name!==null){to.set(i,cp.length);cp.push({tag:10,owner:TEXTURES,name,descriptor:desc});}}
+if(to.size===0)return;
 for(const m of parsed.methods){
-const b=m.code&&m.code.bytes;
-if(!b)continue;
-for(let i=0;i+9<=b.length;i++){
-// services.sessionService().x(one local)
-if(b[i]!==182||b[i+3]<42||b[i+3]>45||b[i+4]!==185||b[i+7]!==2||b[i+8]!==0)continue;
-const a=cp[b[i+1]<<8|b[i+2]],c=cp[b[i+5]<<8|b[i+6]];
-if(!a||a.owner!==S||a.name!=="sessionService"||!c||c.owner!==AUTHLIB+"minecraft/SessionService"||c.name!=="getPackedTextures"&&c.name!=="unpackTextures")continue;
-let n=at.get(c.name);
-if(n===undefined){
-n=cp.length;
-cp.push({tag:10,owner:TEXTURES,name:c.name,descriptor:"(L"+S+";"+c.descriptor.slice(1)});
-at.set(c.name,n);}
-b[i]=b[i+1]=b[i+2]=0;
-b[i+4]=184;b[i+5]=n>>8;b[i+6]=n&255;b[i+7]=b[i+8]=0;}}
-if(at.size===0||rt.nativeClasses.has(TEXTURES))return;
-rt.registerNativeClass(TEXTURES,{engine:true,staticMethods:{
-["getPackedTextures(L"+S+";L"+AUTHLIB+"GameProfile;)"+P](services,profile){
-const all=rt.invokeVirtual(rt.invokeVirtual(profile,"properties","()L"+AUTHLIB+"properties/PropertyMap;",[]),"get","(Ljava/lang/Object;)Ljava/util/Collection;",["textures"]);
+const b=m.code&&m.code.bytes,at=b?insnStarts(b):null;
+if(!at)continue;
+for(const p of at){
+if(b[p]!==182&&b[p]!==185)continue;
+const n=to.get(b[p+1]<<8|b[p+2]);
+if(n===undefined||n>65535)continue;
+if(b[p]===185)b[p+3]=b[p+4]=0;
+b[p]=184;b[p+1]=n>>8;b[p+2]=n&255;}}
+if(rt.nativeClasses.has(TEXTURES))return;
+const need=function(o,what){if(o==null)throw rt.makeException(_JL+"NullPointerException",what+" is null");return o;};
+const get=function(o,name,type){return rt.invokeVirtual(o,name,"()"+type,[]);};
+const nothing=function(){return rt.getStatic(T,"EMPTY","L"+T+";");};
+const say=function(text){rt.invokeInterface(rt.invokeStatic("org/slf4j/LoggerFactory","getLogger","("+STR+")Lorg/slf4j/Logger;",["SessionService"]),"org/slf4j/Logger","error","("+STR+")V",[text]);};
+const packed=function(profile){
+const all=rt.invokeVirtual(get(need(profile,"profile"),"properties","L"+AUTHLIB+"properties/PropertyMap;"),"get","("+OBJ+")Ljava/util/Collection;",["textures"]);
 const it=rt.invokeInterface(all,"java/util/Collection","iterator","()Ljava/util/Iterator;",[]);
-return rt.invokeInterface(it,"java/util/Iterator","hasNext","()Z",[])?rt.invokeInterface(it,"java/util/Iterator","next","()Ljava/lang/Object;",[]):null;},
-["unpackTextures(L"+S+";"+P+")L"+T+";"](){return rt.getStatic(T,"EMPTY","L"+T+";");}}});}
+return rt.invokeInterface(it,"java/util/Iterator","hasNext","()Z",[])?rt.invokeInterface(it,"java/util/Iterator","next","()"+OBJ,[]):null;};
+const unpack=function(property){
+const coded=rt.asJsString(get(need(property,"property"),"value",STR));
+const raw=rt.invokeVirtual(rt.invokeStatic("java/util/Base64","getDecoder","()Ljava/util/Base64$Decoder;",[]),"decode","("+STR+")[B",[coded]);
+let all;
+try{all=JSON.parse(decodeUtf8Bytes(new Uint8Array(raw)));}catch(e){say("Could not decode textures payload");return nothing();}
+all=all&&typeof all==="object"?all.textures:null;
+if(!all||typeof all!=="object"||Object.keys(all).length===0)return nothing();
+const found={};
+for(const kind of["SKIN","CAPE","ELYTRA"]){
+const one=Object.hasOwn(all,kind)?all[kind]:null;
+if(!one)continue;
+if(!/^https?:\/\/textures\.minecraft\.net\/texture\//.test(one.url)){say("Textures payload url is invalid: "+one.url);return nothing();}
+let meta=null;
+if(one.metadata&&typeof one.metadata==="object"){
+meta=rt.newInstance("java/util/HashMap","()V",[]);
+for(const k of Object.keys(one.metadata))rt.invokeInterface(meta,"java/util/Map","put","("+OBJ+OBJ+")"+OBJ,[k,String(one.metadata[k])]);}
+found[kind]=rt.newInstance(TX,"("+STR+"Ljava/util/Map;)V",[one.url,meta]);}
+// The keys that prove a signature come from the account's service.
+const signed=AUTHLIB+"SignatureState",state=rt.getStatic(signed,get(property,"signature",STR)==null?"UNSIGNED":"INVALID","L"+signed+";"),t="L"+TX+";";
+return rt.newInstance(T,"("+t+t+t+"L"+signed+";)V",[found.SKIN||null,found.CAPE||null,found.ELYTRA||null,state]);};
+const facade={__cls:TEXTURES},refused={};
+for(const key of REFUSED)refused[key.replace("(","("+OBJ)]=function(){throw rt.makeException(_JL+"SecurityException",SESSION+"."+key.slice(0,key.indexOf("("))+" is not for mods");};
+rt.registerNativeClass(TEXTURES,{engine:true,methods:{"toString()Ljava/lang/String;"(){return"SessionService";}},staticMethods:{...refused,
+["service(L"+S+";)"+OBJ](services){need(services,"services");return facade;},
+["getPackedTextures("+OBJ+PROFILE.slice(1)+P](service,profile){need(service,"service");return packed(profile);},
+["unpackTextures("+OBJ+P+")L"+T+";"](service,property){need(service,"service");return unpack(property);},
+["noTextures("+OBJ+P+")L"+T+";"]:nothing,
+["getTextures("+OBJ+PROFILE.slice(1)+"L"+T+";"](service,profile){need(service,"service");const p=packed(profile);return p===null?nothing():unpack(p);}}});}
 /** Adds to a parsed class what class tweakers asked for, and takes out what a mod marked for the other side. */
 function tweakClass(parsed){
-if(parsed.name.startsWith("net/minecraft/client/resources/SkinManager"))publicTextures(parsed);
 const t=tweaks.get(parsed.name);
 if(t!==undefined)for(let i=0;i<t.length;i++)if(parsed.interfaces.indexOf(t[i])<0)parsed.interfaces.push(t[i]);
 if(!classOwner.has(parsed.name))return;
@@ -91872,7 +91910,10 @@ installApi();
 engineFabric(rt,rt._engine);
 engineSoundPhysics(rt,rt._engine);
 engineBlocks(rt,rt._engine);
-rt._engine.options.tweak=tweakClass;
+rt._engine.options.tweak=function(parsed){
+const game=parsed.name.startsWith("net/minecraft/client/resources/SkinManager");
+if(game||classOwner.has(parsed.name))publicTextures(parsed,game);
+tweakClass(parsed);};
 setUpAdapters();
 if(opts.mixins!==false){
 if(getMixinPack()===null)say("The Mixin library is missing: mods cannot change the game");
