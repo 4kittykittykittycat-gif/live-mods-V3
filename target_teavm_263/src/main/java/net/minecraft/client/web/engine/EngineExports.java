@@ -65,6 +65,9 @@ public final class EngineExports {
 	static final int CHARSET = -46;
 	static final int THREAD = -47;
 	static final int BUFFER = -48;
+	static final int SOCKET_ADDRESS = -49;
+	static final int URL = -50;
+	static final int PROXY = -51;
 	static final int OTHER = -99;
 
 	public static void x_replace(int id, int on) {
@@ -180,6 +183,9 @@ public final class EngineExports {
 			: o instanceof java.util.Locale ? LOCALE
 			: o instanceof java.nio.charset.Charset ? CHARSET
 			: o instanceof Thread ? THREAD
+			: o instanceof java.net.InetSocketAddress ? SOCKET_ADDRESS
+			: o instanceof java.net.URL ? URL
+			: o instanceof java.net.Proxy ? PROXY
 			: o instanceof Enum ? ENUM : LibraryExports.kind(o);
 	}
 
@@ -202,7 +208,9 @@ public final class EngineExports {
 
 	public static JSObject x_text(JSObject a) {
 		Object o = Ref.in(a);
-		return Ref.outS(o instanceof java.nio.charset.Charset charset ? charset.name() : String.valueOf(o));
+		return Ref.outS(o instanceof java.nio.charset.Charset charset ? charset.name()
+			: o instanceof java.net.InetSocketAddress address ? address.getPort() + " " + address.getHostString()
+			: String.valueOf(o));
 	}
 
 	// Strings and boxes.

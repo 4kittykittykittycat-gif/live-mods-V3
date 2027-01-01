@@ -21783,19 +21783,28 @@ if(p4)return _mkIa(p4,null,null);
 const p6=_parseV6(s,allowScope);
 if(p6)return _mkIa(p6.bytes,null,p6.scope);
 return null;};
+const _iaStandIns=new Map();
 const _iaByName=function(host){
 if(host==null)return _iaLoopback();
 const s=_js(host);
 if(s.length===0)return _iaLoopback();
 if(s.toLowerCase()==="localhost")return _iaLoopback();
 const lit=_iaParseLiteral(s,true,true);
-if(lit)return lit;
+if(lit){
+// A stand-in written out as text and read back (voice mods pass the server's address on that way) keeps its name.
+if(lit._bytes.length===4)lit._hostName=_iaStandIns.get(_fmtV4(lit._bytes))||null;
+return lit;}
 // The voice relay resolves names itself. The address is a stand-in from 198.18.0.0/15, which nothing else uses.
 const udp=globalThis.WebcraftUdp;
 if(udp&&udp.available()&&/^[a-z0-9_]([a-z0-9_.-]{0,252}[a-z0-9_])?\.?$/i.test(s)){
+const name=s.toLowerCase();
 let h=0;
-for(let i=0;i<s.length;i++)h=(Math.imul(h,31)+(s.charCodeAt(i)|32))|0;
-return _mkIa(new Uint8Array([198,18+(h>>>16&1),h>>>8&255,h&255]),s,null);}
+for(let i=0;i<name.length;i++)h=(Math.imul(h,31)+name.charCodeAt(i))|0;
+for(;;h++){
+const o=_mkIa(new Uint8Array([198,18+(h>>>16&1),h>>>8&255,h&255]),s,null),ip=_fmtV4(o._bytes),held=_iaStandIns.get(ip);
+if(held!==undefined&&held!==name)continue;
+_iaStandIns.set(ip,name);
+return o;}}
 throw _mEx(_uhe,s+": offline DNS disabled");};
 const _iaOfLit=function(ip){
 if(ip==null)throw _mEx(_NPE,"ipAddressLiteral");
@@ -77103,6 +77112,9 @@ outBy["java/time/Duration"]=timeOut(-38,"getSeconds");
 outBy["java/time/Instant"]=timeOut(-39,"getEpochSecond");
 outBy[_JU+"Locale"]=textOut(-40);
 outBy[_LPN]=textOut(-43);
+outBy["java/net/InetSocketAddress"]=function(v){return keep(v,E.x_parse(-49,call(v,"getPort","()I")+" "+str(call(v,"getHostString","()Ljava/lang/String;"))));};
+outBy["java/net/URL"]=textOut(-50);
+outBy["java/net/Proxy"]=function(v){return keep(v,E.x_parse(-51,""));}; // a page has no proxies but the browser's own
 outBy["java/math/BigInteger"]=textOut(-44);
 outBy["java/math/BigDecimal"]=textOut(-45);
 outBy["com/google/common/hash/HashCode"]=textOut(-41);
@@ -77573,6 +77585,11 @@ const o=rt.newInstance(_JL+"Thread",_EA);
 o._name=String(E.x_text(e));
 return keep2(o,e);}
 case-48:return bufferIn(e,null);
+case-49:{
+const t=String(E.x_text(e)),i=t.indexOf(" ");
+return keep2(rt.newInstance("java/net/InetSocketAddress","(Ljava/lang/String;I)V",[t.slice(i+1),+t.slice(0,i)]),e);}
+case-50:return keep2(rt.newInstance("java/net/URL","(Ljava/lang/String;)V",[String(E.x_text(e))]),e);
+case-51:return keep2(rt.getStatic("java/net/Proxy","NO_PROXY","Ljava/net/Proxy;"),e);
 default:return unknown(e);}}
 function keep2(o,e){
 if(o!==null&&typeof o==="object")o.__e=e;
