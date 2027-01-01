@@ -3,13 +3,10 @@ import {hoverSlot, screenProbe, transferSlots} from "./screen_probe.mjs";
 export async function openWorldList(driver) {
     const {ev,click,waitEv,sleep,screen} = driver;
     await sleep(1500);
+    await click(512,366);
+    const opened = ms => waitEv(`/SelectWorld/.test(${screen} || "")`,ms,"saved worlds screen");
     // A loading screen of a mod can swallow the click. A player clicks again.
-    for (let i = 0; i < 5; i++) {
-        await click(512,366);
-        for (const end = Date.now()+12000; Date.now() < end && await ev(screen) === "TitleScreen";) await sleep(300);
-        if (await ev(screen) !== "TitleScreen") break;
-    }
-    await waitEv(`/SelectWorld/.test(${screen} || "")`,60000,"saved worlds screen");
+    try { await opened(25000); } catch { await click(512,366); await opened(60000); }
     const until = Date.now()+30000;
     let worlds;
     do {
