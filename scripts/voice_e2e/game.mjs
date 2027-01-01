@@ -43,7 +43,7 @@ async function server() {
 	if (!r.ok) throw new Error("No Fabric server launcher: " + r.status);
 	fs.writeFileSync(dir + "/server.jar", Buffer.from(await r.arrayBuffer()));
 	fs.writeFileSync(dir + "/eula.txt", "eula=true\n"); // a throwaway server for this test, reachable from this machine only
-	fs.writeFileSync(dir + "/server.properties", ["online-mode=false", "server-ip=127.0.0.1", "server-port=25565", "level-type=minecraft\\:flat", "generate-structures=false", "enforce-secure-profile=false",
+	fs.writeFileSync(dir + "/server.properties", ["online-mode=false", "white-list=false", "enforce-whitelist=false", "server-ip=127.0.0.1", "server-port=25565", "level-type=minecraft\\:flat", "generate-structures=false", "enforce-secure-profile=false",
 		"spawn-protection=0", "view-distance=3", "simulation-distance=3", "gamemode=creative", "difficulty=peaceful", "network-compression-threshold=256", "max-tick-time=-1", ""].join("\n"));
 	for (const m of mods) fs.copyFileSync(m.file, path.join(dir, "mods", m.name));
 	const p = start("server", JAVA, ["-Xmx1500m", "-jar", "server.jar", "nogui"], { cwd: dir });
