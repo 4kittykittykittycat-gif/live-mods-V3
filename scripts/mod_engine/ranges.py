@@ -32,6 +32,10 @@ def edit_ranges(text, edits):
     return ",".join(f"{a}-{b}" for a, b in zip(offsets[::2], offsets[1::2]))
 
 
+# Mojang's classes this port has written anew. Mods that change their users need the port's members of them too.
+WRITTEN = ["net/minecraft/server/packs/FixedPathPackResources"]
+
+
 def build(repo, output):
     manifest = json.loads((repo / "patches/manifest.json").read_text(encoding="utf-8"))
     with output.open("w", encoding="utf-8", newline="\n") as out:
@@ -47,6 +51,11 @@ def build(repo, output):
             edits = patch["edits"] if isinstance(patch, dict) else patch
             ranges = edit_ranges(data.decode("utf-8"), edits)
             print(name, source.as_posix(), ranges, item["path"], sep="\t", file=out)
+        for name in WRITTEN:
+            path = f"target_teavm_263/src/main/java/{name}.java"
+            text = (repo / path).read_bytes().decode("utf-8")
+            whole = [{"start": 0, "delete": 0, "insert": text}]
+            print(name, (repo / path).as_posix(), edit_ranges(text, whole), path, sep="\t", file=out)
     print(len(manifest["classes"]), "patched classes")
 
 
