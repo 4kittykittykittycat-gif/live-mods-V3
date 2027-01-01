@@ -284,7 +284,7 @@ jobs:
           if [ "$LINKS" != "$GITHUB_SHA" ]; then
             f=target_teavm_263/src/main/java/net/minecraft/server/packs/FixedPathPackResources.java
             git checkout -q "$GITHUB_SHA" -- "$f"
-            "$JDK25_HOME/bin/javac" --release 25 -g -nowarn -proc:none -implicit:none -d target_teavm_263/build/classes/java/main \
+            "$JDK25_HOME/bin/javac" --release 24 -g -nowarn -proc:none -implicit:none -d target_teavm_263/build/classes/java/main \
               -cp "target_teavm_263/build/classes/java/main:game263/build/libs/game263-reconstructed-flipped.jar:$(find "$MC_DIR/libraries" -name '*.jar' | tr '\n' ':')" "$f"
           fi
           python3 -I scripts/mod_engine/prepare.py --jdk "$JDK25_HOME" --jar "$MC_DIR/versions/26.3/26.3.jar" \
