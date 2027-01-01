@@ -85791,6 +85791,19 @@ rdv.setUint16(6+(subOff-infoStart),keptSub.length);
 let ro=6+(subOff-infoStart)+2;
 for(let si=0;si<keptSub.length;si++){rep.set(keptSub[si],ro);ro+=keptSub[si].length;}
 pushPatch(attrStart,attrEnd,rep);}}}
+else if(newDesc&&(aName==="MethodParameters"||aName==="RuntimeVisibleParameterAnnotations"||aName==="RuntimeInvisibleParameterAnnotations")&&buf[infoStart]>1){
+// One entry per parameter: only the last parameter, the callback info, is left.
+const n=buf[infoStart];
+let at=infoStart+1;
+for(let pi=0;pi<n-1&&at>0;pi++){
+if(aName==="MethodParameters"){at+=4;continue;}
+const c=u2(at);at+=2;
+for(let j=0;j<c&&at>0;j++)at=skipAnn(at);}
+if(at>0){
+const rep=new Uint8Array(7+attrEnd-at),rdv=new DataView(rep.buffer);
+rdv.setUint16(0,aNameIdx);rdv.setUint32(2,1+attrEnd-at);
+rep[6]=1;rep.set(buf.subarray(at,attrEnd),7);
+pushPatch(attrStart,attrEnd,rep);}}
 else if(dropSet&&aName==="RuntimeVisibleAnnotations"&&aLen>=2){
 const annCount=u2(infoStart);
 let ap=infoStart+2;
