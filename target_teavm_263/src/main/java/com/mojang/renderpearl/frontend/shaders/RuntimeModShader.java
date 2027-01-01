@@ -2,6 +2,8 @@
 
 package com.mojang.renderpearl.frontend.shaders;
 
+import com.mojang.blaze3d.webgl.GlslEs;
+import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.pipeline.ShaderSource;
 import com.mojang.renderpearl.api.pipeline.ShaderType;
 import com.mojang.renderpearl.backend.api.BackendRenderPipeline;
@@ -67,7 +69,12 @@ public final class RuntimeModShader {
 	private static final Pattern LOCATION_ATTR = Pattern.compile("\\blocation\\s*=\\s*(\\d+)");
 	private static final Pattern MAIN_DECL = Pattern.compile("\\bvoid\\s+main\\s*\\(\\s*(?:void)?\\s*\\)");
 	private static final Pattern POINT_SIZE_LINE = Pattern.compile("(?m)^[ \\t]*gl_PointSize\\s*=.*;\\s*$");
-	private static final Pattern HELPER_SAMPLER_FN = Pattern.compile("\\b\\w+\\s+(\\w+)\\s*\\(\\s*[iu]?sampler\\w+\\s+\\w+");
+	private static final Pattern FUNCTION_PARAMS = Pattern.compile("\\b\\w+\\s+(\\w+)\\s*\\(([^();{}]*\\b[iu]?sampler\\w+\\s+\\w+[^();{}]*)\\)");
+	private static final Pattern SAMPLER_PARAM = Pattern.compile("\\b[iu]?sampler\\w+\\s+\\w+\\s*$");
+	private static final Pattern TEXEL_BUFFER_DECL = Pattern.compile("(?m)^[ \\t]*uniform[ \\t]+(?:(?:highp|mediump|lowp)[ \\t]+)?([iu]?)samplerBuffer[ \\t]+(\\w+)[ \\t]*;[ \\t]*$");
+	private static final Pattern UNSIZED_ARRAY = Pattern.compile("\\b(\\w+)\\s*\\[\\s*\\]\\s*\\(");
+	/** In the macro map: some macro of it holds a part of a declaration. */
+	private static final String SPLICED = "{";
 	private static final Pattern HELPER_SAMPLER_PARAM = Pattern.compile("\\b([iu]?sampler(?:2DArray|2DShadow|2D|Cube))\\s+(\\w+)(?=\\s*[,\\)])");
 
 	private static final String[] TEXTURE_OPS = {
@@ -382,9 +389,7 @@ public final class RuntimeModShader {
 					for (Map.Entry<String, String> e : uboInstRenames.entrySet()) {
 						seg = replaceIdentifier(seg, e.getKey(), e.getValue());
 					}
-					for (Map.Entry<String, String> e : uboMemberRenames.entrySet()) {
-						seg = replaceIdentifier(seg, e.getKey(), e.getValue());
-					}
+					seg = qualifyUboMembers(seg, uboMemberRenames);
 				}
 				rebuiltUbo.append(seg);
 			}
@@ -456,6 +461,112 @@ public final class RuntimeModShader {
 
 		String full = "#version 330\n" + this.definesBlock + body;
 		return RenderPearlGlslEs.translate(full, this.type == ShaderType.FRAGMENT);
+	}
+
+	private static final Set<String> NO_TYPE_WORDS = Set.of("return", "else", "case", "in", "out", "inout", "do");
+
+	/**
+	 * Puts the block's instance name in front of its members where the name means the member: not where a struct field,
+	 * a parameter or a local variable of the same name hides it.
+	 */
+	private static String qualifyUboMembers(final String text, final Map<String, String> names) {
+		if (names.isEmpty()) {
+			return text;
+		}
+		StringBuilder out = new StringBuilder(text.length() + 128);
+		Deque<Set<String>> hidden = new ArrayDeque<>();
+		Set<String> params = new HashSet<>();
+		boolean declares = false, struct = false;
+		int structDepth = -1, parens = 0, declaredAt = 0, n = text.length(), pos = 0;
+		String before = "";
+		while (pos < n) {
+			char c = text.charAt(pos);
+			if (isIdentStart(c)) {
+				int end = pos + 1;
+				while (end < n && isIdentChar(text.charAt(end))) {
+					end++;
+				}
+				String word = text.substring(pos, end);
+				pos = end;
+				boolean afterType = !before.isEmpty() && (isIdentStart(before.charAt(0)) && !NO_TYPE_WORDS.contains(before) || before.equals("]"));
+				boolean named = afterType || declares && before.equals(",") && parens == declaredAt;
+				if (word.equals("struct")) {
+					struct = true;
+				}
+				String full = names.get(word);
+				if (named && !before.equals("struct")) {
+					declares = true;
+					declaredAt = parens;
+					if (full != null && structDepth < 0) {
+						(hidden.isEmpty() || parens > 0 ? params : hidden.peek()).add(word);
+					}
+					out.append(word);
+				} else if (full == null || before.equals(".") || structDepth >= 0 || params.contains(word) || hidden.stream().anyMatch(h -> h.contains(word))) {
+					out.append(word);
+				} else {
+					out.append(full);
+				}
+				before = word;
+				continue;
+			}
+			if (c >= '0' && c <= '9') {
+				// A number with its suffix is no name.
+				while (pos < n && (isIdentChar(text.charAt(pos)) || text.charAt(pos) == '.')) {
+					out.append(text.charAt(pos++));
+				}
+				before = "0";
+				continue;
+			}
+			if (c == '#') {
+				// Macros are replaced by text: their bodies mean the member wherever they are used.
+				int end = text.indexOf('\n', pos);
+				end = end < 0 ? n : end;
+				String line = text.substring(pos, end);
+				for (Map.Entry<String, String> e : names.entrySet()) {
+					line = replaceIdentifier(line, e.getKey(), e.getValue());
+				}
+				out.append(line);
+				pos = end;
+				continue;
+			}
+			out.append(c);
+			pos++;
+			switch (c) {
+				case '{' -> {
+					if (struct) {
+						structDepth = hidden.size();
+						struct = false;
+					}
+					hidden.push(new HashSet<>(params));
+					params.clear();
+					declares = false;
+				}
+				case '}' -> {
+					if (!hidden.isEmpty()) {
+						hidden.pop();
+					}
+					if (hidden.size() == structDepth) {
+						structDepth = -1;
+					}
+					declares = false;
+				}
+				case '(' -> parens++;
+				case ')' -> parens = Math.max(0, parens - 1);
+				case ';' -> {
+					declares = false;
+					struct = false;
+					if (parens == 0) {
+						params.clear();
+					}
+				}
+				default -> {
+				}
+			}
+			if (c > ' ') {
+				before = String.valueOf(c);
+			}
+		}
+		return out.toString();
 	}
 
 	// ES requires constant indices for fragment output arrays. Each OIT
@@ -634,13 +745,19 @@ public final class RuntimeModShader {
 	 * allocating consistent global even binding numbers in {@code bindingOf}.
 	 */
 	public String emitVulkanGlsl450(final Map<String, Integer> bindingOf) {
+		return this.emitVulkanGlsl450(bindingOf, Map.of());
+	}
+
+	/** texelFormats: what the pipeline says about its texel buffers, by name. */
+	public String emitVulkanGlsl450(final Map<String, Integer> bindingOf, final Map<String, GpuFormat> texelFormats) {
 		for (DescSlot d : this.descriptors) {
 			if (!bindingOf.containsKey(d.name)) {
 				bindingOf.put(d.name, nextAvailableBinding(bindingOf));
 			}
 		}
 
-		String body = this.preprocessedBody;
+		// Naga promotes ints in arithmetic, but not in return statements and arguments.
+		String body = GlslEs.fixImplicitIntToFloat(this.preprocessedBody);
 		StringBuilder header = new StringBuilder();
 		header.append("#version 450\n");
 		if (body.contains("RENDERPEARL_DEPTH_IS_ZERO_TO_ONE") && !this.definesBlock.contains("RENDERPEARL_DEPTH_IS_ZERO_TO_ONE")) {
@@ -668,6 +785,8 @@ public final class RuntimeModShader {
 				"textureLod(NetherNoise, (cell + f + 0.5) / NOISE_SIZE, 0.0)");
 		}
 		body = POINT_SIZE_LINE.matcher(body).replaceAll("");
+		body = sizeArrays(body);
+		body = lowerTexelBuffers(body, bindingOf, texelFormats);
 
 		// 1. Add set=0, binding=B to UBO declarations.
 		{
@@ -724,10 +843,17 @@ public final class RuntimeModShader {
 
 		if (!samplerTypes.isEmpty() || HELPER_SAMPLER_PARAM.matcher(body).find()) {
 			body = expandSamplerAliases(body, samplerTypes);
-			Set<String> helperFns = new HashSet<>();
-			Matcher hfm = HELPER_SAMPLER_FN.matcher(body);
+			// Which arguments of the shader's own functions are samplers.
+			Map<String, Set<Integer>> helperFns = new LinkedHashMap<>();
+			Matcher hfm = FUNCTION_PARAMS.matcher(body);
 			while (hfm.find()) {
-				helperFns.add(hfm.group(1));
+				String[] params = hfm.group(2).split(",");
+				Set<Integer> at = helperFns.computeIfAbsent(hfm.group(1), k -> new HashSet<>());
+				for (int i = 0; i < params.length; i++) {
+					if (SAMPLER_PARAM.matcher(params[i]).find()) {
+						at.add(i);
+					}
+				}
 			}
 			Matcher hpm = HELPER_SAMPLER_PARAM.matcher(body);
 			StringBuffer hsb = new StringBuffer(body.length() + 64);
@@ -757,20 +883,8 @@ public final class RuntimeModShader {
 				Pattern callPat = Pattern.compile("\\b(" + opsAlt + ")\\s*\\(\\s*" + Pattern.quote(sname) + "\\s*([,\\)])");
 				body = callPat.matcher(body).replaceAll("$1(" + st + "(" + sname + "_texture, " + sname + "_sampler)$2");
 			}
-			for (String helper : helperFns) {
-				Pattern hCall = Pattern.compile("\\b" + Pattern.quote(helper) + "\\s*\\(\\s*(\\w+)\\s*,");
-				Matcher cm = hCall.matcher(body);
-				StringBuffer csb = new StringBuffer(body.length() + 32);
-				while (cm.find()) {
-					String arg = cm.group(1);
-					if (samplerTypes.containsKey(arg)) {
-						cm.appendReplacement(csb, Matcher.quoteReplacement(helper + "(" + arg + "_texture, " + arg + "_sampler,"));
-					} else {
-						cm.appendReplacement(csb, Matcher.quoteReplacement(cm.group(0)));
-					}
-				}
-				cm.appendTail(csb);
-				body = csb.toString();
+			for (Map.Entry<String, Set<Integer>> helper : helperFns.entrySet()) {
+				body = splitSamplerArguments(body, helper.getKey(), helper.getValue(), samplerTypes.keySet());
 			}
 		}
 
@@ -825,6 +939,135 @@ public final class RuntimeModShader {
 		}
 
 		return header.toString() + body;
+	}
+
+	/** Passes a sampler on as texture and sampler. Works from the last call to the first, so that nested ones are done. */
+	private static String splitSamplerArguments(String body, final String function, final Set<Integer> positions, final Set<String> samplers) {
+		for (int at = body.lastIndexOf(function); at >= 0; at = at == 0 ? -1 : body.lastIndexOf(function, at - 1)) {
+			int open = at + function.length();
+			if (at > 0 && (isIdentChar(body.charAt(at - 1)) || body.charAt(at - 1) == '.')) {
+				continue;
+			}
+			while (open < body.length() && body.charAt(open) <= ' ') {
+				open++;
+			}
+			if (open >= body.length() || body.charAt(open) != '(') {
+				continue;
+			}
+			StringBuilder args = new StringBuilder();
+			int depth = 0, index = 0, start = open + 1, end = -1;
+			for (int i = open; i < body.length() && end < 0; i++) {
+				char c = body.charAt(i);
+				if (c == '(' || c == '[') {
+					depth++;
+				} else if (c == ')' || c == ']') {
+					depth--;
+				}
+				if (depth == 0 || depth == 1 && c == ',') {
+					String arg = body.substring(start, i);
+					String name = arg.trim();
+					args.append(positions.contains(index) && samplers.contains(name) ? arg.replace(name, name + "_texture, " + name + "_sampler") : arg).append(c);
+					index++;
+					start = i + 1;
+					if (depth == 0) {
+						end = i + 1;
+					}
+				}
+			}
+			if (end > 0) {
+				body = body.substring(0, open + 1) + args + body.substring(end);
+			}
+		}
+		return body;
+	}
+
+	/** Naga wants the length of an array where desktop GLSL counts the values itself. */
+	private static String sizeArrays(final String body) {
+		Matcher m = UNSIZED_ARRAY.matcher(body);
+		if (!m.find()) {
+			return body;
+		}
+		StringBuilder out = new StringBuilder(body.length() + 32);
+		int from = 0;
+		do {
+			int depth = 1, count = 1;
+			for (int i = m.end(); i < body.length() && depth > 0; i++) {
+				char c = body.charAt(i);
+				if (c == '(' || c == '[') {
+					depth++;
+				} else if (c == ')' || c == ']') {
+					depth--;
+				} else if (c == ',' && depth == 1) {
+					count++;
+				}
+			}
+			out.append(body, from, m.start()).append(m.group(1)).append('[').append(count).append("](");
+			from = m.end();
+		} while (m.find());
+		return out.append(body, from, body.length()).toString()
+			.replaceAll("\\b(\\w+)\\s*\\[\\s*\\]\\s+(\\w+)\\s*=\\s*\\1\\s*\\[(\\d+)\\]\\s*\\(", "$1[$3] $2 = $1[$3](")
+			.replaceAll("\\b(\\w+)\\s+(\\w+)\\s*\\[\\s*\\]\\s*=\\s*(\\w+)\\s*\\[(\\d+)\\]\\s*\\(", "$1 $2[$4] = $3[$4](");
+	}
+
+	/** WebGPU has no texel buffers: reads the texels out of a storage buffer, as the baked cloud shader does. */
+	private static String lowerTexelBuffers(String body, final Map<String, Integer> bindingOf, final Map<String, GpuFormat> texelFormats) {
+		Matcher m = TEXEL_BUFFER_DECL.matcher(body);
+		if (!m.find()) {
+			return body;
+		}
+		StringBuilder out = new StringBuilder(body.length() + 512);
+		List<String> names = new ArrayList<>();
+		int from = 0;
+		do {
+			String kind = m.group(1), name = m.group(2);
+			names.add(name);
+			GpuFormat format = texelFormats.get(name);
+			if (format == null) {
+				format = "i".equals(kind) ? GpuFormat.RGBA32_SINT : "u".equals(kind) ? GpuFormat.RGBA32_UINT : GpuFormat.RGBA32_FLOAT;
+			}
+			out.append(body, from, m.start())
+				.append("layout(std430, set = 0, binding = ").append(bindingOf.get(name)).append(") readonly buffer ").append(name)
+				.append("_texels { uint ").append(name).append("_data[]; };\n")
+				.append(kind).append("vec4 ").append(name).append("_texel(int i) { return ").append(kind).append("vec4(");
+			int size = format.blockSize() / format.componentCount();
+			for (int c = 0; c < 4; c++) {
+				out.append(c > 0 ? ", " : "");
+				if (c < format.componentCount()) {
+					texelComponent(out, name, format, size, c);
+				} else {
+					out.append(c < 3 ? 0 : 1).append("u".equals(kind) ? "u" : kind.isEmpty() ? ".0" : "");
+				}
+			}
+			out.append("); }");
+			from = m.end();
+		} while (m.find());
+		String result = out.append(body, from, body.length()).toString();
+		for (String name : names) {
+			result = result.replaceAll("\\btexelFetch\\s*\\(\\s*" + name + "\\s*,", name + "_texel(")
+				.replaceAll("\\btextureSize\\s*\\(\\s*" + name + "\\s*\\)",
+					"(" + name + "_data.length() * 4 / " + (texelFormats.containsKey(name) ? texelFormats.get(name).blockSize() : 16) + ")");
+		}
+		return result;
+	}
+
+	private static void texelComponent(final StringBuilder out, final String name, final GpuFormat format, final int size, final int c) {
+		int count = format.componentCount();
+		String at = "(i * " + count + " + " + c + ")";
+		String word = size == 4 ? name + "_data[" + at + "]" : name + "_data[" + at + (size == 2 ? " >> 1" : " >> 2") + "]";
+		String shift = "uint((" + at + (size == 2 ? " & 1) * 16)" : " & 3) * 8)");
+		String bits = size == 4 ? word : "((" + word + " >> " + shift + ") & " + (size == 2 ? "0xFFFFu)" : "0xFFu)");
+		// Moves the sign bit to the top and back.
+		String signed = size == 4 ? "int(" + word + ")" : "(int(" + bits + " << " + (32 - 8 * size) + "u) >> " + (32 - 8 * size) + ")";
+		out.append(switch (format.componentType()) {
+			case FLOAT_32 -> "uintBitsToFloat(" + word + ")";
+			case FLOAT_16 -> "unpackHalf2x16(" + bits + ").x";
+			case UNORM_8 -> "float(" + bits + ") / 255.0";
+			case UNORM_16 -> "float(" + bits + ") / 65535.0";
+			case SNORM_8 -> "max(float(" + signed + ") / 127.0, -1.0)";
+			case SNORM_16 -> "max(float(" + signed + ") / 32767.0, -1.0)";
+			case SINT_8, SINT_16, SINT_32 -> signed;
+			default -> bits;
+		});
 	}
 
 	private static int nextAvailableBinding(final Map<String, Integer> bindingOf) {
@@ -1093,6 +1336,11 @@ public final class RuntimeModShader {
 					String sym = mDef.group(1);
 					String val = mDef.group(2) == null ? "1" : mDef.group(2).trim();
 					macros.put(sym, val);
+					// Declarations are read before the driver's preprocessor runs, so a macro that ends one is put in here.
+					if (val.indexOf(';') >= 0 || val.indexOf('{') >= 0 || val.indexOf('}') >= 0) {
+						macros.put(SPLICED, "");
+						continue;
+					}
 					out.append(line).append('\n');
 					continue;
 				}
@@ -1108,6 +1356,14 @@ public final class RuntimeModShader {
 
 			if (!active) {
 				continue;
+			}
+			if (macros.containsKey(SPLICED)) {
+				for (Map.Entry<String, String> e : macros.entrySet()) {
+					String value = e.getValue();
+					if (value.indexOf(';') >= 0 || value.indexOf('{') >= 0 || value.indexOf('}') >= 0) {
+						line = replaceIdentifier(line, e.getKey(), value);
+					}
+				}
 			}
 			// Reflection runs before the driver preprocessor. Resolve numeric
 			// dimensions of interface arrays (notably OIT attachment counts)

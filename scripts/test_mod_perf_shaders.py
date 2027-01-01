@@ -196,7 +196,7 @@ public class GlslEsCastProbe {
         check(once.contains("// size / 2 comment stays untouched"), "Comment corrupted");
         check(once.contains("vec2 a = pos - (size / 2.0);"), "vec2 / int literal not cast:\n" + once);
         check(once.contains("vec2 b = 2.0 * size + size / float(n);"), "int*vec2 or vec2/intVar not cast:\n" + once);
-        check(once.contains("vec2 c = size + 1 / 2;"), "Precedence violated for size + 1 / 2:\n" + once);
+        check(once.contains("vec2 c = size + float(1 / 2);"), "Precedence violated for size + 1 / 2:\n" + once);
         check(once.contains("vec2 d = _uniform_instance_00_00.InSize / 2.0;"), "UBO member / int not cast:\n" + once);
         check(once.contains("float e = 1.0 - _uniform_instance_00_00.FadeScale;"), "int - UBO float not cast:\n" + once);
         check(once.contains("a /= 2.0;"), "Compound /= int not cast:\n" + once);
