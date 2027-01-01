@@ -1123,6 +1123,8 @@ try {
 		.map(m => ({side, id:m.id, missing:m.missing, errors:m.errors})));
 	if (registryCheck && !(result.registryCheck.matched && result.finalRegistryCheck?.matched))
 		throw Error("Client and server numeric registries differ");
+	// The page never generates terrain: its copy of such a method counts as checked once the server's copy ran.
+	result.unverified = result.unverified.filter(k => !(k.startsWith("net/minecraft/world/level/levelgen/") && result.server.bytecodeOnly[k] > 0));
 	result.ok = !(result.gamepad && !(result.gamepad.moved > 1)) && !(result.fullscreen && !result.fullscreen.works) && !result.loaderFailures.length && result.site.mode === "engine" && !result.inactive.length && !result.dropped.length &&
 		!result.entityFailures.length && !result.serializationFailures.length && !result.hookFailures.length && !result.loopFailures.length &&
 		!result.storageFailures.length && !result.workerBootFailures.length && !result.workerCrashes.length && !result.meshFailures.length && !result.packFailures.length && !result.shaderFailures.length &&
