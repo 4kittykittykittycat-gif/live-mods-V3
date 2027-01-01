@@ -86998,7 +86998,14 @@ m.blocked=true;
 aside.set(m.id,m);
 return false;}
 const d=m.json.depends&&typeof m.json.depends==="object"?m.json.depends:{};
-if(engineMinecraftFits(d.minecraft,m.id))return true;
+if(engineMinecraftFits(d.minecraft,m.id)){
+// A mod for this very version may carry one part per game version: like Fabric, take only those that fit.
+const up=m.parent,ud=up&&up.json.depends;
+if(up===null||engineVersionFits(ENGINE_GAME_VERSION,d.minecraft)||!engineVersionFits(ENGINE_GAME_VERSION,ud?ud.minecraft:undefined)
+||best.some(function(o){const od=o.json.depends;return!!od&&typeof od==="object"&&od[m.id]!==undefined;}))return true;
+m.aside="Made for another Minecraft version than the one running";
+aside.set(m.id,m);
+return false;}
 const wantMc=_IA(d.minecraft)?d.minecraft.join(" or "):String(d.minecraft);
 m.aside=ENGINE_FABRIC_API_RE.test(m.id)
 ?("Built for Minecraft "+wantMc+"; Fabric API must match "+ENGINE_GAME_VERSION)
