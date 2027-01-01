@@ -7379,6 +7379,8 @@ find(uri){
 var u=zipUri(uri);
 if(!u){return null;}
 var z=zipUris[pStr(u.file)];
+// Fabric Loader opens the jar of every mod this way and keeps it open.
+if(!z&&modJarBytes(u.file)){z=zipMount(u.file,null);zipUris[z.host]=z;}
 if(!z){throw zEx("FileSystemNotFoundException");}
 return z.fs;},
 path(uri){

@@ -75,5 +75,9 @@ test("a zip opens as a file system of its own, and close() writes it back", () =
 	// The jar of a running mod is no file here, but where its resources say it is (malilib looks for its languages there).
 	const bytes = call("readAllBytes", "(" + P + ")[B", zip), had = rt._modLoader, mod = path("/mods/a mod.jar"); fails(() => open(mod), NSF, "/mods/a mod.jar");
 	rt._modLoader = { mods: [{ file: "a mod.jar", dir: { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) } }] };
-	try { fs = open(mod); assert.equal(read(at(fs, "/data/é.txt")), "in the zip"); assert.equal(has(mod), 1); fails(() => open(path("/mods/other.jar")), NSF); } finally { rt._modLoader = had; }
+	try { fs = open(mod); assert.equal(read(at(fs, "/data/é.txt")), "in the zip"); assert.equal(has(mod), 1);
+		// Simple Voice Chat walks its resource packs there: Fabric Loader keeps the jar of a mod open by its URI.
+		const inside = rt.invokeStatic("java/nio/file/Paths", "get", "(Ljava/net/URI;)Ljava/nio/file/Path;", [uri("jar:file:///mods/a%20mod.jar!/data/")]);
+		assert.equal(read(pi(inside, "resolve", "(Ljava/lang/String;)" + P, "é.txt")), "in the zip"); fails(() => rt.invokeStatic("java/nio/file/Paths", "get", "(Ljava/net/URI;)Ljava/nio/file/Path;", [uri("jar:file:///mods/other.jar!/data/")]), "nio/file/FileSystemNotFoundException");
+		fails(() => open(path("/mods/other.jar")), NSF); } finally { rt._modLoader = had; }
 });

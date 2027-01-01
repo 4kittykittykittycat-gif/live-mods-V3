@@ -447,7 +447,7 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.quick != '[]' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -469,6 +469,7 @@ jobs:
           CHROME_PATH: /usr/bin/google-chrome
           CHROME_FLAGS: --no-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist --autoplay-policy=no-user-gesture-required
           WORLD_MS: 420000
+          DEEP_PACKS: 3
           TITLE_MS: 300000
         run: |
           for f in site/minecraft-web-*.js; do
@@ -477,10 +478,15 @@ jobs:
           done || true
           python3 scripts/serve_minecraft_web.py --web site --port 8264 > serve.log 2>&1 &
           sleep 3
-          node scripts/mod_engine/live_check.mjs --url "http://127.0.0.1:8264/?webgl&seed=8675309" --repo . --out build/live --settle 5 \
-            --interact --name "$(echo "$MODS" | tr , - | cut -c1-60)" --slugs "$MODS" > live.out 2>&1 || true
-          mkdir -p out && cp build/live/*.json build/live/*.log build/live/*.jpg live.out out/ 2>/dev/null || true
-          echo "name=quick-$(echo "$MODS" | tr , - | cut -c1-60)" >> "$GITHUB_ENV"
+          deep=$(jq -r 'if .deep then "--deep" else "" end' ci/request.json); mkdir -p out
+          # "+" between mods plays them one after the other in this job.
+          for m in $(echo "$MODS" | tr + ' '); do
+            n=$(echo "$m" | tr , - | cut -c1-60)
+            timeout 900 node scripts/mod_engine/live_check.mjs --url "http://127.0.0.1:8264/?webgl&seed=8675309" --repo . --out build/live --settle 5 \
+              --interact $deep --name "$n" --slugs "$m" > "out/$n.out" 2>&1 || true
+          done
+          cp build/live/*.json build/live/*.log build/live/*.jpg out/ 2>/dev/null || true
+          echo "name=quick-$(echo "$MODS" | tr ,+ -- | cut -c1-60)" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: "${{ env.name }}", path: out, retention-days: 7 }

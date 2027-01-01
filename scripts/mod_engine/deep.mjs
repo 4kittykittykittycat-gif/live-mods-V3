@@ -1,0 +1,308 @@
+// A deeper look at a mod than "it starts": what it adds is used once. Items are handed out and read back from the
+// player's inventory, blocks are set, creatures are summoned, every key of a mod is pressed, its settings screen is
+// opened through Mod Menu, the resource packs inside its jar are switched on, and the world is left and entered again.
+//   problems  something a player would notice; fails the run
+//   notes     what may be as the mod wants it (a block that needs ground, a creature that is not for /summon)
+import {reopenWorld} from "./storage.mjs";
+import {screenProbe} from "./screen_probe.mjs";
+import {writeFileSync} from "node:fs";
+import {join} from "node:path";
+
+/** What some mods are for, tried once. Each gives back problems. Keyed by mod id. */
+const TRIALS = {
+    // A mace hit on a mob must show the frames, drawn with the chosen pack.
+    async "impact-frames"({ev, chat, sleep, press, page, shot, outDir, name}, out) {
+        const handler = "fox/impact_frames/client/ImpactFramesHandler", trigger = "fox/impact_frames/client/ImpactFrameTrigger";
+        await page("choose", [...(await page("packs")).chosen, "impact-frames:black_flash"]);
+        await out.reload();
+        await chat("/gamemode survival"); await chat("/difficulty easy"); await sleep(500);
+        // A flat place above the trees.
+        await chat("/execute at @s run fill ~-4 180 ~-4 ~4 180 ~8 minecraft:stone"); await sleep(600);
+        await chat("/execute at @s run tp @s ~ 181 ~ 0 12"); await chat("/clear @s"); await chat("/give @s minecraft:mace"); await sleep(2500);
+        // What the mod is set to, and with "all hits" from its settings screen in the second round.
+        const state = set => ev(`(() => { const r = globalThis.__minecraftEngineSite.engine.runtime, H = "${handler}", T = "${trigger}", B = "Ljava/lang/Boolean;";
+            const P = "fox/impact_frames/client/Preset", preset = r.getStatic(H, "currentPreset", "L" + P + ";");
+            if (!preset) return {preset:null};
+            const t = r.invokeVirtual(r.getField(preset, P, "triggers", "Ljava/util/ArrayList;"), "get", "(I)Ljava/lang/Object;", [0]), yes = r.getField(t, T, "enabled", B);
+            if (${!!set}) { for (const f of ["acceptAllHit", "acceptAllItems", "acceptAllEntities"]) r.putField(t, T, f, B, yes); r.putField(t, T, "length", "F", 1500); }
+            return {enabled:r.getStatic(H, "globalEnabled", "Z"), length:r.getField(t, T, "length", "F"), frames:r.getField(t, T, "frameCount", "I"), last:r.getStatic(H, "lastImpactFramesTimestamp", "F"),
+                accepts:["enabled", "acceptAllHit", "acceptFullHit", "acceptCritHit", "acceptMace", "acceptKill", "acceptHostileMobs", "acceptSpecialWeapons"].filter(f => { const v = r.getField(t, T, f, B); return v === true || v === 1 || !!(v && typeof v === "object" && (v.value ?? v._value ?? v.v)) ; })}; })()`);
+        out.rounds = [];
+        const pictures = [];
+        for (const all of [false, true]) {
+            const round = {before:await state(all)}; out.rounds.push(round);
+            await ev(`(() => { const r = globalThis.__minecraftEngineSite.engine.runtime, w = globalThis.__frames = {played:0, shots:[], last:false}; const c = document.querySelector("canvas");
+                const f = () => { const on = !!r.getStatic("${handler}", "playing", "Z"); if (on && !w.last) w.played++; w.last = on;
+                    if (on && w.shots.length < 8) w.shots.push(c.toDataURL("image/jpeg", 0.7)); if (!w.stop) requestAnimationFrame(f); }; requestAnimationFrame(f); })()`);
+            for (let i = 0; i < 3; i++) {
+                await chat("/execute at @s run summon minecraft:husk ~ ~ ~2 {NoAI:1b,Silent:1b" + (all ? "" : ",Health:2f") + "}"); await sleep(3000);
+                if (!i) await shot("deep-target" + (all ? 2 : 1));
+                await press("left", 120); await sleep(2500);
+                await chat("/data get entity @e[type=minecraft:husk,limit=1] Health"); await sleep(600);
+                await chat("/kill @e[type=minecraft:husk]"); await sleep(600);
+            }
+            const seen = await ev("(() => { const w = globalThis.__frames; w.stop = true; return w; })()", 60000);
+            round.played = seen.played; round.after = await state(false); pictures.push(...seen.shots);
+        }
+        writeFileSync(join(outDir, name + "-impact.json"), JSON.stringify(pictures));
+        await chat("/difficulty peaceful");
+        return out.rounds.flatMap((r, i) => r.played ? [] : [i ? "with All hits on, hits show no impact frame" : "kills show no impact frame"]);
+    }
+};
+const VANILLA_KEYS = new Set(["key.advancements","key.attack","key.back","key.chat","key.command","key.debug.clearChat","key.debug.copyLocation","key.debug.copyRecreateCommand","key.debug.crash","key.debug.debugOptions","key.debug.dumpDynamicTextures","key.debug.dumpVersion","key.debug.focusPause","key.debug.fpsCharts","key.debug.improvedTransparency","key.debug.lightmapTexture","key.debug.modifier","key.debug.networkCharts","key.debug.overlay","key.debug.profiling","key.debug.profilingChart","key.debug.reloadChunk","key.debug.reloadResourcePacks","key.debug.showAdvancedTooltips","key.debug.showChunkBorders","key.debug.showHitboxes","key.debug.spectate","key.debug.switchGameMode","key.drop","key.forward","key.friends","key.fullscreen","key.hotbar.1","key.hotbar.2","key.hotbar.3","key.hotbar.4","key.hotbar.5","key.hotbar.6","key.hotbar.7","key.hotbar.8","key.hotbar.9","key.inventory","key.jump","key.left","key.loadToolbarActivator","key.mouse","key.pickItem","key.playerlist","key.quickActions","key.right","key.saveToolbarActivator","key.screenshot","key.smoothCamera","key.sneak","key.socialInteractions","key.spectatorHotbar","key.spectatorOutlines","key.sprint","key.swapOffhand","key.toggleGui","key.togglePerspective","key.toggleSpectatorShaderEffects","key.use"]);
+
+/** At most n of a list, spread over all of it. */
+export function spread(list, n) {
+    return list.length <= n ? [...list] : Array.from({length:n}, (_, i) => list[Math.floor(i * list.length / n)]);
+}
+
+// Runs in the page.
+export function deepPage(what, arg, r = globalThis.__minecraftEngineSite.engine.runtime) {
+    const mc = "net/minecraft/client/Minecraft", repoType = "net/minecraft/server/packs/repository/PackRepository", packType = "net/minecraft/server/packs/repository/Pack";
+    const key = "net/minecraft/client/KeyMapping", options = "net/minecraft/client/Options", screenType = "net/minecraft/client/gui/screens/Screen";
+    const client = r.invokeStatic(mc, "getInstance", "()L" + mc + ";", []);
+    const call = (o, name, desc, a = []) => r.invokeVirtual(o, name, desc, a);
+    const list = c => Array.from(r.invokeInterface(c, "java/util/Collection", "toArray", "()[Ljava/lang/Object;", []));
+    const text = c => c ? String(r.invokeInterface(c, "net/minecraft/network/chat/Component", "getString", "()Ljava/lang/String;", [])) : "";
+    const javaList = xs => { const l = r.newInstance("java/util/ArrayList", "()V", []); for (const x of xs) r.invokeInterface(l, "java/util/List", "add", "(Ljava/lang/Object;)Z", [x]); return l; };
+    const opts = () => r.getField(client, mc, "options", "L" + options + ";");
+    const gui = () => r.getField(client, mc, "gui", "Lnet/minecraft/client/gui/Gui;");
+    if (what === "packs") {
+        const repo = call(client, "getResourcePackRepository", "()L" + repoType + ";");
+        const chosen = list(call(repo, "getSelectedIds", "()Ljava/util/Collection;")).map(String);
+        return {chosen, all:list(call(repo, "getAvailablePacks", "()Ljava/util/Collection;")).map(p => ({id:String(call(p, "getId", "()Ljava/lang/String;")),
+            title:text(call(p, "getTitle", "()Lnet/minecraft/network/chat/Component;")), required:!!call(p, "isRequired", "()Z")}))};
+    }
+    if (what === "choose") {
+        const repo = call(client, "getResourcePackRepository", "()L" + repoType + ";");
+        call(repo, "setSelected", "(Ljava/util/Collection;)V", [javaList(arg)]);
+        return list(call(repo, "getSelectedIds", "()Ljava/util/Collection;")).map(String);
+    }
+    if (what === "busy") return !!call(gui(), "overlay", "()Lnet/minecraft/client/gui/screens/Overlay;");
+    if (what === "sources") {
+        // Which pack each of these files comes from now.
+        const rm = call(client, "getResourceManager", "()Lnet/minecraft/server/packs/resources/ResourceManager;"), out = {};
+        for (const [ns, path] of arg) {
+            const id = r.invokeStatic("net/minecraft/resources/Identifier", "fromNamespaceAndPath", "(Ljava/lang/String;Ljava/lang/String;)Lnet/minecraft/resources/Identifier;", [ns, path]);
+            const found = r.invokeInterface(rm, "net/minecraft/server/packs/resources/ResourceProvider", "getResource", "(Lnet/minecraft/resources/Identifier;)Ljava/util/Optional;", [id]);
+            const one = call(found, "orElse", "(Ljava/lang/Object;)Ljava/lang/Object;", [null]);
+            out[ns + ":" + path] = one ? String(call(one, "sourcePackId", "()Ljava/lang/String;")) : null;
+        }
+        return out;
+    }
+    if (what === "inventory") {
+        const player = r.getField(client, mc, "player", "Lnet/minecraft/client/player/LocalPlayer;");
+        const bag = call(player, "getInventory", "()Lnet/minecraft/world/entity/player/Inventory;"), out = [];
+        for (let i = 0; i < 36; i++) {
+            const s = call(bag, "getItem", "(I)Lnet/minecraft/world/item/ItemStack;", [i]);
+            if (!call(s, "isEmpty", "()Z")) out.push(String(call(call(s, "getItem", "()Lnet/minecraft/world/item/Item;"), "toString", "()Ljava/lang/String;")));
+        }
+        return out;
+    }
+    if (what === "entities") {
+        const reg = r.getStatic("net/minecraft/core/registries/BuiltInRegistries", "ENTITY_TYPE", "Lnet/minecraft/core/DefaultedRegistry;");
+        const ids = r.invokeInterface(reg, "net/minecraft/core/Registry", "keySet", "()Ljava/util/Set;", []);
+        return list(ids).map(id => String(call(id, "toString", "()Ljava/lang/String;"))).filter(x => !x.startsWith("minecraft:")).sort();
+    }
+    if (what === "keys" || what === "press" || what === "release") {
+        const all = Array.from(r.getField(opts(), options, "keyMappings", "[L" + key + ";")).filter(Boolean);
+        const name = k => String(call(k, "getName", "()Ljava/lang/String;"));
+        if (what === "keys") return all.map(name);
+        const k = all.find(k => name(k) === arg);
+        if (!k) throw Error("No key " + arg);
+        call(k, "setDown", "(Z)V", [what === "press" ? 1 : 0]);
+        if (what === "press") r.putField(k, key, "clickCount", "I", 1);
+        return true;
+    }
+    if (what === "mods") return (r._modLoader?.mods || []).filter(m => !m.parent).map(m => ({id:m.id, file:m.file, menu:!!m.json?.entrypoints?.modmenu}));
+    if (what === "config") {
+        const back = call(gui(), "screen", "()L" + screenType + ";");
+        const s = r.invokeStatic("com/terraformersmc/modmenu/ModMenu", "getConfigScreen", "(Ljava/lang/String;L" + screenType + ";)L" + screenType + ";", [arg, back]);
+        if (!s) return null;
+        call(gui(), "setScreen", "(L" + screenType + ";)V", [s]);
+        return r._getClassName(s).split("/").pop();
+    }
+    if (what === "close") { call(gui(), "setScreen", "(L" + screenType + ";)V", [null]); return true; }
+    if (what === "screen") { const s = call(gui(), "screen", "()L" + screenType + ";"); return s ? r._getClassName(s).split("/").pop() : ""; }
+    throw Error("Unknown " + what);
+}
+
+/** The packs inside a jar with the files each would replace, as {dir: [[namespace, path]]}. names = entries of the jar. */
+export function bundledPacks(names) {
+    const out = {};
+    for (const n of names) if (/.\/pack\.mcmeta$/.test(n)) out[n.slice(0, -"pack.mcmeta".length)] = [];
+    for (const n of names) for (const dir of Object.keys(out)) {
+        const m = n.startsWith(dir) && n.slice(dir.length).match(/^assets\/([a-z0-9_.-]+)\/(.+[^/])$/);
+        if (m) out[dir].push([m[1], m[2]]);
+    }
+    for (const dir of Object.keys(out)) if (!out[dir].length) delete out[dir];
+    return out;
+}
+
+export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
+    const {ev, chat, ask, key, click, shot, sleep, waitEv, inWorld, log, worldMs} = driver;
+    const page = (what, arg, ms = 60000) => ev(`(${deepPage})(${JSON.stringify(what)}, ${JSON.stringify(arg ?? null)})`, ms);
+    const problems = out.problems = [], notes = out.notes = [];
+    const only = process.env.DEEP_STEPS?.split(",");
+    const step = async (name, run) => {
+        if (only && !only.includes(name)) return;
+        const from = Date.now(), mark = log.length;
+        try { await run(); } catch (e) { problems.push(name + ": " + String(e?.message || e).slice(0, 300)); }
+        // Whatever went wrong, the next step starts in the world.
+        if (!await ev(inWorld).catch(() => false)) {
+            const left = await page("screen").catch(() => "?");
+            await page("close").catch(() => {}); await sleep(1500);
+            if (!await ev(inWorld).catch(() => false)) { problems.push(name + ": not back in the world (" + left + ")"); }
+        }
+        (out.ms ||= {})[name] = Date.now() - from;
+        (out.logLines ||= {})[name] = [mark, log.length];
+    };
+    const shots = {n:0}, picture = name => shots.n++ < 12 ? shot("deep-" + name) : null;
+    await chat("/gamerule advance_time false"); await chat("/time set day"); await chat("/difficulty peaceful"); await sleep(800);
+
+    await step("items", async () => {
+        const some = spread(items, 27);
+        out.items = {all:items.length, given:some.length};
+        if (!some.length) return;
+        await chat("/clear @s"); await sleep(700);
+        for (const id of some) { await chat("/give @s " + id + " 1"); await sleep(120); }
+        let missing = some;
+        for (let i = 0; i < 20 && missing.length; i++) { await sleep(700); const have = new Set((await page("inventory")).map(x => x.replace(/^\d+ /, ""))); missing = some.filter(x => !have.has(x)); }
+        if (missing.length) { out.items.missing = missing; (missing.length > some.length / 4 ? problems : notes).push("items not in the inventory: " + missing.slice(0, 6).join(" ")); }
+        await key("e", "KeyE", 69); await sleep(2500); await picture("items"); await key("Escape", "Escape", 27); await sleep(700);
+        for (let i = 1; i <= Math.min(9, some.length); i++) {
+            await key(String(i), "Digit" + i, 48 + i); await sleep(300);
+            await driver.press("right", 150).catch(() => {});
+            await sleep(300);
+            const s = await page("screen");
+            if (s) { (out.items.screens ||= []).push(s); await key("Escape", "Escape", 27); await sleep(500); if (await page("screen")) await page("close"); }
+        }
+    });
+    await step("blocks", async () => {
+        const some = spread([...blocks], 24);
+        out.blocks = {all:blocks.length, set:some.length};
+        if (!some.length) return;
+        await chat("/execute at @s run fill ~-7 ~4 ~4 ~7 ~4 ~12 minecraft:stone"); await sleep(600);
+        const stays = []; let at = 0;
+        for (const id of some) {
+            const x = (at % 8) * 2 - 7, z = 5 + Math.floor(at / 8) * 3; at++;
+            await chat(`/execute at @s run setblock ~${x} ~5 ~${z} ${id}`); await sleep(180);
+            stays.push([id, `block ~${x} ~5 ~${z} ${id}`]);
+        }
+        await sleep(1500); await picture("blocks");
+        const gone = [];
+        for (const [id, where] of stays) if (!await ask(where)) gone.push(id);
+        out.blocks.stayed = some.length - gone.length;
+        if (gone.length) { out.blocks.gone = gone; (gone.length > some.length * 0.6 && some.length > 3 ? problems : notes).push("blocks that did not stay: " + gone.slice(0, 6).join(" ")); }
+        await chat("/execute at @s run fill ~-7 ~4 ~4 ~7 ~6 ~12 minecraft:air"); await sleep(500);
+    });
+    await step("creatures", async () => {
+        const all = await page("entities"), some = spread(all, 14);
+        out.creatures = {all:all.length, summoned:0};
+        if (!some.length) return;
+        await chat("/difficulty easy"); await sleep(300);
+        const mark = log.length;
+        for (const id of some) { await chat(`/summon ${id} ~3 ~1 ~4`); await sleep(350); }
+        await sleep(3500); await picture("creatures");
+        out.creatures.summoned = log.slice(mark).filter(l => /\[CHAT\].*Summoned new/.test(l)).length;
+        if (out.creatures.summoned < some.length) notes.push(`${some.length - out.creatures.summoned} of ${some.length} creatures not summoned`);
+        if (!out.creatures.summoned && some.length > 2) problems.push("no creature could be summoned");
+        await chat("/kill @e[type=!minecraft:player]"); await chat("/difficulty peaceful"); await sleep(1000);
+    });
+    await step("packs", async () => {
+        const before = await page("packs"), ids = before.all.map(p => p.id);
+        out.packs = {listed:before.all, used:{}};
+        if (!packs.length) return;
+        // The pack a folder became: its id names the folder.
+        for (const {dir, files} of packs.slice(0, +(process.env.DEEP_PACKS || 10))) {
+            const last = dir.replace(/\/$/, "").split("/").pop();
+            const id = ids.find(x => x === last || x.endsWith(":" + last) || x.endsWith("/" + last)) || ids.find(x => x.includes(last));
+            if (!id) { (out.packs.unlisted ||= []).push(last); continue; }
+            if (before.chosen.includes(id)) { out.packs.used[id] = "already on"; continue; }
+            await page("choose", [...before.chosen.filter(x => !packs.some(p => x.includes(p.dir.replace(/\/$/, "").split("/").pop()))), id]);
+            await reload();
+            const from = await page("sources", files.filter(f => !/\.(mcmeta|json|fsh|vsh|glsl)$/.test(f[1])).slice(0, 8).concat(files.slice(0, 2)));
+            const own = Object.values(from).filter(x => x === id).length;
+            out.packs.used[id] = own + " of " + Object.keys(from).length + " files";
+            if (!own) problems.push("pack " + id + " is on, but the game does not use its files");
+            await picture("pack-" + last.replace(/[^a-z0-9_-]/gi, ""));
+        }
+        if (Object.keys(out.packs.used).length) { await page("choose", before.chosen); await reload(); await listScreen(); }
+    });
+    async function reload() {
+        await page("choose", (await page("packs")).chosen);
+        await driver.rawKey("rawKeyDown", "F3", "F3", 114); await sleep(150); await key("t", "KeyT", 84); await driver.rawKey("keyUp", "F3", "F3", 114);
+        for (let i = 0; i < 20 && !await page("busy"); i++) await sleep(150);
+        await waitEv(`!(${deepPage})("busy")`, 120000, "the packs to load");
+        await sleep(1200);
+    }
+    // What a player sees: Escape, Options, Resource Packs.
+    async function listScreen() {
+        const button = async label => { const s = await ev(`(${screenProbe})("destinations")`); return s?.buttons.find(b => b && b.active && b.label.startsWith(label)); };
+        await key("Escape", "Escape", 27); await sleep(1200);
+        for (const label of ["Options", "Resource Packs"]) { const b = await button(label); if (!b) { notes.push("no button " + label); break; } await click(...b.point); await sleep(1500); }
+        out.packs.screen = await page("screen");
+        await shot("deep-pack-screen");
+        await page("close"); await sleep(800);
+    }
+    await step("keys", async () => {
+        if (modIds.includes("voicechat")) {
+            // Its setup guide opens on every key until it is answered.
+            await page("press", "key.voice_chat"); await sleep(500); await page("release", "key.voice_chat"); await sleep(1500);
+            for (let i = 0; i < 3; i++) { const b = (await ev(`(${screenProbe})("destinations")`))?.buttons.find(b => b?.active && /Skip|Finish/.test(b.label)); if (!b) break; await click(...b.point); await sleep(1500); }
+            if (await page("screen")) { await key("Escape", "Escape", 27); await sleep(800); }
+        }
+        const mine = (await page("keys")).filter(k => !VANILLA_KEYS.has(k));
+        out.keys = {names:mine, screens:{}};
+        for (const k of mine.slice(0, 25)) {
+            for (let again = 0; again < 2; again++) {
+                await page("press", k); await sleep(350); await page("release", k); await sleep(450);
+                const s = await page("screen");
+                if (!s) continue;
+                out.keys.screens[k] = s;
+                await sleep(900); await picture("key-" + k.replace(/[^a-z0-9]+/gi, "-").slice(-30));
+                await key("Escape", "Escape", 27); await sleep(700);
+                if (await page("screen")) { await key("Escape", "Escape", 27); await sleep(700); }
+                if (await page("screen")) { notes.push("Escape does not close " + s); await page("close"); await sleep(500); }
+                break;
+            }
+            if (!await ev(inWorld)) throw Error("left the world after key " + k);
+        }
+    });
+    await step("settings", async () => {
+        out.settings = {};
+        for (const m of (await page("mods")).filter(m => m.menu && modIds.includes(m.id)).slice(0, 4)) {
+            let s;
+            try { s = await page("config", m.id); } catch (e) { problems.push("settings of " + m.id + ": " + e.message.slice(0, 250)); continue; }
+            out.settings[m.id] = s;
+            if (!s) { notes.push(m.id + " has no settings screen without another mod"); continue; }
+            await sleep(2500); await picture("settings-" + m.id);
+            const open = await page("screen");
+            if (!open) problems.push("the settings screen of " + m.id + " closed by itself");
+            await key("Escape", "Escape", 27); await sleep(900);
+            if (await page("screen")) { await page("close"); await sleep(600); }
+        }
+    });
+    await step("moving", async () => {
+        await chat("/gamemode survival"); await chat("/effect give @s minecraft:resistance 60 4 true"); await sleep(400);
+        const a = await ev("(s=>[s.x,s.y,s.z])(EaglerMods.getState())");
+        for (const [k, c, v] of [["w", "KeyW", 87], ["d", "KeyD", 68], ["s", "KeyS", 83], ["a", "KeyA", 65]]) {
+            await driver.rawKey("rawKeyDown", k, c, v); await sleep(1500); await driver.rawKey("keyUp", k, c, v); await sleep(200);
+        }
+        const b = await ev("(s=>[s.x,s.y,s.z])(EaglerMods.getState())");
+        out.moved = {from:a, to:b};
+        for (let i = 0; i < 4; i++) { await driver.press("left", 200); }
+    });
+    for (const id of modIds) if (Object.hasOwn(TRIALS, id)) await step("trial", async () => {
+        out.trial = {};
+        problems.push(...await TRIALS[id]({...driver, page}, Object.defineProperty(out.trial, "reload", {value:reload})));
+    });
+    await step("rejoin", async () => {
+        const had = (await page("inventory")).length;
+        out.rejoin = {had};
+        await reopenWorld(driver, out.rejoin);
+        for (let i = 0; i < 10; i++) { out.rejoin.have = (await page("inventory")).length; if (out.rejoin.have >= had) break; await sleep(1000); }
+        if (out.rejoin.have < had) problems.push(`after rejoining ${out.rejoin.have} of ${had} stacks are left`);
+    });
+    out.ok = !problems.length;
+}

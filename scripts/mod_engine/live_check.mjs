@@ -64,6 +64,8 @@ import {checkSignals,readSignals} from "./signals.mjs";
 import {checkCanopy} from "./canopy.mjs";
 import {readCommands,runCommands} from "./commands.mjs";
 import {handlingCases,readHandling} from "./handling.mjs";
+import {bundledPacks,deepChecks} from "./deep.mjs";
+import {execFileSync} from "node:child_process";
 
 const args = process.argv.slice(2);
 const opt = (n, d) => { const i = args.indexOf("--" + n); return i < 0 ? d : args[i + 1]; };
@@ -241,7 +243,9 @@ const sharedSave=args.includes("--share-save") ? saveMembers({faceStorage:faceBl
 const faceItem=faceBlock ? drawerItem(sharedSave?.includes("market") ? market : null) : undefined;
 if (waitTicking && (!worldProbe || (!play && !entities.length && !harvesting && !market)))
     throw Error("--wait-ticking needs --world-probe and --play, --entities, --market or --harvest");
-const features = !!(play || commands.length || visits.length || generatedBlocks.length || recipes.length || uses.length || crops.length || entities.length ||
+// Uses what a mod adds once, opens its settings, switches its packs on and enters the world again (deep.mjs).
+const deep = args.includes("--deep");
+const features = !!(deep || play || commands.length || visits.length || generatedBlocks.length || recipes.length || uses.length || crops.length || entities.length ||
     armor.length || toolCases.length || harvesting || display || pairs.length || slabs.length || signals || canopy || handling || stations.length || route || scenario || menus ||
     migrations || market || landscape || placedTemplate || faceBlock || terminal || portal || keyTrials || xpOrbs || vein || movement || pasture || statue || gallery || smithing || habitat || recovery || workshop);
 const interact = features || args.includes("--interact");
@@ -276,6 +280,7 @@ function includeJar(path,sha256) {
 const jarDir = join(scratch, "named-jars", runName); mkdirSync(jarDir, { recursive: true });
 // By the slug of every jar, so that a mod's library is set up as well.
 const setup = playerSetup(slugs, slugs.flatMap(s => (bySlug.get(s)?.items || []).map(it => it.slug).filter(Boolean)));
+if (deep && !slugs.includes("modmenu")) setup.libraries.push("modmenu");
 for (const s of [...slugs, ...setup.libraries]) {
 	if (s.endsWith(".jar")) { includeJar(s); continue; }
 	const t = bySlug.get(s);
@@ -306,7 +311,7 @@ const replies=trackReplies(log,waitLog);
 const errors = []; const t0 = Date.now();
 // Lines a desktop prints too (reviewed-errors.json) are reported, but do not fail the run.
 const reviewList = readReviewed(); let open = errors;
-const reviewSlugs = [...new Set(slugs.flatMap((s) => [s, ...(bySlug.get(s)?.items || []).map((it) => it.slug)]))];
+const reviewSlugs = [...new Set([...slugs, ...setup.libraries].flatMap((s) => [s, ...(bySlug.get(s)?.items || []).map((it) => it.slug)]))];
 function weighLog() {
 	const split = reviewErrors(errors, reviewSlugs, reviewList);
 	open = split.open;
@@ -949,6 +954,16 @@ try {
 			};
 			const driver = {ev,chat,ask,query,prepareRecipe,sendCommands,waitReply:replies.waitReply,count,key,chord,click,move,typeText,shot,canvasShot,waitEv,sleep,press,reloadProfile,screen:SCREEN,log,waitLog,phase,
 				inWorld,worldMs:worldTimeout,scroll,wheel:wheel ? scroll : null,workbenchConversion};
+			driver.outDir = outDir; driver.name = runName;
+			driver.rawKey = (type, key, code, windowsVirtualKeyCode) => send("Input.dispatchKeyEvent", {type, key, code, windowsVirtualKeyCode});
+			if (deep) {
+				// Only the jars under test, not their libraries: the last item of a slug is the mod itself.
+				const own = new Set(slugs.flatMap(s => s.endsWith(".jar") ? [basename(s)] : (bySlug.get(s)?.items || []).filter(it => it.slug === s).map(it => it.filename)));
+				const mine = jars.filter(j => own.has(basename(j)));
+				const names = mine.flatMap(j => execFileSync("unzip", ["-Z1", j], {maxBuffer:1 << 28}).toString().split("\n"));
+				const modIds = mine.map(j => { try { return JSON.parse(execFileSync("unzip", ["-p", j, "fabric.mod.json"]).toString().replace(/[\u0000-\u0009\u000b-\u001f]/g, " ")).id; } catch { return ""; } }).filter(Boolean);
+				await deepChecks(driver, {items:ids, blocks:[...blocks], packs:Object.entries(bundledPacks(names)).map(([dir, files]) => ({dir, files})), modIds}, result.deep = {});
+			}
 			const checks={
 				commands:commands.length && (()=>runCommands(driver,commands,steps.commands=[])),
 				scenario:scenario && (()=>runScenario(driver,scenario,steps.scenario={})),
@@ -1125,7 +1140,7 @@ try {
 		throw Error("Client and server numeric registries differ");
 	// The page never generates terrain: its copy of such a method counts as checked once the server's copy ran.
 	result.unverified = result.unverified.filter(k => !(k.startsWith("net/minecraft/world/level/levelgen/") && result.server.bytecodeOnly[k] > 0));
-	result.ok = !(result.gamepad && !(result.gamepad.moved > 1)) && !(result.fullscreen && !result.fullscreen.works) && !result.loaderFailures.length && result.site.mode === "engine" && !result.inactive.length && !result.dropped.length &&
+	result.ok = !(result.deep && !result.deep.ok) && !(result.gamepad && !(result.gamepad.moved > 1)) && !(result.fullscreen && !result.fullscreen.works) && !result.loaderFailures.length && result.site.mode === "engine" && !result.inactive.length && !result.dropped.length &&
 		!result.entityFailures.length && !result.serializationFailures.length && !result.hookFailures.length && !result.loopFailures.length &&
 		!result.storageFailures.length && !result.workerBootFailures.length && !result.workerCrashes.length && !result.meshFailures.length && !result.packFailures.length && !result.shaderFailures.length &&
 		!result.unhooked.length && !result.unverified.length && !result.left.length &&
