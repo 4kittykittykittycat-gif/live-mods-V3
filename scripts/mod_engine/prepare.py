@@ -345,7 +345,7 @@ def prepare(args):
     game = REPO / "game263/build/libs/game263-reconstructed-flipped.jar"
     table = TARGET / "build/mod-engine/engine-table.json"
     wasm = TARGET / "javascript-wasm-gc/wasm-gc/classes263m.wasm"
-    inputs = [classes, game, table, wasm, args.jar]
+    inputs = [classes, game, table, args.jar] + ([] if args.packs_only else [wasm])
     for path in inputs:
         if not path.exists():
             raise FileNotFoundError(path)
@@ -360,6 +360,13 @@ def prepare(args):
     args.out.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(prefix="mod-packs-", dir=args.out.parent) as tmp:
         work = Path(tmp)
+        if args.packs_only:
+            packed_table = work / table.name
+            shutil.copyfile(table, packed_table)
+            _prepare_packs(args, work, classes, game, packed_table, libs, game_libs)
+            for path in [packed_table, work / "engine-classes.zip", work / "mixin-classes.zip"]:
+                os.replace(path, args.out / path.name)
+            return
         # Pack classes in parallel with Binaryen. Keep outputs private until
         # both jobs succeed, even if javac or V8 rejects a candidate.
         module_out = work / "module"
@@ -409,6 +416,8 @@ if __name__ == "__main__":
     parser.add_argument("--mixin-libs", type=Path, required=True, help="Directory of ASM, Mixin and MixinExtras jars")
     parser.add_argument("--fabric-api", type=Path)
     parser.add_argument("--out", type=Path, required=True, help="Directory passed to stage_site.py --mod-engine")
+    parser.add_argument("--packs-only", action="store_true",
+                        help="Only the class packs and the table, before the engine is linked: enough to check mixins")
     parser.add_argument("--no-wasm-opt", action="store_true",
                         help="Keep the raw mod engine even when Binaryen and Node are available")
     args = parser.parse_args()
