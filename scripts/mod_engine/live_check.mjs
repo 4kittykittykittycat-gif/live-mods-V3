@@ -396,7 +396,7 @@ try {
 	ws.addEventListener("message", (ev) => {
 		const m = JSON.parse(ev.data);
 		if (m.method === "Debugger.paused") {
-			onPause?.(m.params.callFrames);
+			onPause?.(m.params.callFrames, m.sessionId);
 			return;
 		}
 		if (m.method === "Page.screencastFrame") { capture?.frame(m.params); return; }
@@ -466,6 +466,30 @@ try {
 	};
 	lastModError = async () => await raw("Runtime.evaluate",{expression:"String(globalThis.__minecraftLastModError || '')",returnByValue:true},sessionId,5000)
 		.then(r => String(r.result.value || "").slice(0,3000) || undefined);
+	// What the workers do when a world does not come: what each Java thread of mods waits for, and a stack if one is busy.
+	const workerStacks = async () => {
+		const threads = `(rt => JSON.stringify({threads:(rt._bgThreads||[]).map(f => [f.id, f.state, f.threadObj&&String(f.threadObj._name), f._execObj&&f._execObj.__cls,
+			(f.waitObj||f.waitQueue||{}).__cls, f.frames.slice(-8).reverse().map(x => (x.cls&&x.cls.name||x.clsName||"?")+"."+(x.method&&x.method.name||x.mName||x.name||"?"))]).slice(0,60),
+			queues:[...rt._bgPendingExecs||[]].map(e => [e.__cls, e._pendingQueue&&e._pendingQueue.length, e._maxWorkers, e._bgFibers&&e._bgFibers.length])}))(globalThis.__minecraftEngineSite.engine.runtime)`;
+		for (const [session, url] of workers) try {
+			const note = text => append(`${((Date.now()-t0)/1000).toFixed(1)} [stuck] {W ${url}} ${text}`);
+			await raw("Debugger.enable",{},session,8000);
+			const frames = await new Promise((ok,no) => {
+				onPause = (f,id) => { if (id === session) ok(f); };
+				raw("Debugger.pause",{},session,8000).catch(no); setTimeout(() => ok(null),8000);
+			});
+			if (frames) {
+				const tags = frames.map(f => f.functionName || "?");
+				const names = await raw("Debugger.evaluateOnCallFrame",{callFrameId:frames[0].callFrameId,returnByValue:true,
+					expression:`(t => t.map(x => globalThis.EaglerJvmTranslator?.nameOfFunction?.(x) || x))(${JSON.stringify(tags)})`},session,8000).then(r => r.result.value, () => null);
+				note((names||tags).join(" < ").slice(0,5000));
+				await raw("Debugger.resume",{},session,8000);
+			}
+			const r = await raw("Runtime.evaluate",{expression:threads,returnByValue:true},session,8000);
+			note(String(r.result.value).slice(0,12000));
+		} catch (e) { append("[stuck] worker: "+e.message); }
+		finally { onPause = null; }
+	};
 	// When the page has not answered for a minute, where its main thread is: three stacks, five seconds apart.
 	const stuckStacks = async () => {
 		if (result.stuck) return;
@@ -581,7 +605,10 @@ try {
 				if (!/Execution context was destroyed|Cannot find context with specified id/.test(e.message)) throw e;
 			}
 			if (v) return v;
-			if (Date.now() > end) throw new Error("timeout waiting for " + what);
+			if (Date.now() > end) {
+				if (process.env.STUCK_STACKS) await workerStacks();
+				throw new Error("timeout waiting for " + what);
+			}
 			await sleep(delay);
 			delay = Math.min(250, delay * 2);
 		}

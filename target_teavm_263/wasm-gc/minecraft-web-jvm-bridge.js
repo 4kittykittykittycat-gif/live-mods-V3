@@ -7226,7 +7226,20 @@ filesStatics.getFileAttributeView=function(p,cls){if(attrCls(cls)==="FileOwnerAt
 // Files have an owner on every desktop, so mods ask without a check: it is the player.
 var OWNER=_O(_JN+ATTR+"FileOwner",{});
 filesStatics.getOwner=function(p){pNeed(p);return OWNER;};
-["getPosixFilePermissions","setPosixFilePermissions","setOwner","createSymbolicLink","createLink"].forEach(function(n){filesStatics[n]=function(){throw unsup();};});
+// Rights: the system calls itself Linux, where every file has them, so programs such as JGit ask without a check. They
+// get what a file has there by default, and what they set is remembered until the page is closed.
+var rights=new Map(),PERM=_JN+ATTR+"PosixFilePermission";
+filesStatics.getPosixFilePermissions=function(p){
+var k=pNeed(p),own=rights.get(pStr(p)),l=ctx.nativeDefs[PERM]._enumList,set=rt.newInstance(_JU+"HashSet","()V",[]);
+(own||(k===2?[0,1,2,3,5,6,8]:[0,1,3,6])).forEach(function(i){rt.invokeVirtual(set,"add","(Ljava/lang/Object;)Z",[l[i]]);});
+return set;};
+filesStatics.setPosixFilePermissions=function(p,set){
+pNeed(p);
+if(set===null||set===undefined){throw ioNpe();}
+var l=ctx.nativeDefs[PERM]._enumList;
+rights.set(pStr(p),collectIterable(set,rt).map(function(x){return l.indexOf(x);}).filter(function(i){return i>=0;}));
+return p;};
+["setOwner","createSymbolicLink","createLink"].forEach(function(n){filesStatics[n]=function(){throw unsup();};});
 filesStatics.readSymbolicLink=function(p){pNeed(p);throw fsEx("NotLinkException",p);};
 filesStatics.getFileStore=function(p){pNeed(p);return fileStore;};
 var fileStore=_O(_JN+"file/FileStore",{});ctx._fileStore=fileStore;
@@ -9432,6 +9445,184 @@ function installNettyTransports(ctx){
 	}});
 	reg(SBS, {superName: BOOT, methods: {"<init>()V"() {}, childHandler: self, childOption: self, childAttr: self, group(g) { this._grp = g; return this; }}});
 }
+// java.lang.foreign. Memory is that of direct ByteBuffers, so addresses mean the same to LWJGL. There are no native
+// libraries; of the C library there is putenv, whose one reader here is OpenAL (ALSOFT_CONF, see installOpenAL).
+function installForeign(ctx){
+	const rt = ctx.rt, F = "java/lang/foreign/", I = "jdk/internal/foreign/", BB = "java/nio/ByteBuffer", LB = "L" + BB + ";";
+	const SEG = "L" + F + "MemorySegment;", LAY = "L" + F + "MemoryLayout;", MEM = "org/lwjgl/system/MemoryUtil";
+	if (typeof rt.invokeVirtual !== "function") return;
+	const fail = (c, m) => { throw rt.makeException(c, m); };
+	const iv = (o, n, d, a) => rt.invokeVirtual(o, n, d, a || []);
+	const reg = (name, spec) => ctx.regClass(name, spec);
+	const num = v => { const n = toNum(v); return n; };
+	const env = rt._processEnv = rt._processEnv || new Map();
+	// ---- Layouts
+	const layout = (cls, code, size, align, java, le) => ctx.makeObj(cls, {_code:code, _size:size, _align:align, _java:java, _le:le !== false});
+	const layoutText = l => (l._align === l._size ? "" : l._align + "%") + (l._le ? l._code : l._code.toUpperCase()) + l._size;
+	reg(F + "MemoryLayout", {isInterface:true});
+	const kinds = {Boolean:["z",1,"Z"], Byte:["b",1,"B"], Char:["c",2,"C"], Short:["s",2,"S"], Int:["i",4,"I"], Float:["f",4,"F"], Long:["j",8,"J"], Double:["d",8,"D"]};
+	const constants = {}, ORDER = "Ljava/nio/ByteOrder;";
+	const layoutClass = itf => {
+		const impl = I + "layout/ValueLayouts$" + itf.slice(itf.lastIndexOf("/") + 1).replace("ValueLayout$", "") + "Impl";
+		reg(itf, {isInterface:true, interfaces:[F + "ValueLayout"]});
+		reg(impl, {interfaces:[itf], methods:{
+			"byteSize()J"(){ return makeLong(ctx, this._size); }, "byteAlignment()J"(){ return makeLong(ctx, this._align); },
+			"toString()Ljava/lang/String;"(){ return layoutText(this); },
+			["withOrder(" + ORDER + ")L" + itf + ";"](o){ return layout(impl, this._code, this._size, this._align, this._java, toJsStr(iv(o, "toString", "()Ljava/lang/String;")) !== "BIG_ENDIAN"); },
+			["withByteAlignment(J)L" + itf + ";"](n){ return layout(impl, this._code, this._size, num(n), this._java, this._le); }
+		}});
+		return impl;
+	};
+	for (const k in kinds) {
+		const [code, size, java] = kinds[k], impl = layoutClass(F + "ValueLayout$Of" + k), n = "JAVA_" + k.toUpperCase();
+		constants[n] = layout(impl, code, size, size, java);
+		if (size > 1) constants[n + "_UNALIGNED"] = layout(impl, code, size, 1, java);
+	}
+	const address = layoutClass(F + "AddressLayout");
+	constants.ADDRESS = layout(address, "a", 8, 8, SEG);
+	constants.ADDRESS_UNALIGNED = layout(address, "a", 8, 1, SEG);
+	reg(F + "ValueLayout", {isInterface:true, interfaces:[F + "MemoryLayout"], staticFields:constants});
+	// ---- Segments: a buffer, or only an address (a symbol, what ofAddress gives)
+	const SI = I + "NativeMemorySegmentImpl";
+	const segment = (buf, len, scope, at) => ctx.makeObj(SI, {_buf:buf, _len:len, _scope:scope || null, _addr:at === undefined ? null : at, _fn:null});
+	const addressOf = s => s._addr !== null ? s._addr : num(rt.invokeStatic(MEM, "memAddress", "(" + LB + ")J", [s._buf]));
+	const little = (b, le) => { iv(b, "order", "(" + ORDER + ")" + LB, [rt.getStatic("java/nio/ByteOrder", le ? "LITTLE_ENDIAN" : "BIG_ENDIAN", ORDER)]); return b; };
+	const view = (b, from, to) => {
+		const d = iv(b, "duplicate", "()" + LB);
+		iv(d, "limit", "(I)" + LB, [to]); iv(d, "position", "(I)" + LB, [from]);
+		return little(iv(d, "slice", "()" + LB), true);
+	};
+	const segText = s => "MemorySegment{ kind: " + (s._heap ? "heap, heapBase: " + s._heap : "native") + ", address: 0x" + (s._heap ? 0 : addressOf(s)).toString(16) + ", byteSize: " + s._len + " }";
+	const range = (s, at, n) => {
+		if (s._scope && s._scope._closed) fail("java/lang/IllegalStateException", "Already closed");
+		if (at < 0 || n < 0 || at + n > s._len) fail("java/lang/IndexOutOfBoundsException", "Out of bound access on segment " + segText(s) + "; new offset = " + at + "; new length = " + n);
+		return at;
+	};
+	const access = {Z:["get","(I)B","put","(IB)"], B:["get","(I)B","put","(IB)"], C:["getChar","(I)C","putChar","(IC)"], S:["getShort","(I)S","putShort","(IS)"],
+		I:["getInt","(I)I","putInt","(II)"], F:["getFloat","(I)F","putFloat","(IF)"], J:["getLong","(I)J","putLong","(IJ)"], D:["getDouble","(I)D","putDouble","(ID)"]};
+	const read = (s, l, at) => {
+		range(s, at, l._size);
+		const j = l._java === SEG ? "J" : l._java, v = iv(little(s._buf, l._le), access[j][0], access[j][1], [at]);
+		return l._java === SEG ? segment(null, 0, null, num(v)) : j === "Z" ? (v ? 1 : 0) : v;
+	};
+	const write = (s, l, at, v) => {
+		range(s, at, l._size);
+		if (s._ro) fail("java/lang/IllegalArgumentException", "Attempt to write a read-only segment");
+		const j = l._java === SEG ? "J" : l._java;
+		iv(little(s._buf, l._le), access[j][2], access[j][3] + LB, [at, l._java === SEG ? makeLong(ctx, addressOf(v)) : v]);
+	};
+	const utf8 = new TextEncoder(), bytesAt = (s, at, n) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = iv(s._buf, "get", "(I)B", [at + i]); return b; };
+	const putBytes = (s, at, b) => { for (let i = 0; i < b.length; i++) iv(s._buf, "put", "(IB)" + LB, [at + i, b[i] << 24 >> 24]); };
+	const slice = (s, at, n) => {
+		range(s, at, n);
+		const r = segment(s._buf ? view(s._buf, at, at + n) : null, n, s._scope, s._buf ? undefined : addressOf(s) + at);
+		r._ro = s._ro; r._heap = s._heap;
+		return r;
+	};
+	const methods = {
+		"address()J"(){ return makeLong(ctx, this._heap ? 0 : addressOf(this)); }, "byteSize()J"(){ return makeLong(ctx, this._len); },
+		"isNative()Z"(){ return this._heap ? 0 : 1; }, "isReadOnly()Z"(){ return this._ro ? 1 : 0; },
+		["asSlice(J)" + SEG](at){ return slice(this, num(at), this._len - num(at)); }, ["asSlice(JJ)" + SEG](at, n){ return slice(this, num(at), num(n)); },
+		["reinterpret(J)" + SEG](n){
+			const a = addressOf(this), len = num(n);
+			if (this._heap) fail("java/lang/UnsupportedOperationException", "Not a native segment");
+			return segment(len > 0 && len < 2147483648 ? little(rt.invokeStatic(MEM, "memByteBuffer", "(JI)" + LB, [makeLong(ctx, a), len]), true) : null, len, this._scope, a);
+		},
+		["asByteBuffer()" + LB](){ range(this, 0, 0); return little(iv(this._buf, "duplicate", "()" + LB), false); },
+		["copyFrom(" + SEG + ")" + SEG](o){ range(this, 0, o._len); range(o, 0, 0); putBytes(this, 0, bytesAt(o, 0, o._len)); return this; },
+		["fill(B)" + SEG](v){ range(this, 0, 0); putBytes(this, 0, new Uint8Array(this._len).fill(v)); return this; },
+		"getString(J)Ljava/lang/String;"(at){
+			let end = num(at);
+			while (iv(this._buf, "get", "(I)B", [range(this, end, 1)]) !== 0) end++;
+			return new TextDecoder().decode(bytesAt(this, num(at), end - num(at)));
+		},
+		"setString(JLjava/lang/String;)V"(at, t){ const b = utf8.encode(toJsStr(t) + "\0"); putBytes(this, range(this, num(at), b.length), b); },
+		"equals(Ljava/lang/Object;)Z"(o){ return o === this || !!o && o.__cls === SI && o._len === this._len && !o._heap === !this._heap && !this._heap && addressOf(o) === addressOf(this) ? 1 : 0; },
+		"hashCode()I"(){ return (Number(addressOf(this)) ^ this._len) | 0; }, "toString()Ljava/lang/String;"(){ return segText(this); }
+	};
+	const types = Object.assign({}, ...Object.keys(kinds).map(k => ({["ValueLayout$Of" + k]:kinds[k][2]})), {AddressLayout:SEG});
+	for (const t in types) {
+		const d = "L" + F + t + ";", j = types[t];
+		methods["get(" + d + "J)" + j] = function(l, at){ return read(this, l, num(at)); };
+		methods["set(" + d + "J" + j + ")V"] = function(l, at, v){ write(this, l, num(at), v); };
+		methods["getAtIndex(" + d + "J)" + j] = function(l, i){ return read(this, l, num(i) * l._size); };
+		methods["setAtIndex(" + d + "J" + j + ")V"] = function(l, i, v){ write(this, l, num(i) * l._size, v); };
+	}
+	const statics = {
+		["ofAddress(J)" + SEG](a){ return segment(null, 0, null, num(a)); },
+		["ofBuffer(Ljava/nio/Buffer;)" + SEG](b){
+			if (!rt.isInstanceOf(b, BB)) fail("java/lang/UnsupportedOperationException", "Only byte buffers have a segment here");
+			const at = iv(b, "position", "()I"), to = iv(b, "limit", "()I"), s = segment(view(b, at, to), to - at);
+			if (!iv(b, "isDirect", "()Z")) s._heap = "[B";
+			s._ro = !!iv(b, "isReadOnly", "()Z");
+			return s;
+		}
+	};
+	reg(F + "MemorySegment", {isInterface:true, staticMethods:statics, staticFields:{NULL:segment(null, 0, null, 0)}});
+	reg(SI, {interfaces:[F + "MemorySegment"], methods});
+	// ---- Arenas
+	const AI = I + "ArenaImpl";
+	const allocate = (arena, size, align) => {
+		if (size < 0) fail("java/lang/IllegalArgumentException", "Invalid allocation size : " + size);
+		if (align <= 0 || (align & (align - 1)) !== 0) fail("java/lang/IllegalArgumentException", "Invalid alignment constraint : " + align);
+		if (arena._closed) fail("java/lang/IllegalStateException", "Already closed");
+		return segment(little(rt.invokeStatic(BB, "allocateDirect", "(I)" + LB, [size]), true), size, arena);
+	};
+	reg(F + "SegmentAllocator", {isInterface:true});
+	const arena = (kind, closeable) => ctx.makeObj(AI, {_kind:kind, _closeable:closeable, _closed:false}), global = arena("global", false), A = "()L" + F + "Arena;";
+	reg(F + "Arena", {isInterface:true, interfaces:[F + "SegmentAllocator", "java/lang/AutoCloseable"], staticMethods:{
+		["global" + A](){ return global; }, ["ofAuto" + A](){ return arena("auto", false); }, ["ofConfined" + A](){ return arena("confined", true); }, ["ofShared" + A](){ return arena("shared", true); }}});
+	reg(AI, {interfaces:[F + "Arena"], methods:{
+		["allocate(J)" + SEG](n){ return allocate(this, num(n), 1); }, ["allocate(JJ)" + SEG](n, a){ return allocate(this, num(n), num(a)); },
+		["allocate(" + LAY + ")" + SEG](l){ return allocate(this, l._size, l._align); }, ["allocate(" + LAY + "J)" + SEG](l, n){ return allocate(this, l._size * num(n), l._align); },
+		["allocateFrom(Ljava/lang/String;)" + SEG](t){
+			if (t == null) fail("java/lang/NullPointerException", null);
+			const b = utf8.encode(toJsStr(t) + "\0"), s = allocate(this, b.length, 1);
+			putBytes(s, 0, b);
+			return s;
+		},
+		"close()V"(){
+			if (!this._closeable) fail("java/lang/UnsupportedOperationException", "Attempted to close a non-closeable session");
+			if (this._closed) fail("java/lang/IllegalStateException", "Already closed");
+			this._closed = true;
+		}}});
+	// ---- Functions
+	const DI = I + "FunctionDescriptorImpl", list = a => unwrapArray(a) || [];
+	const carrier = l => l._java, FD = "L" + F + "FunctionDescriptor;";
+	const describe = (ret, args) => ctx.makeObj(DI, {_ret:ret, _args:Array.from(list(args))});
+	reg(F + "FunctionDescriptor", {isInterface:true, staticMethods:{
+		["of(" + LAY + "[" + LAY + ")" + FD](r, a){ return describe(r, a); }, ["ofVoid([" + LAY + ")" + FD](a){ return describe(null, a); }}});
+	reg(DI, {interfaces:[F + "FunctionDescriptor"], methods:{"toString()Ljava/lang/String;"(){ return "(" + this._args.map(layoutText).join("") + ")" + (this._ret ? layoutText(this._ret) : "v"); }}});
+	// putenv as in glibc: NAME=VALUE sets, a bare NAME takes it away.
+	const symbols = {putenv(p){
+		const t = toJsStr(methods["getString(J)Ljava/lang/String;"].call(p, 0)), i = t.indexOf("=");
+		if (i < 0) env.delete(t); else env.set(t.slice(0, i), t.slice(i + 1));
+		return 0;
+	}};
+	let at = 4096;
+	for (const n in symbols) { const s = segment(null, 0, null, at += 16); s._fn = symbols[n]; symbols[n] = s; }
+	const LU = I + "SymbolLookupImpl", lookup = has => ctx.makeObj(LU, {_has:has}), LUD = "L" + F + "SymbolLookup;";
+	const symbol = (l, n) => { const k = toJsStr(n); return Object.prototype.hasOwnProperty.call(l._has, k) ? l._has[k] : null; };
+	reg(F + "SymbolLookup", {isInterface:true, staticMethods:{
+		["loaderLookup()" + LUD](){ return lookup({}); },
+		["libraryLookup(Ljava/lang/String;L" + F + "Arena;)" + LUD](n){ return fail("java/lang/IllegalArgumentException", "Cannot open library: " + toJsStr(n)); },
+		["libraryLookup(Ljava/nio/file/Path;L" + F + "Arena;)" + LUD](n){ return fail("java/lang/IllegalArgumentException", "Cannot open library: " + javaToString(rt, n)); }}});
+	reg(LU, {interfaces:[F + "SymbolLookup"], methods:{
+		"find(Ljava/lang/String;)Ljava/util/Optional;"(n){ return rt.invokeStatic("java/util/Optional", "ofNullable", "(Ljava/lang/Object;)Ljava/util/Optional;", [symbol(this, n)]); },
+		["findOrThrow(Ljava/lang/String;)" + SEG](n){ return symbol(this, n) || fail("java/util/NoSuchElementException", "Symbol not found: " + toJsStr(n)); }}});
+	const LI = I + "abi/LinkerImpl", MH = "java/lang/invoke/MethodHandle";
+	const linker = ctx.makeObj(LI, {});
+	reg(F + "Linker$Option", {isInterface:true});
+	reg(F + "Linker", {isInterface:true, staticMethods:{["nativeLinker()L" + F + "Linker;"](){ return linker; }}});
+	reg(LI, {interfaces:[F + "Linker"], methods:{
+		["defaultLookup()" + LUD](){ return lookup(symbols); },
+		["downcallHandle(" + SEG + FD + "[L" + F + "Linker$Option;)L" + MH + ";"](s, d){
+			if (addressOf(s) === 0) fail("java/lang/IllegalArgumentException", "Symbol is NULL: " + segText(s));
+			const call = s._fn;
+			return {__cls:MH, _descriptor:"(" + d._args.map(carrier).join("") + ")" + (d._ret ? carrier(d._ret) : "V"), _boundArgs:[],
+				_jsFn(...a){ return call ? call(...a) : fail("java/lang/UnsupportedOperationException", "There is no native code at " + segText(s)); }};
+		}}});
+}
 // Both engines call the same OpenAL device as the TeaVM channel. Use the
 // translator's NIO copy operations for sliced, non-native order and Wasm buffers.
 function installOpenAL(ctx){
@@ -9535,11 +9726,17 @@ function installOpenAL(ctx){
 			}
 		}
 	}
+	// OpenAL Soft reads its settings file when it opens a device; the environment says where it is.
+	const openDevice = name => {
+		const file = rt._processEnv && rt._processEnv.get("ALSOFT_CONF"), b = file && VFS.readBytes(VFS.normalize(file));
+		if (b) binding.configure(new TextDecoder().decode(b));
+		return binding.openDevice(name);
+	};
 	const deviceOrDefault = d => !toNum(d) || api().validDevice(toNum(d));
 	const hasExtension = (d,v) => deviceOrDefault(d) && api().extension(text(v));
 	const alc = {
-		"alcOpenDevice(Ljava/lang/CharSequence;)J": v => makeLong(ctx, binding.openDevice(text(v))),
-		"alcOpenDevice(Ljava/nio/ByteBuffer;)J": v => makeLong(ctx, binding.openDevice(text(v))),
+		"alcOpenDevice(Ljava/lang/CharSequence;)J": v => makeLong(ctx, openDevice(text(v))),
+		"alcOpenDevice(Ljava/nio/ByteBuffer;)J": v => makeLong(ctx, openDevice(text(v))),
 		"alcCloseDevice(J)Z": d => api().closeDevice(toNum(d)),
 		"alcDestroyContext(J)V": c => api().destroyContext(toNum(c)),
 		"alcGetCurrentContext()J": () => makeLong(ctx, binding.current()),
@@ -9655,11 +9852,20 @@ function installOpenAL(ctx){
 		const getString = alc["alcGetString(JI)Ljava/lang/String;"];
 		alc["alcGetString(JI)Ljava/lang/String;"] = (d,p) => p === 0x310 || p === 0x311 ? voice.captureNames()[0] :
 			!isDevice(toNum(d)) ? getString(d, p) : p === 0x1006 ? "ALC_EXT_CAPTURE ALC_ENUMERATION_EXT ALC_ENUMERATE_ALL_EXT ALC_EXT_thread_local_context" : "WebAudio";
-		const deviceInt = (d,p) => p === 0x312 ? voice.available(toNum(d)) : p === 0x313 ? 1 : p === 0x1000 || p === 0x1001 ? 1 : p === 0x1007 ? 48000 : 0;
+		// The context a mod makes current is so for its thread: the game keeps its own.
+		const mainCurrent = alc["alcMakeContextCurrent(J)Z"];
+		alc["alcMakeContextCurrent(J)Z"] = c => {
+			const id = toNum(c);
+			if (id && voice.context(id)) { threadCtx.set(thread(), id); return true; }
+			if (!id && threadCtx.has(thread())) { threadCtx.delete(thread()); return true; }
+			return mainCurrent(c);
+		};
+		const attributes = () => [0x1007, 48000, 0x1010, voice.sourceLimit - 1, 0x1011, 1, 0];
+		const deviceInt = (d,p) => p === 0x1002 ? attributes().length : p === 0x1010 ? voice.sourceLimit - 1 : p === 0x1011 ? 1 : p === 0x312 ? voice.available(toNum(d)) : p === 0x313 ? 1 : p === 0x1000 || p === 0x1001 ? 1 : p === 0x1007 ? 48000 : 0;
 		over("alcGetInteger(JI)I", isDevice, deviceInt);
 		for (const desc of ints) {
 			over("alcCreateContext(J" + desc + ")J", voice.hasDevice, d => makeLong(ctx, voice.newContext(toNum(d))));
-			over("alcGetIntegerv(JI" + desc + ")V", isDevice, (d,p,v) => output(v, [deviceInt(d,p)]));
+			over("alcGetIntegerv(JI" + desc + ")V", isDevice, (d,p,v) => output(v, p === 0x1003 ? attributes().slice(0, remaining(v)) : [deviceInt(d,p)]));
 		}
 		alc["alcCaptureStart(J)V"] = d => voice.startCapture(toNum(d));
 		alc["alcCaptureStop(J)V"] = d => voice.stopCapture(toNum(d));
@@ -19346,6 +19552,70 @@ engine.answer(_MC+"Minecraft","getProfileKeyPairManager()Lnet/minecraft/client/m
 engine.answer(_M+"world/entity/player/Player","getGameProfile()Lcom/mojang/authlib/GameProfile;",function(r,self){
 if(!self._profile){self._profile=ctx._engineProfile(r.invokeVirtual(self,"getUUID","()Ljava/util/UUID;",[]),r.asJsString(r.invokeVirtual(self,"getPlainTextName","()Ljava/lang/String;",[])));}
 return self._profile;},"gameProfile");}
+/** authlib's plain data about skins: no account in any of them. */
+function installTextureData(ctx){
+var rt=ctx.rt,A=_CM+"authlib/",PM=A+"properties/PropertyMap",PR=A+"properties/Property",TX=A+"minecraft/MinecraftProfileTexture",TXS=TX+"s",SS=A+"SignatureState",G="com/google/gson/";
+var S="Ljava/lang/String;",JE="L"+G+"JsonElement;",LT="L"+TX+";",LS="L"+SS+";",OBJ="Ljava/lang/Object;",TYPE="Ljava/lang/reflect/Type;";
+function enumeration(cn,names){
+var statics={},list=names.map(function(n,i){return statics[n]=_O(cn,{_enumName:n,_ordinal:i});});
+_R(cn,{engine:true,superName:_JL+"Enum",staticFields:statics,staticMethods:{
+["values()[L"+cn+";"](){return makeObjectArray(rt,"L"+cn+";",list);},
+["valueOf("+S+")L"+cn+";"](n){
+var k=toJsStr(n);
+if(!Object.prototype.hasOwnProperty.call(statics,k)){throw rt.makeException(_JL+"IllegalArgumentException","No enum constant "+cn.replace(/[\/$]/g,".")+"."+k);}
+return statics[k];}}});
+return statics;}
+function _O(c,f){return ctx.makeObj(c,f);}
+function _R(c,d){return ctx.regClass(c,d);}
+enumeration(TX+"$Type",["SKIN","CAPE","ELYTRA"]);
+var states=enumeration(SS,["UNSIGNED","INVALID","SIGNED"]);
+_R(TX,{engine:true,staticFields:{PROFILE_TEXTURE_COUNT:3},fields:{url:null,metadata:null},methods:{
+["<init>("+S+"Ljava/util/Map;)V"](u,m){this.url=u;this.metadata=m;},
+["getUrl()"+S](){return this.url;},
+["getMetadata("+S+")"+S](k){return this.metadata==null?null:rt.invokeInterface(this.metadata,_JU+"Map","get","(Ljava/lang/Object;)Ljava/lang/Object;",[k]);},
+["getHash()"+S](){
+var path;
+try{path=new URL(toJsStr(this.url)).pathname;}catch(e){throw rt.makeException(_JL+"IllegalArgumentException","Invalid profile texture url");}
+return path.slice(path.lastIndexOf("/")+1).replace(/\.[^.]*$/,"");},
+["toString()"+S](){return"MinecraftProfileTexture{url="+(this.url==null?"null":toJsStr(this.url))+", metadata="+(this.metadata==null?"null":javaToString(rt,this.metadata))+"}";}}});
+var parts=["skin","cape","elytra","signatureState"],record={
+["<init>("+LT+LT+LT+LS+")V"](a,b,c,s){this.skin=a;this.cape=b;this.elytra=c;this.signatureState=s;},
+["toString()"+S](){var o=this;return"MinecraftProfileTextures["+parts.map(function(k){return k+"="+(o[k]==null?"null":javaToString(rt,o[k]));}).join(", ")+"]";},
+"hashCode()I"(){var o=this;return parts.reduce(function(h,k){return(Math.imul(h,31)+(o[k]==null?0:rt.invokeVirtual(o[k],"hashCode","()I",[])))|0;},0);},
+["equals("+OBJ+")Z"](x){var o=this;return x&&x.__cls===TXS&&parts.every(function(k){return o[k]===x[k]||o[k]!=null&&x[k]!=null&&rt.invokeVirtual(o[k],"equals","(Ljava/lang/Object;)Z",[x[k]]);})?1:0;}};
+parts.forEach(function(k){record[k+"()"+(k==="signatureState"?LS:LT)]=function(){return this[k];};});
+_R(TXS,{engine:true,superName:_JL+"Record",staticFields:{EMPTY:_O(TXS,{skin:null,cape:null,elytra:null,signatureState:states.SIGNED})},methods:record});
+function each(x,f){for(var it=rt.invokeInterface(x,_JL+"Iterable","iterator","()Ljava/util/Iterator;",[]);rt.invokeInterface(it,_JU+"Iterator","hasNext","()Z",[]);){f(rt.invokeInterface(it,_JU+"Iterator","next","()Ljava/lang/Object;",[]));}}
+function text(o,k){
+var p=rt.invokeVirtual(o,"getAsJsonPrimitive","("+S+")L"+G+"JsonPrimitive;",[k]);
+if(p==null){throw rt.makeException(_JL+"NullPointerException","Cannot invoke \"com.google.gson.JsonPrimitive.getAsString()\" because the return value of \"com.google.gson.JsonObject.getAsJsonPrimitive(String)\" is null");}
+return rt.invokeVirtual(p,"getAsString","()"+S,[]);}
+function read(json){
+var B=_GC+"collect/ImmutableMultimap$Builder",b=rt.invokeStatic(_GC+"collect/ImmutableMultimap","builder","()L"+B+";",[]);
+function put(n,v,s){rt.invokeVirtual(b,"put","("+OBJ+OBJ+")L"+B+";",[n,rt.newInstance(PR,"("+S+S+S+")V",[n,v,s])]);}
+if(rt.isInstanceOf(json,G+"JsonObject")){
+each(rt.invokeVirtual(json,"entrySet","()Ljava/util/Set;",[]),function(e){
+var k=rt.invokeInterface(e,_JU+"Map$Entry","getKey","()"+OBJ,[]),v=rt.invokeInterface(e,_JU+"Map$Entry","getValue","()"+OBJ,[]);
+if(rt.isInstanceOf(v,G+"JsonArray")){each(v,function(x){put(k,rt.invokeVirtual(x,"getAsString","()"+S,[]),null);});}});
+}else if(rt.isInstanceOf(json,G+"JsonArray")){
+each(json,function(x){
+if(rt.isInstanceOf(x,G+"JsonObject")){put(text(x,"name"),text(x,"value"),rt.invokeVirtual(x,"has","("+S+")Z",["signature"])?text(x,"signature"):null);}});}
+return rt.newInstance(PM,"(L"+_GC+"collect/Multimap;)V",[rt.invokeVirtual(b,"build","()L"+_GC+"collect/ImmutableMultimap;",[])]);}
+function write(map){
+var a=rt.newInstance(G+"JsonArray","()V",[]);
+each(rt.invokeVirtual(map,"values","()Ljava/util/Collection;",[]),function(p){
+var o=rt.newInstance(G+"JsonObject","()V",[]);
+function add(k,v){rt.invokeVirtual(o,"addProperty","("+S+S+")V",[k,v]);}
+function of(k){return rt.invokeVirtual(p,k,"()"+S,[]);}
+add("name",of("name"));add("value",of("value"));
+if(of("signature")!=null){add("signature",of("signature"));}
+rt.invokeVirtual(a,"add","("+JE+")V",[o]);});
+return a;}
+var JD="L"+G+"JsonDeserializationContext;",JS="L"+G+"JsonSerializationContext;";
+_R(PM+"$Serializer",{engine:true,interfaces:[G+"JsonSerializer",G+"JsonDeserializer"],methods:{
+"<init>()V"(){},
+["deserialize("+JE+TYPE+JD+")"+OBJ]:read,["deserialize("+JE+TYPE+JD+")L"+PM+";"]:read,
+["serialize("+OBJ+TYPE+JS+")"+JE]:write,["serialize(L"+PM+";"+TYPE+JS+")"+JE]:write}});}
 // Fabric Transfer uses block/fluid identity and amounts in droplets per level.
 function installCauldronFluidContent(ctx){
 var rt=ctx.rt,cn=_FA+"transfer/v1/fluid/CauldronFluidContent";
@@ -71871,6 +72141,8 @@ installJavaLang(ctx);
 installJavaIoAndSystem(ctx);
 installJavaNioBuffers(ctx);
 installOpenAL(ctx);
+installForeign(ctx);
+installTextureData(ctx);
 installOpus(ctx);
 installGamepads(ctx);
 installNativeLibraries(ctx);
