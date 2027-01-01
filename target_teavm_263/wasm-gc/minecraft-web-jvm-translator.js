@@ -33,6 +33,7 @@ const JDK25_SYS_PROPS={
 "user.home":"/",
 "user.name":"Player",
 "joml.nounsafe":"true",
+"io.netty.noUnsafe":"true",
 "polycompose.hud.textDilate":"0",
 "java.version.date":"2025-09-16",
 "java.vendor.url":"",
@@ -597,6 +598,10 @@ const _RET0N=function(){return 0n;};
 const _RETNULL=function(){return null;};
 const _RETSTR=function(){return"";};
 const _RETTHIS=function(){return this;};
+/** Whether an error comes from a native library that is not there, as no library has its native part here. */
+function lacksNative(err){
+for(let n=0;err&&n<8;n++,err=err.cause)if(err.__cls===_JL+"UnsatisfiedLinkError")return true;
+return false;}
 function withBare(m){
 const keys=_OK(m);
 const handBare=new Set();
@@ -3868,6 +3873,8 @@ if(method._unsplit)return rt._engine.compileSplit(cls,method);
 const isStatic=(method.accessFlags&ACC_STATIC)!==0;
 if(!method.code){
 if((method.accessFlags&ACC_NATIVE)!==0){
+const own=rt._jniFunction&&rt._jniFunction(cls,method);
+if(own)return own;
 return makeNativeUnimplementedStub(rt,cls.name+"."+method.name+method.descriptor,defaultValueForDesc(parseMethodDescriptor(method.descriptor).ret));}
 if((method.accessFlags&ACC_ABSTRACT)!==0){
 return makeAbstractMethodTrap(rt,cls.name+"."+method.name+method.descriptor);}
@@ -6316,7 +6323,7 @@ return(typeof performance!=="undefined"&&typeof performance.now==="function")?pe
 // new String(char[]), (byte[], ...), (int[], int, int) and (StringBuilder) compile to one call that returns
 // a plain string: the value is then the same kind as a literal and takes the same fast paths everywhere.
 // new String() and new String(String) still make a distinct object, since code uses them as unique markers.
-const STRING_NEW_DESCS=new Set(["([C)V","([CII)V","([III)V","([B)V","([BI)V","([BII)V","([BLjava/nio/charset/Charset;)V","([BLjava/lang/String;)V",
+const STRING_NEW_DESCS=new Set(["([C)V","([CII)V","([III)V","([B)V","([BI)V","([BII)V","([BIII)V","([BLjava/nio/charset/Charset;)V","([BLjava/lang/String;)V",
 "([BIILjava/nio/charset/Charset;)V","([BIILjava/lang/String;)V","(Ljava/lang/StringBuilder;)V","(Ljava/lang/StringBuffer;)V"]);
 function rewriteStringNews(insns,cp){
 if(!cp)return;
@@ -7919,8 +7926,12 @@ if(!mid)return false;
 const info=rt.mods&&typeof rt.mods.get==="function"?rt.mods.get(mid):null;
 const ld=info?String(info.loader||info._loader||"fabric"):"fabric";
 return ld==="fabric"||ld==="quilt";}
+// On the real game every class a mod can count on is the JDK's, the game's, the loader's or one of their libraries'.
+// One of another mod that is not there has to say so: mods try it and catch the error. A gap in the page's own
+// stand-ins stays soft.
+const PLATFORM_NAMES=/^(?:java|javax|jdk|sun|netscape|com\/(?:sun|mojang|google|ibm\/icu|microsoft|azure|jcraft|llamalad7)|net\/(?:minecraft|fabricmc|java|jpountz)|org\/(?:teavm|threeten|lwjgl|joml|apache|slf4j|jspecify|jcraft|objectweb|spongepowered\/asm|w3c|xml|ietf)|io\/netty|it\/unimi|oshi|joptsimple|dev\/browserport)\/|^[^/]*$/;
 function isForeignLoaderStub(rt,cls){
-return!!(cls&&cls.isStub&&isForeignLoaderName(cls.name)&&currentModIsFabricLike(rt));}
+return!!(cls&&cls.isStub&&(isForeignLoaderName(cls.name)||rt._engine&&!PLATFORM_NAMES.test(cls.name))&&currentModIsFabricLike(rt));}
 function makeTrackedStubFn(rt,sig,retVal){
 return function trackedStubInvoker(){
 if(rt&&rt._recordStubEvent)rt._recordStubEvent("stubMethodCalls",sig);
@@ -9031,22 +9042,28 @@ function javaExactArraycopy(rt,src,srcPos,dst,dstPos,length){
 if(src==null||dst==null)throw rt.makeException(_NPE,"arraycopy null");
 arraycopyHere(rt,src,srcPos,dst,dstPos,length);
 if(dst.__e!==undefined&&(length|0)>0)rt._engine.arrayPut(dst,dstPos|0,length|0);}
+const PRIMS={Z:"boolean",B:"byte",C:"char",S:"short",I:"int",J:"long",F:"float",D:"double"};
+const arrayKind=(a)=>_IA(a)?"object array":PRIMS[String(a.__cls||"").slice(1)]||"int";
+const storeText=(s,to)=>"arraycopy: element type mismatch: can not cast one of the elements of "+String(s.__cls||"[Ljava/lang/Object;").replace(/^\[L?|;$/g,"").replace(/\//g,".")+"[] to the type of the destination array, "+to.replace(/\//g,".");
 function arraycopyHere(rt,src,srcPos,dst,dstPos,length){
 const s=(typeof src==="object"&&src._arr&&!_IA(src)&&!ArrayBuffer.isView(src))?src._arr:src;
 const d=(typeof dst==="object"&&dst._arr&&!_IA(dst)&&!ArrayBuffer.isView(dst))?dst._arr:dst;
 const sIsView=ArrayBuffer.isView(s),dIsView=ArrayBuffer.isView(d);
 const sIsArr=_IA(s),dIsArr=_IA(d);
 if((!sIsView&&!sIsArr)||(!dIsView&&!dIsArr)){
-throw rt.makeException(_JL+"ArrayStoreException","arraycopy: source or destination is not an array");}
+const bad=!sIsView&&!sIsArr;
+throw rt.makeException(_JL+"ArrayStoreException","arraycopy: "+(bad?"source":"destination")+" type "+rt._getClassName(bad?src:dst).replace(/\//g,".")+" is not an array");}
 if(sIsView!==dIsView){
-throw rt.makeException(_JL+"ArrayStoreException","arraycopy: primitive vs object array mismatch");}
+throw rt.makeException(_JL+"ArrayStoreException","arraycopy: type mismatch: can not copy "+arrayKind(s)+"[] into "+arrayKind(d)+"[]");}
 if(sIsView&&dIsView&&(s.constructor!==d.constructor||(s.__cls&&d.__cls&&s.__cls!==d.__cls))){
-throw rt.makeException(_JL+"ArrayStoreException","arraycopy: incompatible primitive array types");}
+throw rt.makeException(_JL+"ArrayStoreException","arraycopy: type mismatch: can not copy "+arrayKind(s)+"[] into "+arrayKind(d)+"[]");}
 const len=length|0;
 const sPos=srcPos|0;
 const dPos=dstPos|0;
 if(len<0||sPos<0||dPos<0||sPos+len>s.length||dPos+len>d.length){
-throw rt.makeException(_JL+"ArrayIndexOutOfBoundsException","arraycopy: length="+len+" srcPos="+sPos+" dstPos="+dPos);}
+const at=(what,i,a)=>what+" index "+i+" out of bounds for "+arrayKind(a)+"["+a.length+"]";
+throw rt.makeException(_JL+"ArrayIndexOutOfBoundsException","arraycopy: "+(sPos<0?at("source",sPos,s):dPos<0?at("destination",dPos,d):len<0?"length "+len+" is negative":
+sPos+len>s.length?at("last source",sPos+len,s):at("last destination",dPos+len,d)));}
 if(len===0)return;
 if(sIsView){
 if(s===d)d.copyWithin(dPos,sPos,sPos+len);
@@ -9066,13 +9083,13 @@ if(s===d&&dPos>sPos){
 for(let i=len-1;i>=0;i--){
 const v=s[sPos+i];
 if(v!=null&&!rt.isInstanceOf(v,elemCls)&&!rt._canCastThroughStub(v,elemCls)){
-throw rt.makeException(_JL+"ArrayStoreException",rt._getClassName(v)+" cannot be stored in "+(d.__cls||("[L"+elemCls+";")));}
+throw rt.makeException(_JL+"ArrayStoreException",storeText(s,elemCls));}
 d[dPos+i]=v;}
 }else{
 for(let i=0;i<len;i++){
 const v=s[sPos+i];
 if(v!=null&&!rt.isInstanceOf(v,elemCls)&&!rt._canCastThroughStub(v,elemCls)){
-throw rt.makeException(_JL+"ArrayStoreException",rt._getClassName(v)+" cannot be stored in "+(d.__cls||("[L"+elemCls+";")));}
+throw rt.makeException(_JL+"ArrayStoreException",storeText(s,elemCls));}
 d[dPos+i]=v;}}
 return;}
 if(s===d&&dPos>sPos){
@@ -13062,6 +13079,11 @@ const AUTH_MIXINS_NOT_NEEDED=new Map([
 ["de/kb1000/notelemetry/mixin/NewYggdrasilUserApiServiceMixin",null], // this game sends no telemetry
 ["de/kb1000/notelemetry/mixin/YggdrasilUserApiServiceMixin",null],
 ["org/embeddedt/modernfix/common/mixin/feature/remove_chat_signing/ProfileKeyPairManagerMixin",null], // off by default
+// Both only silence errors the library logs about wrong signatures and textures. Its services never run here.
+["de/hysky/skyblocker/mixins/MinecraftServicesKeyInfoMixin",null],
+["de/hysky/skyblocker/mixins/MinecraftServicesSessionServiceMixin",null],
+// Asked only before a log-in to the mod's cloud, which it gives up earlier: the id it sees is no Microsoft account's.
+["com/wildfire/fabric/client/mixins/accessors/SessionServiceAccessor",null],
 // It only reads the player's name, which any mod may ask for.
 ["dev/imb11/sounds/mixin/UserMixin",rt=>{
 rt.putStatic("dev/imb11/sounds/SoundsClient","username","Ljava/lang/String;",rt.invokeVirtual({__cls:"net/minecraft/client/User"},"getName","()Ljava/lang/String;",_EA));}]]);
@@ -14982,7 +15004,7 @@ if(isAuthHardHiddenClassName(internal,rt)){
 reportAuthBlock("reflect",internal,"ClassLoader.loadClass");
 throw _mEx(_JL+"SecurityException","Access blocked for protected auth class: "+dot);}
 if(!rt._classExists(internal)){
-if(this&&this.__cls&&this.__cls!==_JL+"ClassLoader"){
+if(this&&this.__cls&&this.__cls!==_JL+"ClassLoader"&&this!==rt._getSystemClassLoader()){
 return _iv(this,"findClass","(Ljava/lang/String;)Ljava/lang/Class;",[name]);}
 throw _mEx(_JL+"ClassNotFoundException",dot);}
 rt._resolveClassNoInit(internal);
@@ -16578,42 +16600,230 @@ const end=_iv(d,"getTime","()J",_EA);
 return awaitCondition(this,true,Number(end-_is(_JL+"System","currentTimeMillis","()J",_EA)));}),
 "signal()V"(){signalCondition(this,false);},
 "signalAll()V"(){signalCondition(this,true);}}});
+/** Waits for a latch: 1 when it is open, 0 when the time is up. */
+const awaitLatch=function(l,ms){
+const f=lockFiber();
+if(l._count<=0){if(f)f._latchWait=null;return 1;}
+interrupted();
+const end=ms===undefined?Infinity:rt._bgVirtualNowMs+ms;
+if(f&&rt._bgNativeDepth===0){
+// The call is made again when the latch opens or the time is up.
+const w=f._latchWait&&f._latchWait.l===l?f._latchWait:(f._latchWait={l,end}),left=w.end-rt._bgVirtualNowMs;
+if(left<=0){f._latchWait=null;return 0;}
+suspendLock(f,l,Number.isFinite(left)?left:0);}
+if(!f&&!rt._bgSteppingFromMain){
+const stop=bgNowMs()+(IS_HEADLESS_JS?5000:200);
+rt._bgSteppingFromMain=true;
+try{while(l._count>0&&rt._bgVirtualNowMs<end&&bgNowMs()<stop&&rt.hasBackgroundWork())rt.stepBackgroundThreads(Math.min(25,Math.max(1,end-rt._bgVirtualNowMs)));}
+finally{rt._bgSteppingFromMain=false;}}
+if(l._count<=0)return 1;
+if(ms!==undefined&&rt._bgVirtualNowMs<end)rt._advanceSleepClock(end-rt._bgVirtualNowMs);
+return 0;};
+_reg(_JUC+"CountDownLatch",{methods:{
+"<init>(I)V"(n){if(n<0)throw _mEx(_IAE,"count < 0");this._count=n;},
+"countDown()V"(){if(this._count>0&&--this._count===0)rt._bgNotifyObject(this,true);},
+"await()V":waiting(function(){awaitLatch(this);}),
+"await(JLjava/util/concurrent/TimeUnit;)Z":waiting(function(n,u){return awaitLatch(this,lockTimeout(n,u));}),
+"getCount()J"(){return BigInt(this._count|0);},
+"toString()Ljava/lang/String;"(){return"java.util.concurrent.CountDownLatch@"+(_iv(this,"hashCode","()I",_EA)>>>0).toString(16)+"[Count = "+(this._count|0)+"]";}}});
 _reg(_JUC+"locks/Lock",{isInterface:true,methods:lockMethods});
 _reg(_JUC+"locks/ReentrantLock",{interfaces:[_JUC+"locks/Lock",_SER],methods:lockMethods});
 _reg(_JUC+"locks/ReadWriteLock",{isInterface:true,methods:{}});
 _reg(_JUC+"Executor",{isInterface:true,methods:{}});
 _reg(_JUC+"ExecutorService",{isInterface:true,interfaces:[_JUC+"Executor"],methods:{}});
-if(!rt.nativeClasses.has(_JUC+"ForkJoinTask")){
-_reg(_JUC+"ForkJoinTask",{
+// Fork/join on one thread: fork() computes the task on the spot, which the contract allows. Only forks nested deeper than
+// a divide and conquer ever gets wait in a list, until they are joined or the outermost task is through.
+const _FJT=_JUC+"ForkJoinTask",_FJP=_JUC+"ForkJoinPool",_CCO=_JUC+"CountedCompleter";
+const commonFjp={__cls:_FJP};
+let fjPool=null,fjDepth=0;
+const fjQueue=[];
+const inPool=(pool,f)=>{
+const was=fjPool;
+fjPool=pool||was||commonFjp;
+try{return f();}finally{fjPool=was;}};
+const fjCancelled=t=>t._cancelled===true;
+const fjSettle=(t,err)=>{
+if(t._done)return;
+for(let c=t,from=t;c&&!c._done;from=c,c=c._completer){
+c._done=true;c._err=err||null;
+if(!err||!rt.isInstanceOf(c,_CCO)||!_iv(c,"onExceptionalCompletion","(Ljava/lang/Throwable;L"+_CCO+";)Z",[err,from]))return;}};
+const fjRun=(t,pool)=>{
+if(t._done||t._running)return;
+t._queued=false;t._running=true;fjDepth++;
+try{inPool(pool,()=>{if(_iv(t,"exec","()Z",_EA))fjSettle(t);});
+}catch(e){
+if(e===BG_YIELD_SIGNAL||e&&e.__jvmStepLimit)throw e;
+fjSettle(t,e&&typeof e==="object"&&e.__cls?e:_mEx(_JL+"RuntimeException",scrubAuthText(formatErrorShort(e))));
+}finally{
+t._running=false;
+if(--fjDepth===0)while(fjQueue.length){const q=fjQueue.pop();if(q.t._queued)fjRun(q.t,q.pool);}}};
+const fjFork=function(t,pool){
+if(!t)throw _mEx(_NPE,"task");
+if(fjDepth<64)fjRun(t,pool);
+else if(!t._done&&!t._queued){t._queued=true;fjQueue.push({t,pool:pool||fjPool});}
+return t;};
+const fjAwait=t=>{
+if(t._queued)fjRun(t);
+if(!t._done)throw _mEx(_JL+"IllegalStateException","Cannot suspend this call while waiting for a task");
+return t;};
+const fjError=t=>fjCancelled(t)?_mEx(_JUC+"CancellationException",null):t._err;
+const fjJoin=t=>{
+fjAwait(t);
+if(t._err||fjCancelled(t))throw fjError(t);
+return _iv(t,"getRawResult",_DO,_EA);};
+const fjGet=function(){
+fjAwait(this);
+if(fjCancelled(this))throw fjError(this);
+if(this._err)throw makeExecutionException(rt,this._err);
+return _iv(this,"getRawResult",_DO,_EA);};
+const fjInvokeAll=list=>{
+for(const t of list)fjFork(t);
+for(const t of list){fjAwait(t);if(t._err||fjCancelled(t))throw fjError(t);}};
+const fjAdapt=(f,res,isCall)=>{
+if(!f)throw _mEx(_NPE,"task");
+return{__cls:_FJT,_val:res||null,_body:f,_call:isCall};};
+_reg(_FJT,{
 interfaces:[_JUC+"Future",_SER],
 methods:{
-"get()Ljava/lang/Object;"(){if(this._err)throw makeExecutionException(rt,this._err);return this._val!==undefined?this._val:null;},
-"get(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;"(){if(this._err)throw makeExecutionException(rt,this._err);return this._val!==undefined?this._val:null;},
-"join()Ljava/lang/Object;"(){if(this._err)throw this._err;return this._val!==undefined?this._val:null;},
-"invoke()Ljava/lang/Object;"(){if(this._err)throw this._err;return this._val!==undefined?this._val:null;},
-"fork()Ljava/util/concurrent/ForkJoinTask;":_RETTHIS,
-"isDone()Z":_RET1,
-"isCancelled()Z":_RET0,
-"cancel(Z)Z":_RET0,
-"isCompletedAbnormally()Z"(){return this._err?1:0;},
-"isCompletedNormally()Z"(){return this._err?0:1;},
-"getException()Ljava/lang/Throwable;"(){return this._err||null;},
-"getRawResult()Ljava/lang/Object;"(){return this._val!==undefined?this._val:null;}}});}
-const commonFjp={__cls:_JUC+"ForkJoinPool"};
-const fjpSubRun=function(r){if(!r)throw _mEx(_NPE,"task");return runIsolatedFutureTask(rt,r,false,null,_JUC+"ForkJoinTask",this);};
-const fjpSubRunRes=function(r,res){if(!r)throw _mEx(_NPE,"task");return runIsolatedFutureTask(rt,r,false,res,_JUC+"ForkJoinTask",this);};
-const fjpSubCall=function(c){if(!c)throw _mEx(_NPE,"task");return runIsolatedFutureTask(rt,c,true,null,_JUC+"ForkJoinTask",this);};
+"<init>()V":_NOOP,
+"exec()Z"(){
+const f=this._body;
+if(!f)throw _mEx(_JL+"AbstractMethodError",_js(this.__cls)+".exec()Z");
+if(this._call)try{this._val=typeof f.__jsCallable==="function"?f.__jsCallable.call(f):_ii(f,_JUC+"Callable","call",_DO,_EA);
+}catch(e){throw rt.isInstanceOf(e,_JL+"Exception")&&!rt.isInstanceOf(e,_JL+"RuntimeException")?rt.newInstance(_JL+"RuntimeException","(Ljava/lang/Throwable;)V",[e]):e;}
+else if(typeof f.__jsCallable==="function")f.__jsCallable.call(f);
+else _ii(f,_JL+"Runnable","run","()V",_EA);
+return 1;},
+"getRawResult()Ljava/lang/Object;"(){return this._val!==undefined?this._val:null;},
+"setRawResult(Ljava/lang/Object;)V"(v){this._val=v;},
+"get()Ljava/lang/Object;":fjGet,
+"get(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;":fjGet,
+"join()Ljava/lang/Object;"(){return fjJoin(this);},
+"invoke()Ljava/lang/Object;"(){fjRun(this);return fjJoin(this);},
+"quietlyInvoke()V"(){fjRun(this);},
+"quietlyJoin()V"(){fjAwait(this);},
+"fork()Ljava/util/concurrent/ForkJoinTask;"(){return fjFork(this);},
+"tryUnfork()Z"(){if(!this._queued)return 0;this._queued=false;return 1;},
+"isDone()Z"(){return this._done?1:0;},
+"isCancelled()Z"(){return fjCancelled(this)?1:0;},
+"cancel(Z)Z"(){
+if(!this._done){this._done=this._cancelled=true;this._queued=false;}
+return fjCancelled(this)?1:0;},
+"isCompletedAbnormally()Z"(){return this._err||fjCancelled(this)?1:0;},
+"isCompletedNormally()Z"(){return this._done&&!this._err&&!fjCancelled(this)?1:0;},
+"getException()Ljava/lang/Throwable;"(){return this._done&&fjError(this)||null;},
+"complete(Ljava/lang/Object;)V"(v){if(!this._done){_iv(this,"setRawResult","(Ljava/lang/Object;)V",[v]);fjSettle(this);}},
+"quietlyComplete()V"(){fjSettle(this);},
+"completeExceptionally(Ljava/lang/Throwable;)V"(e){
+fjSettle(this,rt.isInstanceOf(e,_JL+"RuntimeException")||rt.isInstanceOf(e,_JL+"Error")?e:rt.newInstance(_JL+"RuntimeException","(Ljava/lang/Throwable;)V",[e]));},
+"reinitialize()V"(){this._done=this._cancelled=this._queued=false;this._err=null;},
+"getForkJoinTaskTag()S"(){return this._tag|0;},
+"setForkJoinTaskTag(S)S"(v){const was=this._tag|0;this._tag=v;return was;},
+"compareAndSetForkJoinTaskTag(SS)Z"(e,v){if((this._tag|0)!==e)return 0;this._tag=v;return 1;}},
+staticMethods:{
+"getPool()Ljava/util/concurrent/ForkJoinPool;"(){return fjPool;},
+"inForkJoinPool()Z"(){return fjPool?1:0;},
+"helpQuiesce()V":_NOOP,
+"getQueuedTaskCount()I"(){return fjQueue.length;},
+"getSurplusQueuedTaskCount()I"(){return 0;},
+"invokeAll(Ljava/util/concurrent/ForkJoinTask;Ljava/util/concurrent/ForkJoinTask;)V"(x,y){fjInvokeAll([x,y]);},
+"invokeAll([Ljava/util/concurrent/ForkJoinTask;)V"(l){fjInvokeAll(Array.from(l));},
+"invokeAll(Ljava/util/Collection;)Ljava/util/Collection;"(c){fjInvokeAll(Array.from(_ii(c,_COL,"toArray","()[Ljava/lang/Object;",_EA)));return c;},
+"adapt(Ljava/lang/Runnable;)Ljava/util/concurrent/ForkJoinTask;"(r){return fjAdapt(r);},
+"adapt(Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/ForkJoinTask;"(r,v){return fjAdapt(r,v);},
+"adapt(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/ForkJoinTask;"(c){return fjAdapt(c,null,true);}}});
+_reg(_JUC+"RecursiveAction",{superName:_FJT,methods:{
+"<init>()V":_NOOP,
+"exec()Z"(){_iv(this,"compute","()V",_EA);return 1;},
+"getRawResult()Ljava/lang/Void;"(){return null;},
+"getRawResult()Ljava/lang/Object;"(){return null;},
+"setRawResult(Ljava/lang/Void;)V":_NOOP,
+"setRawResult(Ljava/lang/Object;)V":_NOOP}});
+_reg(_JUC+"RecursiveTask",{superName:_FJT,methods:{
+"<init>()V":_NOOP,
+"exec()Z"(){this._val=_iv(this,"compute",_DO,_EA);return 1;}}});
+const ccArg="(L"+_CCO+";)V";
+const ccPropagate=(task,quiet)=>{
+for(let t=task,from=task;;){
+if((t._pending|0)!==0){t._pending--;return;}
+if(!quiet)_iv(t,"onCompletion",ccArg,[from]);
+from=t;t=t._completer;
+if(!t){fjSettle(from);return;}}};
+const ccFirst=t=>{if((t._pending|0)===0)return t;t._pending--;return null;};
+_reg(_CCO,{superName:_FJT,methods:{
+"<init>()V":_NOOP,
+["<init>"+ccArg](c){this._completer=c;},
+["<init>(L"+_CCO+";I)V"](c,n){this._completer=c;this._pending=n;},
+"exec()Z"(){_iv(this,"compute","()V",_EA);return 0;},
+["onCompletion"+ccArg]:_NOOP,
+["onExceptionalCompletion(Ljava/lang/Throwable;L"+_CCO+";)Z"]:_RET1,
+["getCompleter()L"+_CCO+";"](){return this._completer||null;},
+"getPendingCount()I"(){return this._pending|0;},
+"setPendingCount(I)V"(n){this._pending=n;},
+"addToPendingCount(I)V"(n){this._pending=(this._pending|0)+n;},
+"compareAndSetPendingCount(II)Z"(e,n){if((this._pending|0)!==e)return 0;this._pending=n;return 1;},
+"decrementPendingCountUnlessZero()I"(){const n=this._pending|0;if(n!==0)this._pending=n-1;return n;},
+["getRoot()L"+_CCO+";"](){let t=this;while(t._completer)t=t._completer;return t;},
+"tryComplete()V"(){ccPropagate(this,false);},
+"propagateCompletion()V"(){ccPropagate(this,true);},
+"complete(Ljava/lang/Object;)V"(v){
+_iv(this,"setRawResult","(Ljava/lang/Object;)V",[v]);
+_iv(this,"onCompletion",ccArg,[this]);
+fjSettle(this);
+if(this._completer)ccPropagate(this._completer,false);},
+["firstComplete()L"+_CCO+";"](){return ccFirst(this);},
+["nextComplete()L"+_CCO+";"](){
+if(this._completer)return ccFirst(this._completer);
+fjSettle(this);return null;},
+"quietlyCompleteRoot()V"(){let t=this;while(t._completer)t=t._completer;fjSettle(t);},
+"helpComplete(I)V":_NOOP,
+"getRawResult()Ljava/lang/Object;"(){return null;},
+"setRawResult(Ljava/lang/Object;)V":_NOOP}});
+_reg(_JUC+"ForkJoinWorkerThread",{superName:_JL+"Thread",methods:{
+"<init>(Ljava/util/concurrent/ForkJoinPool;)V"(pool){
+if(!pool)throw _mEx(_NPE,null);
+_isp(this,_JL+"Thread","<init>","()V",_EA);
+this._pool=pool;this._daemon=true;this._name=pool===commonFjp?"ForkJoinPool.commonPool-worker-1":"ForkJoinPool-1-worker-1";},
+"<init>(Ljava/lang/ThreadGroup;Ljava/util/concurrent/ForkJoinPool;Z)V"(_g,pool){
+_isp(this,_JUC+"ForkJoinWorkerThread","<init>","(Ljava/util/concurrent/ForkJoinPool;)V",[pool]);},
+"getPool()Ljava/util/concurrent/ForkJoinPool;"(){return this._pool;},
+"getPoolIndex()I"(){return 0;},
+"getQueuedTaskCount()I"(){return 0;},
+"onStart()V":_NOOP,
+"onTermination(Ljava/lang/Throwable;)V":_NOOP}});
+const _FJF=_FJP+"$ForkJoinWorkerThreadFactory",_FJDF=_FJP+"$DefaultForkJoinWorkerThreadFactory";
+const fjThreadFactory={__cls:_FJDF};
+_reg(_FJF,{isInterface:true,methods:{}});
+_reg(_FJDF,{interfaces:[_FJF],methods:{
+"newThread(Ljava/util/concurrent/ForkJoinPool;)Ljava/util/concurrent/ForkJoinWorkerThread;"(pool){
+return rt.newInstance(_JUC+"ForkJoinWorkerThread","(Ljava/util/concurrent/ForkJoinPool;)V",[pool]);}}});
+_reg(_FJP+"$ManagedBlocker",{isInterface:true,methods:{}});
+const fjpInit=function(par,factory,ueh){
+if(par<=0||par>32767)throw _mEx(_JL+"IllegalArgumentException",null);
+this._par=par;this._factory=factory;this._ueh=ueh||null;};
+const fjpTask=(pool,t)=>{
+if(!t)throw _mEx(_NPE,"task");
+if(pool._shutdown)throw _mEx(_JUC+"RejectedExecutionException",null);
+return fjFork(t,pool);};
+// A task given as a plain Runnable is still a task.
+const fjpSub=run=>function(x,res){return x&&rt.isInstanceOf(x,_FJT)?fjpTask(this,x):inPool(this,()=>run(this,x,res));};
+const fjpSubRun=fjpSub((pool,r)=>{if(!r)throw _mEx(_NPE,"task");return runIsolatedFutureTask(rt,r,false,null,_FJT,pool);});
+const fjpSubRunRes=function(r,res){if(!r)throw _mEx(_NPE,"task");return inPool(this,()=>runIsolatedFutureTask(rt,r,false,res,_FJT,this));};
+const fjpSubCall=function(c){if(!c)throw _mEx(_NPE,"task");return inPool(this,()=>runIsolatedFutureTask(rt,c,true,null,_FJT,this));};
+const fjpExec=function(r){if(r&&rt.isInstanceOf(r,_FJT))fjpTask(this,r);else inPool(this,()=>runIsolatedExecutorTask(rt,this,r));};
 _reg(_JUC+"ForkJoinPool",{
 interfaces:[_JUC+"ExecutorService",_JUC+"Executor"],
 methods:{
 "<init>()V":_NOOP,
-"<init>(I)V":_NOOP,
-"<init>(ILjava/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory;Ljava/lang/Thread$UncaughtExceptionHandler;Z)V"(_p,_f,ueh){this._ueh=ueh||null;},
-"<init>(ILjava/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory;Ljava/lang/Thread$UncaughtExceptionHandler;ZIIILjava/util/function/Predicate;JLjava/util/concurrent/TimeUnit;)V"(_p,_f,ueh){this._ueh=ueh||null;},
-"commonPool()Ljava/util/concurrent/ForkJoinPool;"(){return commonFjp;},
+"<init>(I)V"(p){fjpInit.call(this,p,fjThreadFactory,null);},
+"<init>(ILjava/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory;Ljava/lang/Thread$UncaughtExceptionHandler;Z)V":fjpInit,
+"<init>(ILjava/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory;Ljava/lang/Thread$UncaughtExceptionHandler;ZIIILjava/util/function/Predicate;JLjava/util/concurrent/TimeUnit;)V":fjpInit,
 "getUncaughtExceptionHandler()Ljava/lang/Thread$UncaughtExceptionHandler;"(){return this._ueh||null;},
-"execute(Ljava/lang/Runnable;)V"(r){runIsolatedExecutorTask(rt,this,r);},
-execute(r){runIsolatedExecutorTask(rt,this,r);},
+"execute(Ljava/lang/Runnable;)V":fjpExec,
+execute:fjpExec,
+"execute(Ljava/util/concurrent/ForkJoinTask;)V"(t){fjpTask(this,t);},
+"submit(Ljava/util/concurrent/ForkJoinTask;)Ljava/util/concurrent/ForkJoinTask;"(t){return fjpTask(this,t);},
+"invoke(Ljava/util/concurrent/ForkJoinTask;)Ljava/lang/Object;"(t){return fjJoin(fjpTask(this,t));},
 "submit(Ljava/lang/Runnable;)Ljava/util/concurrent/ForkJoinTask;":fjpSubRun,
 "submit(Ljava/lang/Runnable;)Ljava/util/concurrent/Future;":fjpSubRun,
 "submit(Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/ForkJoinTask;":fjpSubRunRes,
@@ -16626,7 +16836,41 @@ execute(r){runIsolatedExecutorTask(rt,this,r);},
 "isTerminated()Z"(){return execIsTerminated(this)?1:0;},
 "awaitTermination(JLjava/util/concurrent/TimeUnit;)Z":waiting(function(t,u){return execAwaitTermination(rt,this,t,u);}),
 "close()V"(){if(this!==commonFjp)this._shutdown=true;},
-"getParallelism()I":_RET1}});
+"getParallelism()I"(){return this._par||1;},
+"getFactory()Ljava/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory;"(){return this._factory||fjThreadFactory;},
+"getPoolSize()I":_RET0,
+"getActiveThreadCount()I":_RET0,
+"getRunningThreadCount()I":_RET0,
+"getQueuedSubmissionCount()I":_RET0,
+"getQueuedTaskCount()J"(){return 0n;},
+"getStealCount()J"(){return 0n;},
+"hasQueuedSubmissions()Z":_RET0,
+"getAsyncMode()Z":_RET0,
+"isQuiescent()Z":_RET1,
+"isTerminating()Z":_RET0,
+"awaitQuiescence(JLjava/util/concurrent/TimeUnit;)Z":_RET1},
+staticFields:{defaultForkJoinWorkerThreadFactory:fjThreadFactory},
+fieldDescriptors:{defaultForkJoinWorkerThreadFactory:"L"+_FJF+";"},
+staticMethods:{
+"commonPool()Ljava/util/concurrent/ForkJoinPool;"(){return commonFjp;},
+"getCommonPoolParallelism()I"(){return 1;},
+"managedBlock(Ljava/util/concurrent/ForkJoinPool$ManagedBlocker;)V"(x){
+if(!x)throw _mEx(_NPE,null);
+while(!_ii(x,_FJP+"$ManagedBlocker","isReleasable","()Z",_EA)&&!_ii(x,_FJP+"$ManagedBlocker","block","()Z",_EA));}}});
+for(const[name,d,op,type,conv]of[["LongAccumulator","J","applyAsLong","LongBinaryOperator",v=>v],["DoubleAccumulator","D","applyAsDouble","DoubleBinaryOperator",Number]]){
+const num=function(){return this._v;},isLong=d==="J";
+const long=isLong?num:function(){return rt.invokeStatic(_JL+"Double","valueOf","(D)Ljava/lang/Double;",[this._v]);};
+_reg(_JUC+"atomic/"+name,{superName:_JL+"Number",interfaces:[_SER],methods:{
+["<init>(L"+_JUF+type+";"+d+")V"](f,v){this._f=f;this._v=this._identity=conv(v);},
+["accumulate("+d+")V"](x){this._v=_ii(this._f,_JUF+type,op,"("+d+d+")"+d,[this._v,x]);},
+["get()"+d]:num,
+"reset()V"(){this._v=this._identity;},
+["getThenReset()"+d](){const v=this._v;this._v=this._identity;return v;},
+"longValue()J":isLong?num:function(){return _iv(long.call(this),"longValue","()J",_EA);},
+"intValue()I":isLong?function(){return Number(BigInt.asIntN(32,this._v));}:function(){return _iv(long.call(this),"intValue","()I",_EA);},
+"doubleValue()D"(){return Number(this._v);},
+"floatValue()F"(){return Math.fround(Number(this._v));},
+"toString()Ljava/lang/String;"(){return rt.invokeStatic(_JL+(isLong?"Long":"Double"),"toString","("+d+")Ljava/lang/String;",[this._v]);}}});}
 _reg(_FU+"longs/LongOpenHashSet",{
 methods:{
 "<init>()V"(){this._set=new Set();},
@@ -18360,6 +18604,7 @@ fields:def.fields||{},
 staticFields:def.staticFields||{},
 methods,
 staticMethods:statics,
+fallbackOnly:def.fallbackOnly,
 ctor:def.ctor});};
 const regAugment=function(name,def,forceOverwrite,respectBareOverride){
 const existing=rt.nativeClasses.get(name);
@@ -21941,9 +22186,9 @@ if(this._host){const s=String(this._host);if(s.toLowerCase()==="localhost")retur
 return null;}}},false,true);
 // JNA's platform test. Mods ask it which native library to load; a page is none of the systems it knows.
 {const no=function(){return 0;},m={"is64Bit()Z"(){return 1;},"getOSType()I"(){return -1;}};
-for(const n of["Mac","Android","Linux","AIX","WindowsCE","Windows","Solaris","FreeBSD","OpenBSD","NetBSD","GNU","ARM","Intel","PPC","SPARC","MIPS","LoongArch"])m["is"+n+"()Z"]=no;
+for(const n of["Mac","Android","Linux","AIX","WindowsCE","Windows","Solaris","DragonFlyBSD","FreeBSD","OpenBSD","NetBSD","GNU","ARM","Intel","PPC","SPARC","MIPS","LoongArch"])m["is"+n+"()Z"]=no;
 for(const n of["iskFreeBSD","isX11","hasRuntimeExec"])m[n+"()Z"]=no;
-regNew("com/sun/jna/Platform",{staticMethods:m,staticFields:{RESOURCE_PREFIX:"browser",ARCH:"wasm",HAS_BUFFERS:1,HAS_AWT:0,HAS_JAWT:0,RO_FIELDS:1}});}
+regNew("com/sun/jna/Platform",{staticMethods:m,staticFields:{RESOURCE_PREFIX:"browser",ARCH:"wasm",HAS_BUFFERS:1,HAS_AWT:0,HAS_JAWT:0,RO_FIELDS:1,HAS_DLL_CALLBACKS:0,C_LIBRARY_NAME:"c",MATH_LIBRARY_NAME:"m"}});}
 /*sockets-v1*/
 // java.net / java.nio.channels sockets. A page cannot open TCP, UDP or Unix-domain sockets, so these
 // behave like a JVM whose peers refuse every connection and whose binds are denied: connect/bind throw
@@ -28754,6 +28999,7 @@ regAugment("javax/management/JMX",{staticMethods:withBare({
 "newMBeanProxy(Ljavax/management/MBeanServerConnection;Ljavax/management/ObjectName;Ljava/lang/Class;)Ljava/lang/Object;":_makeMxBeanProxy,
 "newMBeanProxy(Ljavax/management/MBeanServerConnection;Ljavax/management/ObjectName;Ljava/lang/Class;Z)Ljava/lang/Object;":_makeMxBeanProxy})},true);
 regNew("io/netty/util/internal/PlatformDependent",{
+fallbackOnly:true,
 staticMethods:withBare({
 "hasUnsafe()Z":_RET0,
 "isWindows()Z":_RET0,
@@ -28803,6 +29049,56 @@ ms["equals(Ljava/lang/Object;)Z"]=eqFn;ms.equals=eqFn;
 ms["hashCode()I"]=hcFn;ms.hashCode=hcFn;
 ms["toString()Ljava/lang/String;"]=tsFn;ms.toString=tsFn;
 _reg(nm,{fallbackOnly:true,methods:ms});}}
+/*oshi-v1*/
+// OSHI asks the system through native libraries. A page answers what the JVM itself knows, processors and memory;
+// for the rest it says what OSHI says where the system keeps something to itself: "unknown", 0 or an empty list.
+{const os="oshi/",hw=os+"hardware/",cpu=hw+"CentralProcessor",pe=os+"PlatformEnum",peD="L"+pe+";",LIST="()Ljava/util/List;",peF={},LONG="()J";
+const peArr=[["MACOS","macOS"],["LINUX","Linux"],["WINDOWS","Windows"],["SOLARIS","Solaris"],["FREEBSD","FreeBSD"],["OPENBSD","OpenBSD"],["WINDOWSCE","Windows CE"],["AIX","AIX"],["ANDROID","Android"],["GNU","GNU"],["KFREEBSD","kFreeBSD"],["NETBSD","NetBSD"],["UNKNOWN","Unknown"]]
+.map(([n,title],i)=>peF[n]={__cls:pe,_enumName:n,_ordinal:i,_title:title});
+const peOf=function(i){return i>=0&&i<12?peArr[i]:peF.UNKNOWN;};
+_reg(pe,{fallbackOnly:true,superName:_JL+"Enum",staticFields:peF,staticMethods:{
+["values()["+peD](){const r=_oa(pe,13);peArr.forEach((p,i)=>r[i]=p);return r;},
+["valueOf("+_LS+")"+peD](s){if(s==null)throw _mEx(_NPE,"Name is null");const p=peArr.find(x=>x._enumName===_js(s));if(!p)throw _mEx(_IAE,"No enum constant oshi.PlatformEnum."+_js(s));return p;},
+["getValue(I)"+peD]:peOf,["getName(I)"+_LS](i){return peOf(i)._title;}},
+methods:{["getName()"+_LS](){return this._title;}}});
+const ask=(n,d)=>_iv(_is(_JL+"Runtime","getRuntime","()Ljava/lang/Runtime;",_EA),n,d,_EA);
+const list=items=>{const l=_ni(_JU+"ArrayList",_EA);for(const x of items)_ii(l,_COL,"add",_DOZ,[x]);return l;};
+const cores=()=>Math.max(1,ask("availableProcessors","()I")|0),unknown=()=>"unknown",total=()=>BigInt(ask("maxMemory",LONG));
+const idM={};
+for(const n of["getVendor","getName","getFamily","getModel","getStepping","getProcessorID","getIdentifier","getMicroarchitecture"])idM[n+"()"+_LS]=unknown;
+_reg(cpu+"$ProcessorIdentifier",{fallbackOnly:true,methods:_OA(idM,{"isCpu64bit()Z":_RET1,"getVendorFreq()J"(){return -1n;}})});
+_reg(cpu+"$PhysicalProcessor",{fallbackOnly:true,methods:{"getPhysicalPackageNumber()I":_RET0,"getPhysicalProcessorNumber()I"(){return this._n;},"getEfficiency()I":_RET0,["getIdString()"+_LS](){return"";}}});
+_reg(cpu+"$LogicalProcessor",{fallbackOnly:true,methods:{"getProcessorNumber()I"(){return this._n;},"getPhysicalProcessorNumber()I"(){return this._n;},"getPhysicalPackageNumber()I":_RET0,"getNumaNode()I":_RET0,"getProcessorGroup()I":_RET0}});
+const each=c=>()=>list(Array.from({length:cores()},(_x,n)=>({__cls:cpu+"$"+c,_n:n})));
+_reg(cpu,{fallbackOnly:true,isInterface:true,methods:{["getProcessorIdentifier()L"+cpu+"$ProcessorIdentifier;"](){return{__cls:cpu+"$ProcessorIdentifier"};},
+"getLogicalProcessorCount()I":cores,"getPhysicalProcessorCount()I":cores,"getPhysicalPackageCount()I":_RET1,"getMaxFreq()J"(){return -1n;},
+["getPhysicalProcessors"+LIST]:each("PhysicalProcessor"),["getLogicalProcessors"+LIST]:each("LogicalProcessor")}});
+_reg(hw+"GlobalMemory",{fallbackOnly:true,isInterface:true,methods:{"getTotal()J":total,"getPageSize()J"(){return 65536n;},
+"getAvailable()J"(){return total()-BigInt(ask("totalMemory",LONG))+BigInt(ask("freeMemory",LONG));},["getPhysicalMemory"+LIST](){return list([]);}}});
+_reg(hw+"GraphicsCard",{fallbackOnly:true,isInterface:true});
+_reg(hw+"PhysicalMemory",{fallbackOnly:true});
+const halM={["getProcessor()L"+cpu+";"](){return{__cls:cpu};},["getMemory()L"+hw+"GlobalMemory;"](){return{__cls:hw+"GlobalMemory"};}};
+for(const n of["GraphicsCards","DiskStores","LogicalVolumeGroups","PowerSources","NetworkIFs","Displays","SoundCards"])halM["get"+n+LIST]=function(){return list([]);};
+_reg(hw+"HardwareAbstractionLayer",{fallbackOnly:true,isInterface:true,methods:halM});
+_reg(os+"SystemInfo",{fallbackOnly:true,methods:{"<init>()V":_NOOP,["getHardware()L"+hw+"HardwareAbstractionLayer;"](){return{__cls:hw+"HardwareAbstractionLayer"};}},
+staticMethods:{["getCurrentPlatform()"+peD](){return peF.UNKNOWN;}}});
+const KI=[1024n,1048576n,1073741824n,1099511627776n,1125899906842624n,1152921504606846976n],K=[1000n,1000000n,1000000000n,1000000000000n,1000000000000000n,1000000000000000000n];
+const units=(v,by,names,exact)=>{let i=by.length-1;while(v<by[i])i--;return(exact&&v%by[i]===0n?String(v/by[i]):(Number(v)/Number(by[i])).toFixed(1))+" "+names[i];};
+const bytesText=(v,by,names,exact)=>v===1n?"1 byte":v<by[0]?v+" bytes":units(v,by,names,exact);
+_reg(os+"util/FormatUtil",{fallbackOnly:true,staticMethods:{
+["formatBytes(J)"+_LS](v){return bytesText(BigInt(v),KI,["KiB","MiB","GiB","TiB","PiB","EiB"],true);},
+["formatBytesDecimal(J)"+_LS](v){return bytesText(BigInt(v),K,["KB","MB","GB","TB","PB","EB"],false);},
+["formatHertz(J)"+_LS](v){v=BigInt(v);return v<K[0]?v+" Hz":units(v,K,["KHz","MHz","GHz","THz","PHz","EHz"],true);}}});
+const SUP="L"+_JUF+"Supplier;",memo=function(s,ttl){
+if(s==null)throw _mEx(_NPE,null);
+let at=null,v=null;
+return{__cls:os+"util/Memoizer$Kept",__interfaces:[_JUF+"Supplier"],_get:get};
+function get(){
+const now=BigInt(_is(_JL+"System","nanoTime",LONG,_EA));
+if(at===null||ttl>=0n&&now-at>=ttl){v=_ii(s,_JUF+"Supplier","get",_DO,_EA);at=now;}
+return v;}};
+_reg(os+"util/Memoizer$Kept",{fallbackOnly:true,interfaces:[_JUF+"Supplier"],methods:{["get"+_DO](){return this._get();}}});
+_reg(os+"util/Memoizer",{fallbackOnly:true,staticMethods:{["memoize("+SUP+")"+SUP](s){return memo(s,-1n);},["memoize("+SUP+"J)"+SUP](s,ttl){return memo(s,BigInt(ttl));},"defaultExpiration()J"(){return 300000000n;}}});}
 // org/slf4j/helpers/{FormattingTuple,MessageFormatter} (fallbackOnly, SLF4J 1.7/2.0 contract)
 {const _ftCls="org/slf4j/helpers/FormattingTuple",_mfCls="org/slf4j/helpers/MessageFormatter";
 const _mkFt=function(msg,args,thr){return{__cls:_ftCls,_message:msg==null?null:_js(msg),_argArray:args||null,_throwable:thr||null};};
@@ -28987,7 +29283,8 @@ const _atLvl=function(lv){return _isEnLvl.call(this,lv)?_ii(this,_slLog,"makeLog
 const _atFixed=function(nm,en){return function(){return _ii(this,_slLog,en,"()Z",_EA)?_ii(this,_slLog,"makeLoggingEventBuilder","(Lorg/slf4j/event/Level;)Lorg/slf4j/spi/LoggingEventBuilder;",[_getSlfLvl(nm)]):_nopLebSing;};};
 const _slfFallbackM={
 "getName()Ljava/lang/String;"(){return this._logName||"mod";},
-"isTraceEnabled()Z":_RET0,"isDebugEnabled()Z":_RET1,"isInfoEnabled()Z":_RET1,"isWarnEnabled()Z":_RET1,"isErrorEnabled()Z":_RET1,
+// The launcher's log configuration starts at INFO.
+"isTraceEnabled()Z":_RET0,"isDebugEnabled()Z":_RET0,"isInfoEnabled()Z":_RET1,"isWarnEnabled()Z":_RET1,"isErrorEnabled()Z":_RET1,
 "trace(Ljava/lang/String;)V":_NOOP,"trace(Ljava/lang/String;Ljava/lang/Throwable;)V":_NOOP,
 "debug(Ljava/lang/String;)V":_NOOP,"debug(Ljava/lang/String;Ljava/lang/Throwable;)V":_NOOP,
 "info(Ljava/lang/String;)V":_NOOP,"info(Ljava/lang/String;Ljava/lang/Throwable;)V":_NOOP,
@@ -30135,10 +30432,267 @@ regNew("org/lwjgl/system/MathUtil",{
 staticMethods:withBare({
 "mathHasZeroByte(I)Z"(v){const u=v>>>0;return(((u-0x01010101)&(~u)&0x80808080)!==0)?1:0;},
 "mathHasZeroByte(J)Z"(v){const u=BigInt.asUintN(64,v);return(((u-0x0101010101010101n)&(~u)&0x8080808080808080n)!==0n)?1:0;},
+"mathIsPoT(I)Z"(v){return v!==0&&(v&(v-1))===0?1:0;},
+"mathRoundPoT(I)I"(v){return 1<<32-Math.clz32(v-1|0);},
+"mathHasZeroShort(I)Z"(v){const u=v>>>0;return((u-0x00010001)&~u&0x80008000)!==0?1:0;},
+"mathHasZeroShort(J)Z"(v){const u=BigInt.asUintN(64,v);return((u-0x0001000100010001n)&~u&0x8000800080008000n)!==0n?1:0;},
 "mathMultiplyHighU64(JJ)J"(x,y){return _I64((BigInt.asUintN(64,x)*BigInt.asUintN(64,y))>>64n);},
 "mathMultiplyHighS64(JJ)J"(x,y){return _I64((_I64(x)*_I64(y))>>64n);},
 "mathDivideUnsigned(JJ)J"(a,b){const bd=BigInt.asUintN(64,b);if(bd===0n)throw _mEx(_JL+"ArithmeticException","/ by zero");return _I64(BigInt.asUintN(64,a)/bd);},
 "mathRemainderUnsigned(JJ)J"(a,b){const bd=BigInt.asUintN(64,b);if(bd===0n)throw _mEx(_JL+"ArithmeticException","/ by zero");return _I64(BigInt.asUintN(64,a)%bd);}})});
+/*icu-few-v1*/
+// The few of ICU's formatters mods call, over the browser's own ICU: Intl has the same locale data.
+{const icu="com/ibm/icu/text/",LOC="Ljava/util/Locale;";
+const tag=l=>{const t=_js(_iv(l||_is(_JU+"Locale","getDefault","()"+LOC,_EA),"toLanguageTag","()"+_LS,_EA));try{return Intl.getCanonicalLocales(t)[0]||"en-US";}catch(_e){return"en-US";}};
+const NF=icu+"NumberFormat",nfMake=l=>({__cls:NF,_loc:tag(l),_min:0,_max:3,_group:true});
+const nfText=(o,v)=>{
+if(typeof v==="number"&&!Number.isFinite(v))return Number.isNaN(v)?"NaN":v<0?"-\u221e":"\u221e";
+return new Intl.NumberFormat(o._loc,{minimumFractionDigits:o._min,maximumFractionDigits:o._max,useGrouping:o._group,roundingMode:"halfEven"}).format(v);};
+const here=function(){return nfMake(null);};
+regNew(NF,{superName:"java/text/Format",methods:{
+"setMaximumFractionDigits(I)V"(n){this._max=Math.max(0,n);this._min=Math.min(this._min,this._max);},
+"setMinimumFractionDigits(I)V"(n){this._min=Math.max(0,n);this._max=Math.max(this._min,this._max);},
+"getMaximumFractionDigits()I"(){return this._max;},"getMinimumFractionDigits()I"(){return this._min;},
+"setGroupingUsed(Z)V"(v){this._group=!!v;},"isGroupingUsed()Z"(){return this._group?1:0;},
+["format(D)"+_LS](v){return nfText(this,v);},["format(J)"+_LS](v){return nfText(this,v);}},
+staticMethods:{["getInstance()L"+NF+";"]:here,["getNumberInstance()L"+NF+";"]:here,["getInstance("+LOC+")L"+NF+";"]:nfMake,["getNumberInstance("+LOC+")L"+NF+";"]:nfMake}});
+const CO=icu+"Collator",RCO=icu+"RuleBasedCollator",coMake=l=>({__cls:RCO,_loc:tag(l),_str:2,_num:false});
+const coCmp=(o,a,b)=>{
+if(!o._f)o._f=new Intl.Collator(o._loc,{numeric:o._num,sensitivity:["base","accent","variant"][Math.min(2,o._str)]});
+return Math.sign(o._f.compare(a,b));};
+regNew(CO,{interfaces:[_JU+"Comparator",_JL+"Cloneable"],staticFields:{PRIMARY:0,SECONDARY:1,TERTIARY:2,QUATERNARY:3,IDENTICAL:15},methods:{
+"setStrength(I)V"(n){if(![0,1,2,3,15].includes(n))throw _mEx(_IAE,"Incorrect comparison level.");this._str=n;this._f=null;},"getStrength()I"(){return this._str;},
+["compare("+_LS+_LS+")I"](a,b){return coCmp(this,_js(a),_js(b));},["compare("+_LO+_LO+")I"](a,b){return coCmp(this,_jts(a,_LO),_jts(b,_LO));},
+["equals("+_LS+_LS+")Z"](a,b){return coCmp(this,_js(a),_js(b))===0?1:0;}},
+staticMethods:{["getInstance()L"+CO+";"](){return coMake(null);},["getInstance("+LOC+")L"+CO+";"]:coMake}});
+regNew(RCO,{superName:CO,methods:{"setNumericCollation(Z)V"(v){this._num=!!v;this._f=null;},"getNumericCollation()Z"(){return this._num?1:0;}}});
+const DG=icu+"DateTimePatternGenerator",dgMake=l=>({__cls:DG,_loc:tag(l)});
+// "j" is the hour as the locale writes it, the one skeleton that says 12 or 24 hours. Words some put behind it are left out.
+const hour=(l,wide)=>{
+const c=new Intl.DateTimeFormat(l,{hour:"numeric"}).resolvedOptions().hourCycle,k={h23:"H",h12:"h",h24:"k",h11:"K"}[c]||"H",n=wide||k==="H"&&/^\d\d/.test(new Intl.DateTimeFormat(l,{hour:"numeric"}).format(new Date(2020,0,1,1)))?k+k:k;
+return k==="h"||k==="K"?n+"\u202fa":n;};
+regNew(DG,{methods:{["getBestPattern("+_LS+")"+_LS](s){
+const k=_js(s);
+if(k!=="j"&&k!=="jj")throw _mEx(_UOE,"No date patterns in the browser for "+k);
+return hour(this._loc,k==="jj");}},
+staticMethods:{["getInstance()L"+DG+";"](){return dgMake(null);},["getInstance("+LOC+")L"+DG+";"]:dgMake}});
+const IB="com/ibm/icu/math/BigDecimal",JB="java/math/BigDecimal",ibOf=b=>({__cls:IB,_b:b}),ROUNDS=["UP","DOWN","CEILING","FLOOR","HALF_UP","HALF_DOWN","HALF_EVEN","UNNECESSARY"],ibF={};
+ROUNDS.forEach((n,i)=>ibF["ROUND_"+n]=i);
+const ibM={
+["<init>("+_LS+")V"](t){this._b=rt.newInstance(JB,"("+_LS+")V",[t]);},"<init>(D)V"(v){this._b=rt.newInstance(JB,"(D)V",[v]);},"<init>(I)V"(v){this._b=rt.newInstance(JB,"(I)V",[v]);},"<init>(J)V"(v){this._b=rt.newInstance(JB,"(J)V",[v]);},["<init>(L"+JB+";)V"](v){this._b=v;},
+["setScale(II)L"+IB+";"](n,r){
+if(r<0||r>7)throw _mEx(_IAE,"Bad round value "+r);
+return ibOf(_iv(this._b,"setScale","(ILjava/math/RoundingMode;)L"+JB+";",[n,rt.getStatic("java/math/RoundingMode",ROUNDS[r],"Ljava/math/RoundingMode;")]));},
+["setScale(I)L"+IB+";"](n){return ibM["setScale(II)L"+IB+";"].call(this,n,7);},
+["toBigDecimal()L"+JB+";"](){return this._b;},
+["compareTo(L"+IB+";)I"](o){return _iv(this._b,"compareTo","(L"+JB+";)I",[o._b]);},
+["equals"+_DOZ](o){return o&&o.__cls===IB&&_iv(this._b,"equals",_DOZ,[o._b])?1:0;}};
+for(const[n,d]of[["floatValue","()F"],["doubleValue","()D"],["intValue","()I"],["longValue","()J"],["scale","()I"],["signum","()I"],["hashCode","()I"],["toString","()"+_LS]])ibM[n+d]=function(){return _iv(this._b,n,d,_EA);};
+for(const n of["add","subtract","multiply"])ibM[n+"(L"+IB+";)L"+IB+";"]=function(o){return ibOf(_iv(this._b,n,"(L"+JB+";)L"+JB+";",[o._b]));};
+regNew(IB,{superName:_JL+"Number",interfaces:[_CMP,_SER],staticFields:ibF,methods:ibM});
+/** A message pattern as ICU reads it: text, {0}, {name}, number, plural, selectordinal, select and choice. An apostrophe
+    quotes only in front of a brace (or of # and | where these mean something); two are one. */
+const mfParse=(p,at,deep,mark)=>{
+const out=[];let t="",i=at;
+const text=()=>{if(t)out.push(t);t="";};
+for(;i<p.length;i++){
+const c=p[i];
+if(c==="'"){
+if(p[i+1]==="'"){t+="'";i++;continue;}
+if(i+1<p.length&&("{}"+mark).includes(p[i+1])){
+for(i++;i<p.length;i++){if(p[i]!=="'"){t+=p[i];continue;}if(p[i+1]==="'"){t+="'";i++;continue;}break;}
+continue;}
+t+=c;
+}else if(c==="{"){text();const r=mfArg(p,i+1);out.push(r.part);i=r.end;}
+else if(c==="}"&&deep)break;
+else if(c==="|"&&mark==="|")break;
+else if(c==="#"&&mark==="#"){text();out.push({hash:true});}
+else t+=c;}
+text();
+return{parts:out,end:i};};
+const bad=m=>_mEx(_IAE,m);
+const mfArg=(p,at)=>{
+const end=p.slice(at).search(/[,}]/);
+if(end<0)throw bad("Unmatched '{' braces in message \""+p+"\"");
+const name=p.slice(at,at+end).trim();
+let i=at+end;
+if(!/^[^\s{}',#|]+$/.test(name))throw bad("Bad argument syntax: [at pattern index "+at+"] \""+p.slice(at,at+20)+"\"");
+if(p[i]==="}")return{part:{name,src:p.slice(at-1,i+1)},end:i};
+const m=/^\s*([A-Za-z]+)\s*/.exec(p.slice(i+1));
+if(!m)throw bad("Bad argument syntax: [at pattern index "+at+"] \""+p.slice(at,at+20)+"\"");
+const type=m[1].toLowerCase(),part={name,type,style:"",cases:[],offset:0};
+i+=1+m[0].length;
+if(type==="choice"){
+i++;
+for(;;){
+const q=/^\s*(-?\u221e|[-+]?[\d.]+(?:[eE][-+]?\d+)?)\s*([#<\u2264])/.exec(p.slice(i));
+if(!q)throw bad("Bad choice pattern syntax: [at pattern index "+i+"]");
+const r=mfParse(p,i+q[0].length,true,"|");
+part.cases.push({from:q[1].endsWith("\u221e")?(q[1][0]==="-"?-Infinity:Infinity):Number(q[1]),open:q[2]==="<",parts:r.parts});
+i=r.end;
+if(p[i]==="|"){i++;continue;}
+break;}
+}else if(type==="plural"||type==="select"||type==="selectordinal"){
+i++;
+const off=/^\s*offset:\s*(\d+)/.exec(p.slice(i));
+if(off&&type!=="select"){part.offset=Number(off[1]);i+=off[0].length;}
+for(let q;(q=/^\s*([^\s{}]+)\s*\{/.exec(p.slice(i)));){const r=mfParse(p,i+q[0].length,true,type==="select"?"":"#");if(p[r.end]!=="}")throw bad("Unmatched '{' braces in message \""+p+"\"");part.cases.push({key:q[1],parts:r.parts});i=r.end+1;}
+if(!part.cases.some(c=>c.key==="other"))throw bad("Missing 'other' keyword in plural/select pattern in \""+p+"\"");
+i+=/^\s*/.exec(p.slice(i))[0].length;
+}else if(p[i]===","){let d=0,from=i+1;for(i++;i<p.length&&(d||p[i]!=="}");i++)d+=p[i]==="{"?1:p[i]==="}"?-1:0;part.style=p.slice(from,i).trim();}
+if(p[i]!=="}")throw bad("Unmatched '{' braces in message \""+p+"\"");
+return{part,end:i};};
+const isNum=v=>typeof v==="number"||typeof v==="bigint"||v!=null&&v.__cls&&_iio(v,_JL+"Number");
+const numOf=v=>typeof v==="number"||typeof v==="bigint"?v:/^java\/lang\/(Long|Integer|Short|Byte)$/.test(v.__cls)?_iv(v,"longValue","()J",_EA):_iv(v,"doubleValue","()D",_EA);
+const mfRun=(parts,arg,loc,hash)=>{
+let out="";
+const num=(v,o)=>nfText({_loc:loc,_min:0,_max:3,_group:true,...o},v);
+for(const p of parts){
+if(typeof p==="string"){out+=p;continue;}
+if(p.hash){out+=num(hash);continue;}
+const a=arg(p.name);
+if(a===undefined){out+="{"+p.name+"}";continue;}
+if(a===null){out+="null";continue;}
+if(!p.type){out+=isNum(a)?num(numOf(a)):_jts(a,_LO);continue;}
+if(p.type==="select"){const k=_jts(a,_LO);out+=mfRun((p.cases.find(c=>c.key===k)||p.cases.find(c=>c.key==="other")).parts,arg,loc,hash);continue;}
+if(p.type==="number"||p.type==="choice"||p.type.startsWith("plural")||p.type==="selectordinal"){
+if(!isNum(a))throw bad("'"+_jts(a,_LO)+"' is not a Number");
+const v=numOf(a),n=Number(v);
+if(p.type==="choice"){let c=p.cases[0];for(const o of p.cases)if(o.open?n>o.from:n>=o.from)c=o;else break;out+=mfRun(c.parts,arg,loc,hash);}
+else if(p.type==="number"){
+if(!p.style)out+=num(v);else if(p.style==="integer")out+=num(v,{_max:0});else if(p.style==="percent")out+=num(n*100,{_max:0})+"%";
+else out+=_js(_iv(rt.newInstance("java/text/DecimalFormat","("+_LS+")V",[p.style]),"format","(D)"+_LS,[n]));}
+else{const r=n-p.offset,rule=new Intl.PluralRules(loc,{type:p.type==="plural"?"cardinal":"ordinal"}).select(r);
+out+=mfRun((p.cases.find(c=>c.key[0]==="="&&Number(c.key.slice(1))===n)||p.cases.find(c=>c.key===rule)||p.cases.find(c=>c.key==="other")).parts,arg,loc,r);}
+continue;}
+throw _mEx(_UOE,"No "+p.type+" formats in the browser's messages");}
+return out;};
+regNew(icu+"MessageFormat",{superName:"java/text/Format",staticMethods:{
+["format("+_LS+"["+_LO+")"+_LS](p,args){
+const{parts}=mfParse(_js(p),0,false,"");
+return mfRun(parts,n=>/^\d+$/.test(n)&&args&&Number(n)<args.length?(args[Number(n)]===undefined?null:args[Number(n)]):undefined,tag(null),0);}}});}
+/*sdl-few-v1*/
+// What mods ask SDL about beside the window: its version, and gamepads, of which a page's SDL sees none.
+{const sdl="org/lwjgl/sdl/",num=(a,b,c)=>a*1000000+b*1000+c,ver=num(3,4,14),none=function(){return null;},p0=function(){return 0n;};
+regNew(sdl+"SDLVersion",{staticFields:{SDL_MAJOR_VERSION:3,SDL_MINOR_VERSION:4,SDL_MICRO_VERSION:14,SDL_VERSION:ver},staticMethods:withBare({
+"SDL_GetVersion()I"(){return ver;},"SDL_VERSIONNUM(III)I":num,["SDL_GetRevision()"+_LS](){return"";},
+"SDL_VERSIONNUM_MAJOR(I)I"(v){return v/1000000|0;},"SDL_VERSIONNUM_MINOR(I)I"(v){return(v/1000|0)%1000;},"SDL_VERSIONNUM_MICRO(I)I"(v){return v%1000;},
+"SDL_VERSION_ATLEAST(III)Z"(a,b,c){return ver>=num(a,b,c)?1:0;}})});
+regNew(sdl+"SDLGamepad",{staticMethods:withBare({
+"SDL_HasGamepad()Z":_RET0,"SDL_GetGamepads()Ljava/nio/IntBuffer;"(){return _is("org/lwjgl/BufferUtils","createIntBuffer","(I)Ljava/nio/IntBuffer;",[0]);},
+"SDL_OpenGamepad(I)J":p0,"SDL_CloseGamepad(J)V":_NOOP,["SDL_GetGamepadName(J)"+_LS]:none,["SDL_GetGamepadNameForID(I)"+_LS]:none,
+"SDL_GetGamepadTypeForID(I)I":_RET0,"SDL_GetGamepadType(J)I":_RET0,"SDL_GetGamepadAxis(JI)S":_RET0,"SDL_GetGamepadButton(JI)Z":_RET0,"SDL_GetGamepadButtonLabel(JI)I":_RET0,"SDL_GamepadConnected(J)Z":_RET0})});}
+/*stb-image-write-v1*/
+// stb_image_write: PNG, BMP, TGA and JPEG files of 1 to 4 channels, to a path or in pieces to a callback.
+{const STB="org/lwjgl/stb/",MEM="org/lwjgl/system/MemoryUtil",BB="Ljava/nio/ByteBuffer;",CS="Ljava/lang/CharSequence;",CB=STB+"STBIWriteCallback",CBI=CB+"I";
+let flip=false,nextCb=0x5b1c0000n;
+const callbacks=new Map(),at=b=>rt._buffers.bytesOf(b,b._pos,b._limit-b._pos);
+const raw=(p,n)=>at(_is(MEM,"memByteBuffer","(JI)"+BB,[p,n]));
+const join=parts=>{let n=0;for(const p of parts)n+=p.length;const o=new Uint8Array(n);n=0;for(const p of parts){o.set(p,n);n+=p.length;}return o;};
+const be=v=>[v>>>24,v>>>16&255,v>>>8&255,v&255],le=v=>[v&255,v>>>8&255,v>>>16&255,v>>>24],le2=v=>[v&255,v>>>8&255];
+const rowsOf=(d,w,h,c,stride)=>Array.from({length:h},(_x,y)=>{const o=(flip?h-1-y:y)*stride;return d.subarray(o,o+w*c);});
+const deflate=u8=>{
+const D=_JU+"zip/Deflater",z=_ni(D,_EA),arr=rt._newPrimitiveArray(8,u8.length),out=rt._newPrimitiveArray(8,65536),parts=[];
+arr.set(u8);
+_iv(z,"setInput","([B)V",[arr]);_iv(z,"finish","()V",_EA);
+while(!_iv(z,"finished","()Z",_EA)){const n=_iv(z,"deflate","([B)I",[out]);parts.push(Uint8Array.from(out.subarray(0,n)));}
+_iv(z,"end","()V",_EA);
+return join(parts);};
+const crc=(a)=>{const c=_ni(_JU+"zip/CRC32",_EA),b=rt._newPrimitiveArray(8,a.length);b.set(a);_iv(c,"update","([B)V",[b]);return Number(BigInt.asUintN(32,BigInt(_iv(c,"getValue","()J",_EA))));};
+const chunk=(type,data)=>{const body=join([Uint8Array.from(type,x=>x.charCodeAt(0)),data]);return join([be(data.length),body,be(crc(body))]);};
+const png=(w,h,c,d,stride)=>{
+const px=new Uint8Array((w*c+1)*h);
+// Every row takes the filter with the smallest sum, as stb picks it.
+rowsOf(d,w,h,c,stride||w*c).forEach((row,y,rows)=>{
+const up=y?rows[y-1]:null,o=y*(w*c+1);
+let best=Infinity,line=null,kind=0;
+for(let f=0;f<5;f++){
+const t=new Uint8Array(w*c);let sum=0;
+for(let i=0;i<t.length;i++){
+const a=i>=c?row[i-c]:0,b=up?up[i]:0,q=i>=c&&up?up[i-c]:0;
+let p=0;
+if(f===1)p=a;else if(f===2)p=b;else if(f===3)p=a+b>>1;else if(f===4){const e=a+b-q,pa=Math.abs(e-a),pb=Math.abs(e-b),pc=Math.abs(e-q);p=pa<=pb&&pa<=pc?a:pb<=pc?b:q;}
+t[i]=row[i]-p;sum+=Math.abs(t[i]<<24>>24);}
+if(sum<best){best=sum;line=t;kind=f;}}
+px[o]=kind;px.set(line,o+1);});
+return join([[137,80,78,71,13,10,26,10],chunk("IHDR",Uint8Array.from([...be(w),...be(h),8,[0,0,4,2,6][c],0,0,0])),chunk("IDAT",deflate(px)),chunk("IEND",new Uint8Array(0))]);};
+/** Blue first, rows from the bottom; grey as it is or spread over three. */
+const bgr=(rows,w,c,out,gray)=>rows.map(row=>{const o=new Uint8Array(w*out);for(let x=0;x<w;x++){const i=x*c,k=x*out,g=c<3;
+if(gray){o[k]=row[i];if(c===2)o[k+1]=row[i+1];}else{o[k]=row[g?i:i+2];o[k+1]=row[g?i:i+1];o[k+2]=row[i];if(out===4)o[k+3]=row[i+3];}}return o;});
+const bmp=(w,h,c,d)=>{
+const rows=rowsOf(d,w,h,c,w*c).reverse(),pad=-w*3&3;
+if(c!==4)return join([[66,77],le(54+(w*3+pad)*h),le(0),le(54),le(40),le(w),le(h),le2(1),le2(24),new Uint8Array(24),...bgr(rows,w,c,3,false).flatMap(r=>[r,new Uint8Array(pad)])]);
+return join([[66,77],le(122+w*h*4),le(0),le(122),le(108),le(w),le(h),le2(1),le2(32),le(3),new Uint8Array(20),le(0xff0000),le(0xff00),le(0xff),le(0xff000000),new Uint8Array(52),...bgr(rows,w,c,4,false)]);};
+const tga=(w,h,c,d)=>{const gray=c<3,alpha=c===2||c===4,out=(gray?1:3)+(alpha?1:0);
+return join([[0,0,gray?3:2,0,0,0,0,0,0,0,0,0],le2(w),le2(h),[out*8,alpha?8:0],...bgr(rowsOf(d,w,h,c,w*c).reverse(),w,c,out,gray)]);};
+// Baseline JPEG with the tables of the standard's annex K, scaled by the quality.
+const ZZ=[0,1,8,16,9,2,3,10,17,24,32,25,18,11,4,5,12,19,26,33,40,48,41,34,27,20,13,6,7,14,21,28,35,42,49,56,57,50,43,36,29,22,15,23,30,37,44,51,58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63];
+const QY=[16,11,10,16,24,40,51,61,12,12,14,19,26,58,60,55,14,13,16,24,40,57,69,56,14,17,22,29,51,87,80,62,18,22,37,56,68,109,103,77,24,35,55,64,81,104,113,92,49,64,78,87,103,121,120,101,72,92,95,98,112,100,103,99];
+const QC=[17,18,24,47,99,99,99,99,18,21,26,66,99,99,99,99,24,26,56,99,99,99,99,99,47,66,99,99,99,99,99,99,...new Array(32).fill(99)];
+const hx=s=>Uint8Array.from(s.match(/../g),x=>parseInt(x,16)),dcV=[0,1,2,3,4,5,6,7,8,9,10,11];
+const HT=[[[0,1,5,1,1,1,1,1,1,0,0,0,0,0,0,0],dcV],[[0,2,1,3,3,2,4,3,5,5,4,4,0,0,1,125],hx("01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9fa")],
+[[0,3,1,1,1,1,1,1,1,1,1,0,0,0,0,0],dcV],[[0,2,1,2,4,4,3,4,7,5,4,4,0,1,2,119],hx("000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9fa")]];
+const codes=([bits,vals])=>{const m=[];let code=0,k=0;for(let l=1;l<=16;l++){for(let i=0;i<bits[l-1];i++)m[vals[k++]]=[code++,l];code<<=1;}return m;};
+const cos=Array.from({length:64},(_x,i)=>Math.cos(((i&7)*2+1)*(i>>3)*Math.PI/16)*((i>>3)===0?Math.SQRT1_2:1)/2);
+const jpg=(w,h,c,d,quality)=>{
+const q=Math.min(100,Math.max(1,quality||90)),sc=q<50?5000/q|0:200-q*2,qt=[QY,QC].map(t=>t.map(v=>Math.min(255,Math.max(1,(v*sc+50)/100|0)))),huff=HT.map(codes),body=[];
+let acc=0,have=0;
+const put=(v,n)=>{for(let i=n-1;i>=0;i--){acc=acc<<1|v>>i&1;if(++have===8){body.push(acc);if(acc===255)body.push(0);acc=have=0;}}};
+const value=v=>{const a=Math.abs(v),n=32-Math.clz32(a);return[v<0?v+(1<<n)-1:v,n];};
+const rows=rowsOf(d,w,h,c,w*c),last=[0,0,0],block=new Float64Array(64),tmp=new Float64Array(64),g=c<3;
+for(let by=0;by<h;by+=8)for(let bx=0;bx<w;bx+=8)for(let k=0;k<3;k++){
+for(let i=0;i<64;i++){
+const row=rows[Math.min(h-1,by+(i>>3))],p=Math.min(w-1,bx+(i&7))*c,R=row[p],G=row[g?p:p+1],B=row[g?p:p+2];
+block[i]=k===0?.299*R+.587*G+.114*B-128:k===1?-.168736*R-.331264*G+.5*B:.5*R-.418688*G-.081312*B;}
+for(let y=0;y<8;y++)for(let u=0;u<8;u++){let s=0;for(let x=0;x<8;x++)s+=block[y*8+x]*cos[u*8+x];tmp[y*8+u]=s;}
+const z=ZZ.map(i=>{let s=0;for(let y=0;y<8;y++)s+=tmp[y*8+(i&7)]*cos[(i>>3)*8+y];return Math.round(s/qt[k?1:0][i]);});
+const t=k?2:0,[dv,dn]=value(z[0]-last[k]);
+last[k]=z[0];
+put(...huff[t][dn]);put(dv,dn);
+let end=63,run=0;
+while(end>0&&z[end]===0)end--;
+for(let i=1;i<=end;i++){
+if(z[i]===0){run++;continue;}
+for(;run>15;run-=16)put(...huff[t+1][0xf0]);
+const[v,n]=value(z[i]);
+put(...huff[t+1][run<<4|n]);put(v,n);run=0;}
+if(end<63)put(...huff[t+1][0]);}
+if(have)put((1<<8-have)-1,8-have);
+const seg=(m,...p)=>{const b=join(p);return[[255,m,b.length+2>>8,b.length+2&255],b];};
+return join([[255,216],...seg(0xe0,[74,70,73,70,0,1,1,0,0,1,0,1,0,0]),...seg(0xdb,[0],ZZ.map(i=>qt[0][i]),[1],ZZ.map(i=>qt[1][i])),
+...seg(0xc0,[8,h>>8,h&255,w>>8,w&255,3,1,0x11,0,2,0x11,1,3,0x11,1]),...seg(0xc4,...HT.flatMap(([b,v],i)=>[[[0,0x10,1,0x11][i]],b,v])),...seg(0xda,[3,1,0,2,0x11,3,0x11,0,63,0]),body,[255,217]]);};
+const KINDS={png,bmp,tga,jpg},args={png:"I",bmp:"",tga:"",jpg:"I"};
+const made=(kind,w,h,c,bytes,x)=>w<1||h<1||c<1||c>4?null:KINDS[kind](w,h,c,bytes,x);
+const size=(kind,w,h,c,x)=>kind==="png"&&x?x*(h-1)+w*c:w*h*c;
+const save=(path,out)=>{
+if(!out)return 0;
+const a=rt._newPrimitiveArray(8,out.length);a.set(out);
+try{_is("java/nio/file/Files","write","(Ljava/nio/file/Path;[B[Ljava/nio/file/OpenOption;)Ljava/nio/file/Path;",[_is("java/nio/file/Path","of","("+_LS+"["+_LS+")Ljava/nio/file/Path;",[path,_oa(_STR,0)]),a,_oa("java/nio/file/OpenOption",0)]);return 1;}
+catch(e){if(e&&e.__cls&&_iio(e,_JI+"IOException"))return 0;throw e;}};
+const call=(f,user,out)=>{
+if(!out||!f)return 0;
+const b=_is(MEM,"memAlloc","(I)"+BB,[out.length]);
+rt._buffers.putBytes(b,0,out);
+try{_ii(f,CBI,"invoke","(JJI)V",[user,_is(MEM,"memAddress","("+BB+")J",[b]),out.length]);}
+finally{_is(MEM,"memFree","("+BB+")V",[b]);}
+return 1;};
+const utf=b=>_is(MEM,"memUTF8","("+BB+")"+_LS,[b]),st={
+"stbi_flip_vertically_on_write(Z)V"(v){flip=!!v;},"nstbi_flip_vertically_on_write(I)V"(v){flip=v!==0;}};
+for(const k of Object.keys(KINDS)){
+const X=args[k],n="stbi_write_"+k;
+st[n+"("+CS+"III"+BB+X+")Z"]=function(p,w,h,c,d,x){return save(_jts(p,_LO),made(k,w,h,c,at(d),x));};
+st[n+"("+BB+"III"+BB+X+")Z"]=function(p,w,h,c,d,x){return save(utf(p),made(k,w,h,c,at(d),x));};
+st["n"+n+"(JIIIJ"+X+")I"]=function(p,w,h,c,d,x){return save(_is(MEM,"memUTF8","(J)"+_LS,[p]),made(k,w,h,c,raw(d,size(k,w,h,c,x)),x));};
+st[n+"_to_func(L"+CBI+";JIII"+BB+X+")"+(k==="jpg"?"I":"Z")]=function(f,u,w,h,c,d,x){return call(f,u,made(k,w,h,c,at(d),x));};
+st["n"+n+"_to_func(JJIIIJ"+X+")I"]=function(f,u,w,h,c,d,x){return call(callbacks.get(BigInt(f)),u,made(k,w,h,c,raw(d,size(k,w,h,c,x)),x));};}
+regNew(STB+"STBImageWrite",{staticMethods:st});
+regNew(CBI,{isInterface:true});
+const mkCb=function(f){if(_iio(f,CB))return f;const o=_ni(CB,_EA);o._f=f;return o;},data=function(p,n){return _is(MEM,"memByteBuffer","(JI)"+BB,[p,n]);},byAddr=function(p){return callbacks.get(BigInt(p))||null;};
+regNew(CB,{interfaces:[CBI,_JL+"AutoCloseable"],methods:{
+"<init>()V"(){this._addr=nextCb;nextCb+=16n;callbacks.set(this._addr,this);},
+"address()J"(){return this._addr;},"free()V"(){callbacks.delete(this._addr);},"close()V"(){callbacks.delete(this._addr);},
+"invoke(JJI)V"(u,d,n){_ii(this._f,CBI,"invoke","(JJI)V",[u,d,n]);}},
+staticMethods:{["create(J)L"+CB+";"]:byAddr,["createSafe(J)L"+CB+";"]:byAddr,["create(L"+CBI+";)L"+CB+";"]:mkCb,["getData(JI)"+BB]:data}});}
 {
 let _stbiLastErr=null,_stbiFlip=false;
 const _stbiSetInt=function(buf,val){if(buf!=null)_iv(buf,"put","(II)Ljava/nio/IntBuffer;",[0,val|0]);};
@@ -30175,6 +30729,13 @@ if(img!=null){try{_iv(img,"close","()V",_EA);}catch(_c){}}}};
 regNew("org/lwjgl/stb/STBImage",{
 staticMethods:withBare({
 "stbi_load_from_memory(Ljava/nio/ByteBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;I)Ljava/nio/ByteBuffer;"(buf,x,y,comp,req){return _stbiLoad(buf,x,y,comp,req);},
+"stbi_load(Ljava/lang/CharSequence;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;I)Ljava/nio/ByteBuffer;"(path,x,y,comp,req){
+let file;
+try{file=_is("java/nio/file/Files","readAllBytes","(Ljava/nio/file/Path;)[B",[_is("java/nio/file/Path","of","("+_LS+"["+_LS+")Ljava/nio/file/Path;",[_jts(path,_LO),_oa(_STR,0)])]);}
+catch(e){if(!(e&&e.__cls&&_iio(e,_JI+"IOException")))throw e;_stbiLastErr="can't fopen";return null;}
+const b=_is("org/lwjgl/system/MemoryUtil","memAlloc","(I)Ljava/nio/ByteBuffer;",[file.length]);
+rt._buffers.putBytes(b,0,file);
+try{return _stbiLoad(b,x,y,comp,req);}finally{_is("org/lwjgl/system/MemoryUtil","memFree","(Ljava/nio/ByteBuffer;)V",[b]);}},
 "stbi_info_from_memory(Ljava/nio/ByteBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;)Z"(buf,x,y,comp){
 if(buf==null){_stbiLastErr="null buffer";return 0;}
 let img=null;
@@ -31386,45 +31947,110 @@ methods:{
 const log4jIfaceCls=rt.nativeClasses.get(_OL+"Logger");
 const log4jInfoLvl=(rt.nativeClasses.get(_OL+"Level")&&rt.nativeClasses.get(_OL+"Level").staticFields&&rt.nativeClasses.get(_OL+"Level").staticFields.INFO)||null;
 const _noopLog=function(){};
+/** log(level, ...) says what the method named after that level says; a level of a mod's own counts as INFO. */
+const logAt=function(d){return function(lvl,...a){
+if(lvl==null)return;
+const n=String(rt.invokeVirtual(lvl,"name",_DS,_EA)).toLowerCase();
+if(n!=="off")_iv(this,/^(trace|debug|warn|error|fatal)$/.test(n)?n:"info",d,a);};};
 const log4jExtraMethods=withBare({
-"getName()Ljava/lang/String;"(){return this._logName||"mod";},
-"getLevel()Lorg/apache/logging/log4j/Level;"(){return this._level||log4jInfoLvl;},
+"getName()Ljava/lang/String;"(){return this._logFull||this._logName||"";},
+"getLevel()Lorg/apache/logging/log4j/Level;"(){const l=_logCfgOf(this);return l._level||log4jInfoLvl;},
 "isEnabled(Lorg/apache/logging/log4j/Level;)Z":_RET1,
-"log(Lorg/apache/logging/log4j/Level;Ljava/lang/String;)V":_noopLog,
-"log(Lorg/apache/logging/log4j/Level;Ljava/lang/Object;)V":_noopLog,
-"log(Lorg/apache/logging/log4j/Level;Ljava/lang/String;[Ljava/lang/Object;)V":_noopLog,
-"log(Lorg/apache/logging/log4j/Level;Ljava/lang/String;Ljava/lang/Throwable;)V":_noopLog,
-"fatal(Ljava/lang/String;)V":_noopLog,
-"fatal(Ljava/lang/String;Ljava/lang/Throwable;)V":_noopLog});
+...Object.fromEntries(["Ljava/lang/String;","Ljava/lang/Object;","Ljava/lang/String;Ljava/lang/Object;","Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;","Ljava/lang/String;[Ljava/lang/Object;","Ljava/lang/String;Ljava/lang/Throwable;"]
+.map(function(d){return["log(Lorg/apache/logging/log4j/Level;"+d+")V",logAt("("+d+")V")];})),
+"isEnabled(Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/Marker;)Z":_RET1});
 if(log4jIfaceCls){
 _reg(_OL+"Logger",{methods:log4jExtraMethods});}
+/*log4j-core-v1*/
+// The part of log4j's core that mods reach into: logger configurations by name with a level, filters and appenders
+// of their own, as log4j 2.26 walks them. The console stands for the root logger's appenders. Until a mod changes
+// something a line goes straight to it.
+const _flt=_OL+"core/Filter",_fres=_flt+"$Result",_aflt=_OL+"core/filter/AbstractFilter",_mflt=_OL+"core/filter/MarkerFilter",_app=_OL+"core/Appender",_lev="Lorg/apache/logging/log4j/Level;",_mrk="Lorg/apache/logging/log4j/Marker;";
+const _slc=_OL+"spi/LoggerContext",_clc=_OL+"core/LoggerContext",_cfg=_OL+"core/config/Configuration",_lcfg=_OL+"core/config/LoggerConfig",_clog=_OL+"core/Logger",_lev0=_OL+"core/LogEvent",_msgI=_OL+"message/Message";
+const _mkLCfg=function(nm,parent){return{__cls:_lcfg,_name:nm,_level:null,_filters:[],_appenders:[],_additive:true,_parent:parent||null};};
+const _rootLCfg=_mkLCfg("",null),_logCfgs=new Map([["",_rootLCfg]]);
+_rootLCfg._level=log4jInfoLvl;
+const _sharedLogCfg={__cls:_cfg,_name:"Default",_filters:[]};
+const _sharedLogCtx={__cls:_clc,_name:"Default",_config:_sharedLogCfg};
+let _logChanged=false;
+/** The configuration that counts for a logger: its own, or the one of the nearest name above. */
+const _logCfgFor=function(name){
+for(let n=name;n;n=n.slice(0,Math.max(0,n.lastIndexOf("."))))if(_logCfgs.has(n))return _logCfgs.get(n);
+return _rootLCfg;};
+const _logNameOf=function(l){const n=l&&(l._logFull||l._logName)||"";return n;};
+const _logCfgOf=function(l){return _logCfgFor(_logNameOf(l));};
+const _ownLogCfg=function(name){
+let c=_logCfgs.get(name);
+if(!c){
+c=_mkLCfg(name,_logCfgFor(name));
+_logCfgs.set(name,c);
+for(const o of _logCfgs.values())if(o!==c&&o._parent===c._parent&&o._name.startsWith(name+"."))o._parent=c;}
+return c;};
+const _setLogLevel=function(name,l){if(l){_logChanged=true;_ownLogCfg(name)._level=l;}};
+const _filterList={
+"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(f){_logChanged=true;this._filters.push(f);}},
+"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){const i=this._filters.indexOf(f);if(i>=0)this._filters.splice(i,1);}};
+const _appMap=function(list){const m=_ni(_LHM,_EA);for(const a of list)_ii(m,_MAP,"put",_DOOO,[_appName(a),a]);return m;};
+const _appName=function(a){return _ii(a,_app,"getName","()"+_LS,_EA);};
+const _denies=function(r){return r!=null&&r._enumName==="DENY";};
+const _eventDenied=function(list,ev){for(const f of list.slice()){const r=_ii(f,_flt,"filter","(L"+_lev0+";)L"+_fres+";",[ev]);if(_denies(r))return true;if(r&&r._enumName==="ACCEPT")return false;}return false;};
+const _l4jLevel=function(nm){return _is(_OL+"Level","toLevel","("+_LS+_lev+")"+_lev,[nm,log4jInfoLvl]);};
+/** Whether the console gets a line, after the filters, the levels and the appenders mods have put in. */
+rt._logGate=function(level,logger,msg,rest,marker){
+if(!_logChanged)return true;
+try{
+const name=_logNameOf(logger),lvl=_l4jLevel(level),cfg=_logCfgFor(name);
+const mk=marker&&!_iio(marker,_OL+"Marker")?_is(_OL+"MarkerManager","getMarker","("+_LS+")"+_mrk,[_ii(marker,"org/slf4j/Marker","getName","()"+_LS,_EA)]):marker;
+const message=rt._logMessage?rt._logMessage(msg,rest):null;
+for(const f of _sharedLogCfg._filters.slice()){
+const r=_ii(f,_flt,"filter","(L"+_clog+";"+_lev+_mrk+"L"+_msgI+";Ljava/lang/Throwable;)L"+_fres+";",[logger,lvl,mk,message,null]);
+if(_denies(r))return false;
+if(r&&r._enumName==="ACCEPT")break;}
+let own=cfg;
+while(own._parent&&!own._level)own=own._parent;
+// Without a level a mod set, the page's console shows everything.
+if(own!==_rootLCfg&&own._level&&lvl._intLevel>own._level._intLevel)return false;
+const th=message&&_ii(message,_msgI,"getThrowable","()Ljava/lang/Throwable;",_EA)||null;
+const ev={__cls:_OL+"core/impl/Log4jLogEvent",_loggerName:name,_marker:mk||null,_level:lvl,_message:message,_thrown:th,_timeMillis:Date.now(),
+_thread:_iv(_is(_JL+"Thread","currentThread","()Ljava/lang/Thread;",_EA),"getName","()"+_LS,_EA)};
+for(let c=cfg;c;c=c._parent){
+if(_eventDenied(c._filters,ev))return false;
+for(const a of c._appenders.slice()){
+if(a.level&&lvl._intLevel>a.level._intLevel||a.filter&&_eventDenied([a.filter],ev))continue;
+_ii(a.app,_app,"append","(L"+_lev0+";)V",[ev]);}
+if(!c._additive)return false;}
+}catch(e){
+if(e&&(e.__bgYield||e.__jvmStepLimit))throw e;
+// log4j reports what a filter or an appender throws and goes on.
+if(typeof console!=="undefined")console.warn("[log4j] "+(e&&e.__cls?rt._formatThrowable(e):e&&e.stack||e));}
+return true;};
 const coreLoggerMethods=_OA(
 {},
 (log4jIfaceCls&&log4jIfaceCls.methods)?log4jIfaceCls.methods:{},
 log4jExtraMethods,
 withBare({
-"setLevel(Lorg/apache/logging/log4j/Level;)V"(lvl){if(lvl)this._level=lvl;},
-"addAppender(Lorg/apache/logging/log4j/core/Appender;)V":_noopLog,
-"removeAppender(Lorg/apache/logging/log4j/core/Appender;)V":_noopLog,
-"getAppenders()Ljava/util/Map;"(){return _ni(_LHM,_EA);},
-"isAdditive()Z":_RET1,
-"setAdditive(Z)V":_noopLog}));
-_reg(_OL+"core/Logger",{
-interfaces:[_OL+"Logger"],
+"setLevel(Lorg/apache/logging/log4j/Level;)V"(l){_setLogLevel(_logNameOf(this),l);},
+"addAppender(Lorg/apache/logging/log4j/core/Appender;)V"(a){_logChanged=true;_ownLogCfg(_logNameOf(this))._appenders.push({app:a,level:null,filter:null});},
+"removeAppender(Lorg/apache/logging/log4j/core/Appender;)V"(a){const c=_logCfgOf(this);c._appenders=c._appenders.filter(x=>x.app!==a);},
+"getAppenders()Ljava/util/Map;"(){return _appMap(_logCfgOf(this)._appenders.map(x=>x.app));},
+"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(f){_logChanged=true;_ownLogCfg(_logNameOf(this))._filters.push(f);}},
+"getContext()Lorg/apache/logging/log4j/core/LoggerContext;"(){return _sharedLogCtx;},
+"get()Lorg/apache/logging/log4j/core/config/LoggerConfig;"(){return _logCfgOf(this);},
+"isAdditive()Z"(){return _logCfgOf(this)._additive?1:0;},
+"setAdditive(Z)V"(v){_logChanged=true;_ownLogCfg(_logNameOf(this))._additive=!!v;}}));
+_reg(_clog,{
+interfaces:[_OL+"spi/ExtendedLogger",_OL+"Logger"],
 methods:coreLoggerMethods});
-const makeCoreLogger=function(arg){
-let n="mod";
+const makeCoreLogger=function(arg,factory){
+if(arg&&typeof arg==="object"&&arg.__cls&&_iio(arg,_OL+"message/MessageFactory")){factory=arg;arg=null;}
+const l={__cls:_clog,_logName:"mod"};
+if(factory&&typeof factory==="object")l._msgFactory=factory;
 if(arg!=null){
-if(typeof arg==="string")n=arg;
-else if(arg._internalName||arg._name)n=String(arg._internalName||arg._name).split("/").pop();
-else n=String(arg);}
-return{__cls:_OL+"core/Logger",_logName:n,_level:log4jInfoLvl};};
-// Log4j2 Filter$Result, MarkerFilter, LoggerContext, Configuration (fallbackOnly: true)
-{const _flt=_OL+"core/Filter",_fres=_flt+"$Result",_aflt=_OL+"core/filter/AbstractFilter",_mflt=_OL+"core/filter/MarkerFilter";
-const _slc=_OL+"spi/LoggerContext",_clc=_OL+"core/LoggerContext",_cfg=_OL+"core/config/Configuration",_lcfg=_OL+"core/config/LoggerConfig";
-const _frSf={},_frNm=["ACCEPT","NEUTRAL","DENY"];
-const _frArr=_frNm.map(function(nm,i){return(_frSf[nm]={__cls:_fres,_enumName:nm,_ordinal:i});});
-if(!rt.nativeClasses.has(_fres)){
+if(typeof arg==="string")l._logName=arg;
+else if(arg._internalName||arg._name){const n=String(arg._internalName||arg._name);l._logName=n.split("/").pop();l._logFull=n.replace(/[/$]/g,".");}
+else l._logName=_jts(arg,_LO);}
+return l;};
+const _frSf={},_frArr=["ACCEPT","NEUTRAL","DENY"].map(function(nm,i){return(_frSf[nm]={__cls:_fres,_enumName:nm,_ordinal:i});});
 const _frTo1=function(n){return n==null?null:(_frSf[_js(n).toUpperCase()]||null);};
 const _frTo2=function(n,d){const r=_frTo1(n);return r||d;};
 const _frSt={
@@ -31433,59 +32059,106 @@ const _frSt={
 "toResult(Ljava/lang/String;)Lorg/apache/logging/log4j/core/Filter$Result;":_frTo1,
 "toResult(Ljava/lang/String;Lorg/apache/logging/log4j/core/Filter$Result;)Lorg/apache/logging/log4j/core/Filter$Result;":_frTo2,
 toResult(n,d){return arguments.length>=2?_frTo2(n,d):_frTo1(n);}};
-_reg(_fres,{fallbackOnly:true,superName:_JL+"Enum",interfaces:[_CMP,_SER],staticFields:_frSf,staticMethods:_frSt,methods:_frSt});}
-if(!rt.nativeClasses.has(_flt)){
-_reg(_flt,{fallbackOnly:true,isInterface:true,methods:withBare({
+_reg(_fres,{fallbackOnly:true,superName:_JL+"Enum",interfaces:[_CMP,_SER],staticFields:_frSf,staticMethods:_frSt,methods:_frSt});
+_reg(_flt,{fallbackOnly:true,isInterface:true});
+const _flGet=withBare({
 "getOnMatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMatch||_frSf.NEUTRAL;},
-"getOnMismatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMismatch||_frSf.DENY;}})});}
-if(!rt.nativeClasses.has(_aflt)){
-_reg(_aflt,{fallbackOnly:true,interfaces:[_flt],methods:withBare({
+"getOnMismatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMismatch||_frSf.DENY;},
+"start()V":_NOOP,"stop()V":_NOOP,"initialize()V":_NOOP,"isStarted()Z":_RET1,"isStopped()Z":_RET0});
+_reg(_aflt,{fallbackOnly:true,interfaces:[_flt],methods:_OA({
 "<init>()V"(){this._onMatch=_frSf.NEUTRAL;this._onMismatch=_frSf.DENY;},
 "<init>(Lorg/apache/logging/log4j/core/Filter$Result;Lorg/apache/logging/log4j/core/Filter$Result;)V"(m,mm){this._onMatch=m||_frSf.NEUTRAL;this._onMismatch=mm||_frSf.DENY;},
-"getOnMatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMatch||_frSf.NEUTRAL;},
-"getOnMismatch()Lorg/apache/logging/log4j/core/Filter$Result;"(){return this._onMismatch||_frSf.DENY;}})});}
-if(!rt.nativeClasses.has(_mflt)){
-const _mkMf=function(marker,onM,onMm){return{__cls:_mflt,_marker:marker==null?"":_js(marker),_onMatch:onM||_frSf.NEUTRAL,_onMismatch:onMm||_frSf.DENY};};
-const _mfSt=withBare({"createFilter(Ljava/lang/String;Lorg/apache/logging/log4j/core/Filter$Result;Lorg/apache/logging/log4j/core/Filter$Result;)Lorg/apache/logging/log4j/core/filter/MarkerFilter;":_mkMf});
-_reg(_mflt,{fallbackOnly:true,superName:_aflt,interfaces:[_flt],staticMethods:_mfSt,methods:_mfSt});}
-const _mkLCfg=function(nm){return{__cls:_lcfg,_name:nm||"",_level:log4jInfoLvl,_filters:[]};};
-if(!rt.nativeClasses.has(_lcfg)){
-_reg(_lcfg,{fallbackOnly:true,methods:withBare({
-"getName()Ljava/lang/String;"(){return this._name||"";},
-"getLevel()Lorg/apache/logging/log4j/Level;"(){return this._level||log4jInfoLvl;},
-"setLevel(Lorg/apache/logging/log4j/Level;)V"(l){if(l)this._level=l;},
-"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(f){if(!this._filters)this._filters=[];this._filters.push(f);}},
-"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(this._filters){const i=this._filters.indexOf(f);if(i>=0)this._filters.splice(i,1);}},
-"addAppender(Lorg/apache/logging/log4j/core/Appender;Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/core/Filter;)V":_noopLog,
-"removeAppender(Ljava/lang/String;)V":_noopLog})});}
-const _rootLCfg=_mkLCfg("");
-const _sharedLogCfg={__cls:_cfg,_name:"default",_filters:[],_root:_rootLCfg};
-if(!rt.nativeClasses.has(_cfg)){
-_reg(_cfg,{fallbackOnly:true,isInterface:true,methods:withBare({
-"getName()Ljava/lang/String;"(){return this._name||"default";},
-"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(f){if(!this._filters)this._filters=[];this._filters.push(f);}},
-"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){if(this._filters){const i=this._filters.indexOf(f);if(i>=0)this._filters.splice(i,1);}},
-"getRootLogger()Lorg/apache/logging/log4j/core/config/LoggerConfig;"(){return this._root||_rootLCfg;},
-"getLoggerConfig(Ljava/lang/String;)Lorg/apache/logging/log4j/core/config/LoggerConfig;"(nm){return nm?_mkLCfg(_js(nm)):_rootLCfg;},
-"getLoggers()Ljava/util/Map;"(){return _ni(_LHM,_EA);},
-"getAppenders()Ljava/util/Map;"(){return _ni(_LHM,_EA);}})});}
-if(!rt.nativeClasses.has(_slc)){
+filter(){return _frSf.NEUTRAL;}},_flGet)});
+const _mfSt=withBare({"createFilter(Ljava/lang/String;Lorg/apache/logging/log4j/core/Filter$Result;Lorg/apache/logging/log4j/core/Filter$Result;)Lorg/apache/logging/log4j/core/filter/MarkerFilter;"(nm,onM,onMm){
+return{__cls:_mflt,_marker:nm==null?"":_js(nm),_onMatch:onM||_frSf.NEUTRAL,_onMismatch:onMm||_frSf.DENY};}});
+_reg(_mflt,{fallbackOnly:true,superName:_aflt,staticMethods:_mfSt,methods:{
+filter(a,_l,m){
+const mk=arguments.length===1?_ii(a,_lev0,"getMarker","()"+_mrk,_EA):m;
+return mk&&_ii(mk,_OL+"Marker","isInstanceOf","("+_LS+")Z",[this._marker])?this._onMatch:this._onMismatch;}}});
+_reg(_app,{fallbackOnly:true,isInterface:true});
+_reg(_OL+"core/config/AppenderRef",{fallbackOnly:true,methods:withBare({"getRef()Ljava/lang/String;"(){return this._ref;}})});
+_reg(_lcfg,{fallbackOnly:true,methods:withBare(_OA({
+"getName()Ljava/lang/String;"(){return this._name;},
+"getLevel()Lorg/apache/logging/log4j/Level;"(){for(let c=this;c;c=c._parent)if(c._level)return c._level;return log4jInfoLvl;},
+"setLevel(Lorg/apache/logging/log4j/Level;)V"(l){_logChanged=true;this._level=l;},
+"getParent()Lorg/apache/logging/log4j/core/config/LoggerConfig;"(){return this._parent;},
+"isAdditive()Z"(){return this._additive?1:0;},
+"setAdditive(Z)V"(v){_logChanged=true;this._additive=!!v;},
+"getAppenders()Ljava/util/Map;"(){return _appMap(this._appenders.map(x=>x.app));},
+"getAppenderRefs()Ljava/util/List;"(){const l=_ni(_JU+"ArrayList",_EA);for(const x of this._appenders)_ii(l,_COL,"add",_DOZ,[{__cls:_OL+"core/config/AppenderRef",_ref:_appName(x.app)}]);return l;},
+"addAppender(Lorg/apache/logging/log4j/core/Appender;Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/core/Filter;)V"(app,level,filter){_logChanged=true;this._appenders.push({app,level,filter});},
+"removeAppender(Ljava/lang/String;)V"(n){this._appenders=this._appenders.filter(x=>_appName(x.app)!==n);}},_filterList))});
+const _cfgM=withBare(_OA({
+"getName()Ljava/lang/String;"(){return this._name;},
+"getRootLogger()Lorg/apache/logging/log4j/core/config/LoggerConfig;"(){return _rootLCfg;},
+"getLoggerConfig(Ljava/lang/String;)Lorg/apache/logging/log4j/core/config/LoggerConfig;"(nm){return _logCfgFor(nm==null?"":_js(nm));},
+"getLoggers()Ljava/util/Map;"(){const m=_ni(_LHM,_EA);for(const[n,c]of _logCfgs)_ii(m,_MAP,"put",_DOOO,[n,c]);return m;},
+"addLogger(Ljava/lang/String;Lorg/apache/logging/log4j/core/config/LoggerConfig;)V"(n,c){_logChanged=true;const own=_ownLogCfg(_js(n));c._parent=own._parent;_logCfgs.set(own._name,c);},
+"getAppenders()Ljava/util/Map;"(){const all=[];for(const c of _logCfgs.values())for(const a of c._appenders)if(!all.includes(a.app))all.push(a.app);return _appMap(all);},
+"getStrSubstitutor()Lorg/apache/logging/log4j/core/lookup/StrSubstitutor;"(){return this._sub||(this._sub=_ni(_OL+"core/lookup/StrSubstitutor",_EA));}},_filterList));
+_reg(_cfg,{fallbackOnly:true,isInterface:true,methods:_cfgM});
 _reg(_slc,{fallbackOnly:true,isInterface:true,methods:withBare({
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/spi/ExtendedLogger;"(n){return makeCoreLogger(n);},
-"hasLogger(Ljava/lang/String;)Z":_RET1})});}
-const _sharedLogCtx={__cls:_clc,_name:"Default",_config:_sharedLogCfg};
-if(!rt.nativeClasses.has(_clc)){
-_reg(_clc,{fallbackOnly:true,interfaces:[_slc],methods:withBare({
-"getName()Ljava/lang/String;"(){return this._name||"Default";},
+"hasLogger(Ljava/lang/String;)Z":_RET1})});
+const _clcM=withBare({
+"getName()Ljava/lang/String;"(){return this._name;},
+"start()V":_NOOP,"stop()V":_NOOP,"close()V":_NOOP,"reconfigure()V":_NOOP,
 "isStarted()Z":_RET1,
-"getConfiguration()Lorg/apache/logging/log4j/core/config/Configuration;"(){return this._config||_sharedLogCfg;},
-"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){const c=this._config||_sharedLogCfg;if(c)_ii(c,_cfg,"addFilter","(Lorg/apache/logging/log4j/core/Filter;)V",[f]);},
-"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){const c=this._config||_sharedLogCfg;if(c)_ii(c,_cfg,"removeFilter","(Lorg/apache/logging/log4j/core/Filter;)V",[f]);},
-"updateLoggers()V":_noopLog,
-"updateLoggers(Lorg/apache/logging/log4j/core/config/Configuration;)V"(c){if(c)this._config=c;},
+"getConfiguration()Lorg/apache/logging/log4j/core/config/Configuration;"(){return _sharedLogCfg;},
+"getRootLogger()Lorg/apache/logging/log4j/core/Logger;"(){return makeCoreLogger("");},
+"addFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){_filterList["addFilter(Lorg/apache/logging/log4j/core/Filter;)V"].call(_sharedLogCfg,f);},
+"removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"(f){_filterList["removeFilter(Lorg/apache/logging/log4j/core/Filter;)V"].call(_sharedLogCfg,f);},
+"updateLoggers()V":_NOOP,
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/core/Logger;"(n){return makeCoreLogger(n);},
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/spi/ExtendedLogger;"(n){return makeCoreLogger(n);},
-"hasLogger(Ljava/lang/String;)Z":_RET1})});}
+"hasLogger(Ljava/lang/String;)Z":_RET1});
+_reg(_clc,{fallbackOnly:true,interfaces:[_slc],methods:_clcM});
+const _cfgrLevel=function(l,lv){
+_setLogLevel(typeof l==="string"?l:_logNameOf(l),lv);return typeof l==="string"?undefined:l;};
+_reg(_OL+"core/config/Configurator",{fallbackOnly:true,staticMethods:{
+initialize(){return _sharedLogCtx;},reconfigure:_NOOP,shutdown:_NOOP,
+setLevel(a,b){
+if(a&&a.__cls&&_iio(a,_MAP)){const it=_ii(_ii(a,_MAP,"entrySet","()Ljava/util/Set;",_EA),_ITB,"iterator",_DIT,_EA);
+while(_ii(it,_ITR,"hasNext","()Z",_EA)){const e=_ii(it,_ITR,"next",_DO,_EA);_cfgrLevel(_js(_ii(e,_JU+"Map$Entry","getKey",_DO,_EA)),_ii(e,_JU+"Map$Entry","getValue",_DO,_EA));}
+return;}
+if(a&&a._internalName)a=String(a._internalName).replace(/[/$]/g,".");
+return _cfgrLevel(a,typeof b==="string"?_l4jLevel(b):b);},
+setAllLevels(n,l){n=_js(n);_setLogLevel(n,l);for(const[k,c]of _logCfgs)if(k.startsWith(n))c._level=l;},
+setRootLevel(l){if(l)_rootLCfg._level=l;}}});
+/** ${name} and ${name:-default} from a lookup, as log4j's StrSubstitutor fills them in; "$${" stays a plain "${". */
+const _l4jSubst=function(sub,text){
+let out="",i=0;
+for(;;){
+const at=text.indexOf("${",i);
+if(at<0)return out+text.slice(i);
+if(at>0&&text[at-1]==="$"){out+=text.slice(i,at-1)+"${";i=at+2;continue;}
+let depth=1,end=at+2;
+for(;end<text.length&&depth;end++)if(text[end]==="}")depth--;else if(text.startsWith("${",end)){depth++;end++;}
+if(depth)return out+text.slice(i);
+const body=_l4jSubst(sub,text.slice(at+2,end-1)),cut=body.indexOf(":-"),name=cut<0?body:body.slice(0,cut);
+let v=sub._resolver?_ii(sub._resolver,_OL+"core/lookup/StrLookup","lookup","("+_LS+")"+_LS,[name]):null;
+if(v==null&&cut>=0)v=body.slice(cut+2);
+out+=text.slice(i,at)+(v==null?text.slice(at,end):_js(v));
+i=end;}};
+const _slu=_OL+"core/lookup/StrLookup",_ssb=_OL+"core/lookup/StrSubstitutor",_mlu=_OL+"core/lookup/MapLookup";
+_reg(_slu,{fallbackOnly:true,isInterface:true});
+_reg(_mlu,{fallbackOnly:true,interfaces:[_slu],methods:{
+"<init>()V"(){this._m=null;},
+"<init>(Ljava/util/Map;)V"(m){this._m=m;},
+"lookup(Ljava/lang/String;)Ljava/lang/String;"(k){return k==null||!this._m?null:_ii(this._m,_MAP,"get",_DOO,[k]);},
+"lookup(Lorg/apache/logging/log4j/core/LogEvent;Ljava/lang/String;)Ljava/lang/String;"(_e,k){return k==null||!this._m?null:_ii(this._m,_MAP,"get",_DOO,[k]);}}});
+const _ssbRep=function(s){return s==null?null:_l4jSubst(this,_js(s));};
+_reg(_ssb,{fallbackOnly:true,methods:{
+"<init>()V"(){this._resolver=null;},
+"<init>(Ljava/util/Map;)V"(m){this._resolver=rt.newInstance(_mlu,"(Ljava/util/Map;)V",[m]);},
+"<init>(Lorg/apache/logging/log4j/core/lookup/StrLookup;)V"(r){this._resolver=r;},
+getVariableResolver(){return this._resolver;},
+setVariableResolver(r){this._resolver=r;},
+"replace(Ljava/lang/String;)Ljava/lang/String;":_ssbRep,
+"replace(Lorg/apache/logging/log4j/core/LogEvent;Ljava/lang/String;)Ljava/lang/String;"(_e,s){return _ssbRep.call(this,s);}}});
+_reg(_OL+"core/util/Integers",{fallbackOnly:true,staticMethods:withBare({
+"parseInt(Ljava/lang/String;I)I"(s,d){return s==null||!_js(s).trim()?d:_is(_JL+"Integer","parseInt","("+_LS+")I",[_js(s).trim()]);},
+"parseInt(Ljava/lang/String;)I"(s){return s==null||!_js(s).trim()?0:_is(_JL+"Integer","parseInt","("+_LS+")I",[_js(s).trim()]);}})});
 if(!rt.nativeClasses.has(_OL+"spi/ExtendedLogger")){
 _reg(_OL+"spi/ExtendedLogger",{fallbackOnly:true,isInterface:true,interfaces:[_OL+"Logger"]});}
 if(!rt.nativeClasses.has(_OL+"spi/LoggerContextFactory")){
@@ -31493,7 +32166,7 @@ _reg(_OL+"spi/LoggerContextFactory",{fallbackOnly:true,isInterface:true,methods:
 "isClassLoaderDependent()Z":_RET0,
 "getContext(Ljava/lang/String;Ljava/lang/ClassLoader;Ljava/lang/Object;Z)Lorg/apache/logging/log4j/spi/LoggerContext;"(){return _sharedLogCtx;},
 "getContext(Ljava/lang/String;Ljava/lang/ClassLoader;Ljava/lang/Object;ZLjava/net/URI;Ljava/lang/String;)Lorg/apache/logging/log4j/spi/LoggerContext;"(){return _sharedLogCtx;},
-"removeContext(Lorg/apache/logging/log4j/spi/LoggerContext;)V":_noopLog})});}
+"removeContext(Lorg/apache/logging/log4j/spi/LoggerContext;)V":_NOOP})});}
 const _sharedLogFactory={__cls:_OL+"spi/LoggerContextFactory",__interfaces:[_OL+"spi/LoggerContextFactory"]};
 if(!rt.nativeClasses.has(_OL+"spi/LoggerAdapter")){
 _reg(_OL+"spi/LoggerAdapter",{fallbackOnly:true,isInterface:true,interfaces:[_JI+"Closeable"]});}
@@ -31523,7 +32196,7 @@ const lmStatics={
 "getLogger()Lorg/apache/logging/log4j/Logger;"(){return makeCoreLogger("mod");},
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/Logger;"(n){return makeCoreLogger(n);},
 "getLogger(Ljava/lang/Class;)Lorg/apache/logging/log4j/Logger;"(c){return makeCoreLogger(c);},
-"getRootLogger()Lorg/apache/logging/log4j/Logger;"(){return makeCoreLogger("root");},
+"getRootLogger()Lorg/apache/logging/log4j/Logger;"(){return makeCoreLogger("");},
 "getFormatterLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/Logger;"(n){return makeCoreLogger(n);},
 "getFormatterLogger(Ljava/lang/Class;)Lorg/apache/logging/log4j/Logger;"(c){return makeCoreLogger(c);},
 "getFactory()Lorg/apache/logging/log4j/spi/LoggerContextFactory;"(){return _sharedLogFactory;},
@@ -31531,10 +32204,11 @@ const lmStatics={
 "getContext":_getCtx,
 "getContext()Lorg/apache/logging/log4j/spi/LoggerContext;":_getCtx,
 "getContext(Z)Lorg/apache/logging/log4j/spi/LoggerContext;":_getCtx,
-"getContext(Ljava/lang/ClassLoader;Z)Lorg/apache/logging/log4j/spi/LoggerContext;":_getCtx};
+"getContext(Ljava/lang/ClassLoader;Z)Lorg/apache/logging/log4j/spi/LoggerContext;":_getCtx,
+"shutdown()V":_NOOP,"shutdown(Z)V":_NOOP};
 _reg(_OL+"LogManager",{
 staticMethods:lmStatics,
-methods:lmStatics});}}
+methods:lmStatics});}
 if(!rt.nativeClasses.has(_OL+"util/Strings")){
 const log4jStringsStatics={
 "isEmpty(Ljava/lang/CharSequence;)Z"(cs){return(cs==null||String(cs).length===0)?1:0;},
@@ -31546,16 +32220,36 @@ staticFields:{EMPTY:""},
 staticMethods:log4jStringsStatics,
 methods:log4jStringsStatics});}
 if(!rt.nativeClasses.has(_OL+"MarkerManager")){
+const mkI=_OL+"Marker",markers=new Map();
 const makeMarker=function(name){
-return{__cls:_OL+"Marker",_name:name!=null?String(name):""};};
-_reg(_OL+"Marker",{
+if(name==null)throw _mEx(_IAE,"Marker name cannot be null.");
+const n=_js(name);
+if(!markers.has(n))markers.set(n,{__cls:mkI,_name:n,_up:[]});
+return markers.get(n);};
+const isMarker=function(m,n){return m._name===n||m._up.some(p=>isMarker(p,n));};
+_reg(mkI,{
 isInterface:true,
+interfaces:[_SER],
 methods:{
 "getName()Ljava/lang/String;"(){return this._name||"";},
-"toString()Ljava/lang/String;"(){return this._name||"";}}});
+"addParents([Lorg/apache/logging/log4j/Marker;)Lorg/apache/logging/log4j/Marker;"(ps){
+if(ps==null)throw _mEx(_IAE,"A parent marker must be specified");
+for(const p of Array.from(ps))if(!this._up.includes(p)&&!isMarker(p,this._name))this._up.push(p);
+return this;},
+"setParents([Lorg/apache/logging/log4j/Marker;)Lorg/apache/logging/log4j/Marker;"(ps){this._up=ps==null?[]:Array.from(ps);return this;},
+"getParents()[Lorg/apache/logging/log4j/Marker;"(){if(!this._up.length)return null;const a=_oa(mkI,this._up.length);this._up.forEach((p,i)=>a[i]=p);return a;},
+"hasParents()Z"(){return this._up.length?1:0;},
+"remove(Lorg/apache/logging/log4j/Marker;)Z"(p){const i=this._up.indexOf(p);if(i<0)return 0;this._up.splice(i,1);return 1;},
+"isInstanceOf(Lorg/apache/logging/log4j/Marker;)Z"(m){if(m==null)throw _mEx(_IAE,"A marker parameter is required");return isMarker(this,m._name)?1:0;},
+"isInstanceOf(Ljava/lang/String;)Z"(n){if(n==null)throw _mEx(_IAE,"A marker name is required");return isMarker(this,_js(n))?1:0;},
+"equals(Ljava/lang/Object;)Z"(o){return o!=null&&o.__cls===mkI&&o._name===this._name?1:0;},
+"hashCode()I"(){return javaStringHashCode(this._name);},
+"toString()Ljava/lang/String;"(){return this._up.length?this._name+"[ "+this._up.map(p=>_jts(p,_LO)).join(", ")+" ]":this._name;}}});
 const mmStatics={
 "getMarker(Ljava/lang/String;)Lorg/apache/logging/log4j/Marker;":makeMarker,
-"getMarker":makeMarker};
+"getMarker":makeMarker,
+"exists(Ljava/lang/String;)Z"(n){return n!=null&&markers.has(_js(n))?1:0;},
+"clear()V"(){markers.clear();}};
 _reg(_OL+"MarkerManager",{
 staticMethods:mmStatics,
 methods:mmStatics});}
@@ -34426,6 +35120,7 @@ const _sysLoadLib=function(n){
 if(n==null)throw _mEx(_NPE,null);
 const s=_js(n);
 if(s.indexOf("/")>=0)throw _mEx(_JL+"UnsatisfiedLinkError","Directory separator should not appear in library name: "+s);
+if(rt._jniLibrary&&rt._jniLibrary(s))return;
 throw _mEx(_JL+"UnsatisfiedLinkError","no "+s+" in java.library.path: "+_sysProp("java.library.path",""));};
 if(_sysCls&&_sysCls.staticFields&&_sysCls.staticFields.in==null)_setSysStream("in",{__cls:_JI+"ByteArrayInputStream",_bytes:new Uint8Array(0),_pos:0});
 _reg(_JL+"System",{staticMethods:{
@@ -34847,6 +35542,78 @@ staticMethods:{
 const s=rt.newInstance(_JU+"HashSet",_EA);
 for(const k of Object.keys(_CUR))_iv(s,"add","(Ljava/lang/Object;)Z",[_curOf(k)]);
 return s;}}});
+// java.sql itself: the interfaces, the exceptions with their SQL state, and the manager that asks the drivers.
+{
+const _SQ="java/sql/",_WR=_SQ+"Wrapper",_ACL=_JL+"AutoCloseable",_SXE=_SQ+"SQLException",_STR="Ljava/lang/String;",_THR="Ljava/lang/Throwable;";
+const uns=function(){throw _mEx(_JL+"UnsupportedOperationException",null);};
+const noFeature=function(){throw rt.newInstance(_SQ+"SQLFeatureNotSupportedException","("+_STR+")V",["not implemented"]);};
+const itf=function(names,sup,methods){for(const n of names.split(" "))_newIfMissing(_SQ+n,{isInterface:true,interfaces:sup||[],methods:methods||{}});};
+itf("Wrapper Array Blob Clob Driver DriverAction Ref RowId SQLData SQLType SQLXML Savepoint ShardingKey Struct");
+itf("NClob",[_SQ+"Clob"]);
+itf("DatabaseMetaData ParameterMetaData ResultSetMetaData",[_WR]);
+itf("ResultSet",[_WR,_ACL],{"updateObject(ILjava/lang/Object;Ljava/sql/SQLType;)V":noFeature,"updateObject(ILjava/lang/Object;Ljava/sql/SQLType;I)V":noFeature,"updateObject(Ljava/lang/String;Ljava/lang/Object;Ljava/sql/SQLType;)V":noFeature});
+itf("Connection",[_WR,_ACL],{"beginRequest()V":_NOOP,"endRequest()V":_NOOP});
+const quoted=function(s){if(s==null)throw _mEx(_NPE,null);return"'"+_js(s).split("'").join("''")+"'";};
+itf("Statement",[_WR,_ACL],{"getLargeUpdateCount()J":uns,"setLargeMaxRows(J)V":uns,"getLargeMaxRows()J"(){return 0n;},"executeLargeBatch()[J":uns,"executeLargeUpdate(Ljava/lang/String;)J":uns,
+"enquoteLiteral(Ljava/lang/String;)Ljava/lang/String;":quoted,"enquoteNCharLiteral(Ljava/lang/String;)Ljava/lang/String;"(s){return"N"+quoted(s);},
+"isSimpleIdentifier(Ljava/lang/String;)Z"(s){const v=_js(s);return v.length<=128&&/^[A-Za-z][A-Za-z0-9_]*$/.test(v)?1:0;}});
+itf("PreparedStatement",[_SQ+"Statement"],{"executeLargeUpdate()J":uns,"setObject(ILjava/lang/Object;Ljava/sql/SQLType;)V":noFeature,"setObject(ILjava/lang/Object;Ljava/sql/SQLType;I)V":noFeature});
+itf("CallableStatement",[_SQ+"PreparedStatement"]);
+const init=rt._throwableCtors,sqlCtors={},fields=function(e,state,code){e._sqlState=state===undefined?null:state;e._sqlCode=code|0;e._sqlNext=null;};
+for(const[d,f]of[["()V",function(){init["<init>()V"].call(this);fields(this);}],["("+_STR+")V",function(m){init["<init>("+_STR+")V"].call(this,m);fields(this);}],["("+_THR+")V",function(t){init["<init>("+_THR+")V"].call(this,t);fields(this);}],
+["("+_STR+_THR+")V",function(m,t){init["<init>("+_STR+_THR+")V"].call(this,m,t);fields(this);}],["("+_STR+_STR+")V",function(m,s){init["<init>("+_STR+")V"].call(this,m);fields(this,s);}],["("+_STR+_STR+"I)V",function(m,s,c){init["<init>("+_STR+")V"].call(this,m);fields(this,s,c);}],
+["("+_STR+_STR+_THR+")V",function(m,s,t){init["<init>("+_STR+_THR+")V"].call(this,m,t);fields(this,s);}],["("+_STR+_STR+"I"+_THR+")V",function(m,s,c,t){init["<init>("+_STR+_THR+")V"].call(this,m,t);fields(this,s,c);}]])sqlCtors["<init>"+d]=f;
+_reg(_SXE,{superName:_JL+"Exception",interfaces:[_ITB],methods:_OA({},sqlCtors,{
+["getSQLState()"+_STR](){return this._sqlState==null?null:this._sqlState;},
+"getErrorCode()I"(){return this._sqlCode|0;},
+"getNextException()Ljava/sql/SQLException;"(){return this._sqlNext||null;},
+"setNextException(Ljava/sql/SQLException;)V"(e){let c=this;while(c._sqlNext)c=c._sqlNext;c._sqlNext=e;},
+"iterator()Ljava/util/Iterator;"(){
+const l=rt.newInstance(_JU+"ArrayList","()V",_EA);
+for(let e=this;e;e=e._sqlNext)for(let t=e;t;t=_iv(t,"getCause","()"+_THR,_EA))_iv(l,"add","(Ljava/lang/Object;)Z",[t]);
+return _iv(l,"iterator","()Ljava/util/Iterator;",_EA);}})});
+for(const[n,sup]of[["SQLNonTransientException","SQLException"],["SQLTransientException","SQLException"],["SQLRecoverableException","SQLException"],["SQLWarning","SQLException"],["SQLDataException","SQLNonTransientException"],["SQLFeatureNotSupportedException","SQLNonTransientException"],["SQLIntegrityConstraintViolationException","SQLNonTransientException"],["SQLInvalidAuthorizationSpecException","SQLNonTransientException"],["SQLNonTransientConnectionException","SQLNonTransientException"],["SQLSyntaxErrorException","SQLNonTransientException"],["SQLTimeoutException","SQLTransientException"],["SQLTransactionRollbackException","SQLTransientException"],["SQLTransientConnectionException","SQLTransientException"]])
+_reg(_SQ+n,{superName:_SQ+sup,methods:_OA({},sqlCtors,n==="SQLWarning"?{"getNextWarning()Ljava/sql/SQLWarning;"(){return this._sqlNext||null;},"setNextWarning(Ljava/sql/SQLWarning;)V"(w){let c=this;while(c._sqlNext)c=c._sqlNext;c._sqlNext=w;}}:{})});
+const counts="[I";
+_reg(_SQ+"BatchUpdateException",{superName:_SXE,methods:_OA({},Object.fromEntries(Object.keys(sqlCtors).map(function(k){
+const d=k.slice(7),at=d.indexOf(_THR),own=at<0?d.slice(0,-2)+counts+")V":d.slice(0,at)+counts+d.slice(at),i=parseMethodDescriptor(own).params.indexOf(counts);
+return["<init>"+own,function(){const a=Array.from(arguments),c=a.splice(i,1)[0];sqlCtors[k].apply(this,a);this._counts=c==null?null:c.slice();if(c&&c.__cls)this._counts.__cls=c.__cls;}];})),{
+"getUpdateCounts()[I"(){const c=this._counts;if(c==null)return null;const o=c.slice();if(c.__cls)o.__cls=c.__cls;return o;}})});
+const types={BIT:-7,TINYINT:-6,SMALLINT:5,INTEGER:4,BIGINT:-5,FLOAT:6,REAL:7,DOUBLE:8,NUMERIC:2,DECIMAL:3,CHAR:1,VARCHAR:12,LONGVARCHAR:-1,DATE:91,TIME:92,TIMESTAMP:93,BINARY:-2,VARBINARY:-3,LONGVARBINARY:-4,NULL:0,OTHER:1111,JAVA_OBJECT:2000,DISTINCT:2001,STRUCT:2002,ARRAY:2003,BLOB:2004,CLOB:2005,REF:2006,DATALINK:70,BOOLEAN:16,ROWID:-8,NCHAR:-15,NVARCHAR:-9,LONGNVARCHAR:-16,NCLOB:2011,SQLXML:2009,REF_CURSOR:2012,TIME_WITH_TIMEZONE:2013,TIMESTAMP_WITH_TIMEZONE:2014};
+_newIfMissing(_SQ+"Types",{staticFields:types,fieldDescriptors:Object.fromEntries(Object.keys(types).map(function(k){return[k,"I"];}))});
+const info={name:null,description:null,required:0,value:null,choices:null};
+_newIfMissing(_SQ+"DriverPropertyInfo",{fields:info,fieldDescriptors:{name:_STR,description:_STR,required:"Z",value:_STR,choices:"["+_STR},methods:{
+["<init>("+_STR+_STR+")V"](n,v){_OA(this,info);this.name=n;this.value=v;}}});
+const drivers=[],_DRV="Ljava/sql/Driver;",_CONN="Ljava/sql/Connection;";
+let asked=false,timeout=0,logWriter=null;
+const allDrivers=function(){
+if(!asked){
+asked=true;
+const it=_iv(_is(_JU+"ServiceLoader","load","(Ljava/lang/Class;)Ljava/util/ServiceLoader;",[_gco(_SQ+"Driver")]),"iterator","()Ljava/util/Iterator;",_EA);
+// Loading a driver makes it register itself. One that cannot be loaded does not stop the others.
+try{while(_iv(it,"hasNext","()Z",_EA))_iv(it,"next",_DO,_EA);}catch(e){if(e===BG_YIELD_SIGNAL){asked=false;throw e;}}}
+return drivers.map(function(d){return d.d;});};
+const sqlErr=function(m,state){return rt.newInstance(_SXE,"("+_STR+_STR+")V",[m,state]);};
+const connect=function(url,props){
+if(url==null)throw sqlErr("The url cannot be null","08001");
+let why=null;
+for(const d of allDrivers()){
+try{const c=_ii(d,_SQ+"Driver","connect","("+_STR+"Ljava/util/Properties;)"+_CONN,[url,props]);if(c)return c;
+}catch(e){if(!e||!e.__cls||!rt.isInstanceOf(e,_SXE))throw e;if(!why)why=e;}}
+throw why||sqlErr("No suitable driver found for "+_js(url),"08001");};
+const newProps=function(){return rt.newInstance(_JU+"Properties","()V",_EA);};
+_newIfMissing(_SQ+"DriverManager",{staticMethods:{
+["registerDriver("+_DRV+")V"](d){if(!d)throw _mEx(_NPE,null);if(!drivers.some(function(x){return x.d===d;}))drivers.push({d,a:null});},
+["registerDriver("+_DRV+"Ljava/sql/DriverAction;)V"](d,a){if(!d)throw _mEx(_NPE,null);if(!drivers.some(function(x){return x.d===d;}))drivers.push({d,a});},
+["deregisterDriver("+_DRV+")V"](d){const i=drivers.findIndex(function(x){return x.d===d;});if(i<0)return;const a=drivers.splice(i,1)[0].a;if(a)_ii(a,_SQ+"DriverAction","deregister","("+_DRV+")V",[d]);},
+["getConnection("+_STR+")"+_CONN](u){return connect(u,newProps());},
+["getConnection("+_STR+"Ljava/util/Properties;)"+_CONN](u,p){return connect(u,p||newProps());},
+["getConnection("+_STR+_STR+_STR+")"+_CONN](u,user,pw){const p=newProps();for(const[k,v]of[["user",user],["password",pw]])if(v!=null)_iv(p,"put","(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",[k,v]);return connect(u,p);},
+["getDriver("+_STR+")"+_DRV](u){for(const d of allDrivers())if(_ii(d,_SQ+"Driver","acceptsURL","("+_STR+")Z",[u]))return d;throw sqlErr("No suitable driver","08001");},
+"getDrivers()Ljava/util/Enumeration;"(){return _is(_JU+"Collections","enumeration","(Ljava/util/Collection;)Ljava/util/Enumeration;",[_is(_JU+"Arrays","asList","([Ljava/lang/Object;)Ljava/util/List;",[_OA(_oa(_LO,0),allDrivers())])]);},
+"setLoginTimeout(I)V"(s){timeout=s|0;},"getLoginTimeout()I"(){return timeout;},"println(Ljava/lang/String;)V":_NOOP,
+"setLogWriter(Ljava/io/PrintWriter;)V"(w){logWriter=w;},"getLogWriter()Ljava/io/PrintWriter;"(){return logWriter;}}});
+}
 // java.sql date/time types (java.sql module classes some mods use for timestamps)
 const _p2=function(n){return(n<10?"0":"")+n;};
 const _tsNanoStr=function(n){if(!n)return"0";let s=String(n).padStart(9,"0");while(s.length>1&&s.charAt(s.length-1)==="0")s=s.slice(0,-1);return s;};
@@ -41052,18 +41819,18 @@ _reg(_JU+"StringJoiner",{
 methods:withBare({
 "<init>(Ljava/lang/CharSequence;)V"(delim){
 if(delim==null)throw _mEx(_NPE,"The delimiter must not be null");
-this._delim=_js(delim);this._prefix="";this._suffix="";this._parts=[];this._emptyVal=null;},
+this._delim=_jts(delim,_LO);this._prefix="";this._suffix="";this._parts=[];this._emptyVal=null;},
 "<init>(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;)V"(delim,pfx,sfx){
 if(pfx==null)throw _mEx(_NPE,"The prefix must not be null");
 if(delim==null)throw _mEx(_NPE,"The delimiter must not be null");
 if(sfx==null)throw _mEx(_NPE,"The suffix must not be null");
-this._delim=_js(delim);this._prefix=_js(pfx);this._suffix=_js(sfx);this._parts=[];this._emptyVal=null;},
+this._delim=_jts(delim,_LO);this._prefix=_jts(pfx,_LO);this._suffix=_jts(sfx,_LO);this._parts=[];this._emptyVal=null;},
 "setEmptyValue(Ljava/lang/CharSequence;)Ljava/util/StringJoiner;"(ev){
 if(ev==null)throw _mEx(_NPE,"The empty value must not be null");
-this._emptyVal=_js(ev);return this;},
+this._emptyVal=_jts(ev,_LO);return this;},
 "add(Ljava/lang/CharSequence;)Ljava/util/StringJoiner;"(el){
 if(!this._parts)this._parts=[];
-this._parts.push(el==null?"null":_js(el));return this;},
+this._parts.push(el==null?"null":_jts(el,_LO));return this;},
 "merge(Ljava/util/StringJoiner;)Ljava/util/StringJoiner;"(other){
 if(other==null)throw _mEx(_NPE,null);
 if(other._parts&&other._parts.length>0){
@@ -50033,6 +50800,139 @@ if(oo<0||to<0)return 0;if(to>a.length-len)return 0;if(o==null)throw npe('Cannot 
 "describeConstable()Ljava/util/Optional;"(){return _is(_JU+"Optional","of","(Ljava/lang/Object;)Ljava/util/Optional;",[S(this)]);},
 "resolveConstantDesc(Ljava/lang/invoke/MethodHandles$Lookup;)Ljava/lang/String;"(){return S(this);}};
 if(NC(_STR))_reg(_STR,{methods:strM});
+// ---- ranges and nulls of String, StringBuilder, StringBuffer and Arrays: the exceptions of JDK 25, where a plain
+// JavaScript answer (0, an empty text, a clamped range) lets a parser run on past its end ----
+{
+const IOOBE=_JL+"IndexOutOfBoundsException",AIOOBE=_JL+"ArrayIndexOutOfBoundsException";
+const rng=(b,e,n)=>"Range ["+b+", "+e+") out of bounds for length "+n;
+const idx=(i,n)=>{if(i<0||i>=n)throw _mEx(SIOOBE,"Index "+i+" out of bounds for length "+n);};
+const span=(b,e,n,x)=>{if(b<0||b>e||e>n)throw _mEx(x||SIOOBE,rng(b,e,n));};
+const part=(o,c,n)=>{if((o|c)<0||c>n-o)throw _mEx(SIOOBE,rng(o,o+" + "+c,n));};
+const count=(n)=>{if(n<0)throw _mEx(_IAE,"count is negative: "+n);return n;};
+const noLen=(v,name)=>{if(v==null)throw npe('Cannot invoke "String.length()" because "'+name+'" is null');return S(v);};
+const noVal=(v,name)=>{if(v==null)throw npe('Cannot read field "value" because "'+name+'" is null');return S(v);};
+const noArr=(v,name)=>{if(v==null)throw npe('Cannot read the array length because "'+name+'" is null');return v;};
+const seq=(v)=>v==null?"null":typeof v==="string"?v:rt.jvmToString(v,_LO);
+const chars=(a,o,n)=>{let r="";for(let i=o,e=o+n;i<e;i+=8192)r+=String.fromCharCode.apply(null,a.subarray?a.subarray(i,Math.min(e,i+8192)):a.slice(i,Math.min(e,i+8192)));return r;};
+const before=(s,i)=>{i=(i|0)-1|0;idx(i,s.length);const c=s.charCodeAt(i);if(c>=0xDC00&&c<=0xDFFF&&i>0){const h=s.charCodeAt(i-1);if(h>=0xD800&&h<=0xDBFF)return((h-0xD800)<<10)+(c-0xDC00)+0x10000;}return c;};
+const points=(s,b,e)=>{b|=0;e|=0;span(b,e,s.length,IOOBE);let n=e-b;for(let i=b;i<e-1;i++){const c=s.charCodeAt(i);if(c>=0xD800&&c<=0xDBFF){const d=s.charCodeAt(i+1);if(d>=0xDC00&&d<=0xDFFF){n--;i++;}}}return n;};
+const move=(s,i,by)=>{i|=0;by|=0;if(i<0||i>s.length)throw _mEx(IOOBE,null);
+for(;by>0;by--){if(i>=s.length)throw _mEx(IOOBE,null);i+=s.codePointAt(i)>0xFFFF?2:1;}
+for(;by<0;by++){if(i<=0)throw _mEx(IOOBE,null);i-=before(s,i)>0xFFFF?2:1;}return i;};
+const setText=(o,v)=>{o.__value=v;o._strValue=v;o.value=v;};
+const charsOf=(a)=>{noArr(a,"value");return chars(a,0,a.length);};
+const charsIn=(a,o,n)=>{noArr(a,"value");o|=0;n|=0;part(o,n,a.length);return chars(a,o,n);};
+const sub1=(s,b)=>{b|=0;span(b,s.length,s.length);return s.substring(b);},sub2=(s,b,e)=>{b|=0;e|=0;span(b,e,s.length);return s.substring(b,e);};
+if(NC(_STR))_reg(_STR,{methods:{
+"<init>([C)V"(a){setText(this,charsOf(a));},
+"<init>([CII)V"(a,o,n){setText(this,charsIn(a,o,n));},
+"charAt(I)C"(i){const s=S(this);i|=0;idx(i,s.length);return s.charCodeAt(i);},
+"codePointAt(I)I"(i){const s=S(this);i|=0;idx(i,s.length);return s.codePointAt(i);},
+"codePointBefore(I)I"(i){return before(S(this),i);},
+"codePointCount(II)I"(b,e){return points(S(this),b,e);},
+"offsetByCodePoints(II)I"(i,by){return move(S(this),i,by);},
+"substring(I)Ljava/lang/String;"(b){return sub1(S(this),b);},
+"substring(II)Ljava/lang/String;"(b,e){return sub2(S(this),b,e);},
+"subSequence(II)Ljava/lang/CharSequence;"(b,e){return sub2(S(this),b,e);},
+"repeat(I)Ljava/lang/String;"(n){return S(this).repeat(count(n|0));},
+"startsWith(Ljava/lang/String;)Z"(p){return S(this).startsWith(noLen(p,"prefix"))?1:0;},
+"startsWith(Ljava/lang/String;I)Z"(p,o){const s=S(this),q=noLen(p,"prefix");o|=0;return o>=0&&o<=s.length-q.length&&s.startsWith(q,o)?1:0;},
+"endsWith(Ljava/lang/String;)Z"(p){return S(this).endsWith(noLen(p,"suffix"))?1:0;},
+"contains(Ljava/lang/CharSequence;)Z"(c){if(c==null)throw npe('Cannot invoke "java.lang.CharSequence.toString()" because "s" is null');return S(this).includes(seq(c))?1:0;},
+"concat(Ljava/lang/String;)Ljava/lang/String;"(o){if(o==null)throw npe('Cannot invoke "String.isEmpty()" because "str" is null');return S(this)+S(o);},
+"compareTo(Ljava/lang/String;)I"(o){const a=S(this),b=noVal(o,"anotherString"),n=Math.min(a.length,b.length);for(let i=0;i<n;i++){const d=a.charCodeAt(i)-b.charCodeAt(i);if(d!==0)return d;}return a.length-b.length;},
+"indexOf(Ljava/lang/String;)I"(p){if(p==null)throw npe('Cannot invoke "String.coder()" because "str" is null');return S(this).indexOf(S(p));},
+"indexOf(Ljava/lang/String;I)I"(p,o){return S(this).indexOf(noLen(p,"tgtStr"),o|0);},
+"lastIndexOf(Ljava/lang/String;)I"(p){return S(this).lastIndexOf(noVal(p,"tgtStr"));},
+"lastIndexOf(Ljava/lang/String;I)I"(p,o){const q=noVal(p,"tgtStr");return(o|0)<0?-1:S(this).lastIndexOf(q,o|0);},
+"indexOf(III)I"(ch,b,e){const s=S(this);b|=0;e|=0;span(b,e,s.length);const t=cpStr(ch|0);if(t===null)return-1;const r=s.indexOf(t,b);return(r<0||r+t.length>e)?-1:r;},
+"indexOf(Ljava/lang/String;II)I"(p,b,e){const s=S(this),q=noLen(p,"str");b|=0;e|=0;span(b,e,s.length);return s.substring(0,e).indexOf(q,b);},
+"getChars(II[CI)V"(b,e,d,at){const s=S(this);b|=0;e|=0;at|=0;span(b,e,s.length);noArr(d,"dst");part(at,e-b,d.length);for(let i=b;i<e;i++)d[at+i-b]=s.charCodeAt(i);}},
+staticMethods:{
+"valueOf([C)Ljava/lang/String;":charsOf,"copyValueOf([C)Ljava/lang/String;":charsOf,
+"valueOf([CII)Ljava/lang/String;":charsIn,"copyValueOf([CII)Ljava/lang/String;":charsIn}});
+for(const cn of[_JL+"StringBuilder",_JL+"StringBuffer"]){
+if(!NC(cn))continue;
+const R=")L"+cn+";",B=(o)=>typeof o._buf==="string"?o._buf:(o._buf="");
+const put=(o,at,t)=>{const s=B(o);at|=0;span(at,s.length,s.length);o._buf=s.substring(0,at)+t+s.substring(at);return o;};
+const M={
+"<init>(I)V"(n){n|=0;if(n<0)throw _mEx(_JL+"NegativeArraySizeException",String(n));this._buf="";},
+"<init>(Ljava/lang/String;)V"(t){this._buf=noLen(t,"str");},
+"<init>(Ljava/lang/CharSequence;)V"(t){if(t==null)throw npe('Cannot invoke "java.lang.CharSequence.length()" because "seq" is null');this._buf=seq(t);},
+"charAt(I)C"(i){const s=B(this);i|=0;idx(i,s.length);return s.charCodeAt(i);},
+"codePointAt(I)I"(i){const s=B(this);i|=0;idx(i,s.length);return s.codePointAt(i);},
+"codePointBefore(I)I"(i){return before(B(this),i);},
+"codePointCount(II)I"(b,e){return points(B(this),b,e);},
+"offsetByCodePoints(II)I"(i,by){return move(B(this),i,by);},
+"substring(I)Ljava/lang/String;"(b){return sub1(B(this),b);},
+"substring(II)Ljava/lang/String;"(b,e){return sub2(B(this),b,e);},
+"subSequence(II)Ljava/lang/CharSequence;"(b,e){return sub2(B(this),b,e);},
+"indexOf(Ljava/lang/String;)I"(p){return B(this).indexOf(noLen(p,"tgtStr"));},
+"indexOf(Ljava/lang/String;I)I"(p,o){return B(this).indexOf(noLen(p,"tgtStr"),o|0);},
+"lastIndexOf(Ljava/lang/String;)I"(p){return B(this).lastIndexOf(noVal(p,"tgtStr"));},
+"lastIndexOf(Ljava/lang/String;I)I"(p,o){const q=noVal(p,"tgtStr");return(o|0)<0?-1:B(this).lastIndexOf(q,o|0);},
+"getChars(II[CI)V"(b,e,d,at){const s=B(this);b|=0;e|=0;at|=0;span(b,e,s.length);noArr(d,"dst");span(at,at+e-b,d.length,IOOBE);for(let i=b;i<e;i++)d[at+i-b]=s.charCodeAt(i);},
+"setCharAt(IC)V"(i,c){const s=B(this);i|=0;idx(i,s.length);this._buf=s.substring(0,i)+String.fromCharCode(c)+s.substring(i+1);},
+"setLength(I)V"(n){const s=B(this);n|=0;if(n<0)throw _mEx(SIOOBE,"String index out of range: "+n);this._buf=n<=s.length?s.substring(0,n):s+"\0".repeat(n-s.length);},
+["deleteCharAt(I"+R](i){const s=B(this);i|=0;idx(i,s.length);this._buf=s.substring(0,i)+s.substring(i+1);return this;},
+["delete(II"+R](b,e){const s=B(this);b|=0;e=Math.min(e|0,s.length);span(b,e,s.length);this._buf=s.substring(0,b)+s.substring(e);return this;},
+["replace(IILjava/lang/String;"+R](b,e,t){const s=B(this);b|=0;e=Math.min(e|0,s.length);span(b,e,s.length);this._buf=s.substring(0,b)+noLen(t,"str")+s.substring(e);return this;},
+["append([C"+R](a){noArr(a,"str");this._buf=B(this)+chars(a,0,a.length);return this;},
+["append([CII"+R](a,o,n){noArr(a,"str");o|=0;n|=0;span(o,o+n|0,a.length,IOOBE);this._buf=B(this)+chars(a,o,n);return this;},
+["append(Ljava/lang/CharSequence;II"+R](t,b,e){const q=seq(t);b|=0;e|=0;span(b,e,q.length,IOOBE);this._buf=B(this)+q.substring(b,e);return this;},
+["insert(ILjava/lang/String;"+R](i,t){return put(this,i,t==null?"null":S(t));},
+["insert(ILjava/lang/Object;"+R](i,t){const s=B(this);span(i|0,s.length,s.length);return put(this,i,rt.jvmToString(t,_LO));},
+["insert(ILjava/lang/CharSequence;"+R](i,t){return put(this,i,seq(t));},
+["insert(ILjava/lang/CharSequence;II"+R](i,t,b,e){const q=seq(t),n=B(this).length;b|=0;e|=0;span(i|0,n,n);span(b,e,q.length,IOOBE);return put(this,i,q.substring(b,e));},
+["insert(I[C"+R](i,a){const n=B(this).length;span(i|0,n,n);noArr(a,"str");return put(this,i,chars(a,0,a.length));},
+["insert(I[CII"+R](i,a,o,c){const n=B(this).length;o|=0;c|=0;span(i|0,n,n);noArr(a,"str");span(o,o+c|0,a.length);return put(this,i,chars(a,o,c));},
+["insert(IC"+R](i,c){return put(this,i,String.fromCharCode(c));},
+["insert(IZ"+R](i,z){return put(this,i,z?"true":"false");},
+["insert(II"+R](i,v){return put(this,i,String(v|0));},
+["insert(IJ"+R](i,v){return put(this,i,String(v));},
+["insert(IF"+R](i,v){return put(this,i,formatJavaFloat(Number(v),true));},
+["insert(ID"+R](i,v){return put(this,i,formatJavaFloat(Number(v),false));},
+["appendCodePoint(I"+R](c){c|=0;if(c<0||c>0x10FFFF)throw badCp(c);this._buf=B(this)+String.fromCodePoint(c);return this;},
+["repeat(II"+R](c,n){count(n|=0);c|=0;if(c<0||c>0x10FFFF)throw badCp(c);this._buf=B(this)+String.fromCodePoint(c).repeat(n);return this;},
+["repeat(Ljava/lang/CharSequence;I"+R](t,n){count(n|=0);this._buf=B(this)+seq(t).repeat(n);return this;}};
+_reg(cn,{methods:M});}
+// Arrays: the checks of the JDK in front of what is there
+const within=(a,f,t)=>{const n=noArr(a,"a").length;if(f>t)throw _mEx(_IAE,"fromIndex("+f+") > toIndex("+t+")");if(f<0)throw _mEx(AIOOBE,"Array index out of range: "+f);if(t>n)throw _mEx(AIOOBE,"Array index out of range: "+t);};
+const ar=NC(_JU+"Arrays");
+if(ar){
+const K=["Z","B","C","S","I","J","F","D","Ljava/lang/Object;"],made={};
+const kept=(name,desc)=>ar.staticMethods[name+desc]||ar.methods[name+desc]||ar.staticMethods[name]||ar.methods[name];
+const guard=(name,desc,check)=>{const f=kept(name,desc);if(typeof f==="function")made[name+desc]=function(){check.apply(null,arguments);return f.apply(this,arguments);};};
+const one=(a,f,t)=>within(a,f|0,t|0),two=(a,f,t,b,g,u)=>{within(a,f|0,t|0);within(b,g|0,u|0);};
+const wide=new DataView(new ArrayBuffer(8)),bits=(v)=>{wide.setFloat64(0,v);return wide.getBigInt64(0);};
+const size=(a,n)=>{if((n|=0)<0)throw _mEx(_JL+"NegativeArraySizeException",String(n));noArr(a,"original");};
+const order=(x,y)=>x<y?-1:x>y?1:0,floats=(x,y)=>{if(x<y)return-1;if(x>y)return 1;return order(bits(x),bits(y));};
+const search=(a,f,t,c)=>{t--;while(f<=t){const m=(f+t)>>>1,r=c(a[m]);if(r<0)f=m+1;else if(r>0)t=m-1;else return m;}return-(f+1);};
+const byOrder=(c)=>(x,y)=>c==null?_ii(x,_JL+"Comparable","compareTo",_DOI,[y])|0:_ii(c,_JU+"Comparator","compare","(Ljava/lang/Object;Ljava/lang/Object;)I",[x,y])|0;
+for(const k of K){
+const A="["+k,obj=k.length>1,cmp=obj?byOrder(null):k==="F"||k==="D"?floats:order;
+made["fill("+A+"II"+k+")V"]=function(a,f,t,v){f|=0;t|=0;within(a,f,t);a.fill(v,f,t);if(a.__e!==undefined&&t>f)rt._engine.arrayPut(a,f,t-f);};
+guard("mismatch","("+A+"II"+A+"II)I",two);
+guard("equals","("+A+"II"+A+"II)Z",two);
+if(!obj){
+const less="ZBCS".includes(k)?(x,y)=>x-y:cmp;
+const pair=(a,f,t,b,g,u)=>{const n=Math.min(t-f,u-g);for(let i=0;i<n;i++){const d=less(a[f+i],b[g+i]);if(d!==0)return d;}return(t-f)-(u-g);};
+made["compare("+A+A+")I"]=(a,b)=>a===b?0:a==null||b==null?(a==null?-1:1):pair(a,0,a.length,b,0,b.length);
+made["compare("+A+"II"+A+"II)I"]=(a,f,t,b,g,u)=>{two(a,f,t,b,g,u);return pair(a,f|0,t|0,b,g|0,u|0);};}
+guard("copyOf","("+A+"I)"+A,size);
+const cut=(a,f,t)=>{f|=0;t|=0;const n=noArr(a,"original").length,len=t-f|0;if(len<0)throw _mEx(_IAE,f+" > "+t);
+const at=f<0?"source index "+f+" out of bounds for "+(obj?"object array":PRIMS[k])+"["+n+"]":f>n?"length "+(n-f)+" is negative":null;
+if(at!==null)throw _mEx(AIOOBE,"arraycopy: "+at);};
+guard("copyOfRange","("+A+"II)"+A,cut);
+if(obj){guard("copyOf","("+A+"ILjava/lang/Class;)"+A,size);guard("copyOfRange","("+A+"IILjava/lang/Class;)"+A,cut);}
+if(k==="Z")continue;
+guard("sort","("+A+"II)V",one);guard("parallelSort","("+A+"II)V",one);
+made["binarySearch("+A+k+")I"]=(a,v)=>search(noArr(a,"a"),0,a.length,(x)=>cmp(x,v));
+made["binarySearch("+A+"II"+k+")I"]=(a,f,t,v)=>{f|=0;t|=0;within(a,f,t);return search(a,f,t,(x)=>cmp(x,v));};}
+guard("sort","([Ljava/lang/Object;IILjava/util/Comparator;)V",one);
+made["binarySearch([Ljava/lang/Object;Ljava/lang/Object;Ljava/util/Comparator;)I"]=(a,v,c)=>{const o=byOrder(c);return search(noArr(a,"a"),0,a.length,(x)=>o(x,v));};
+made["binarySearch([Ljava/lang/Object;IILjava/lang/Object;Ljava/util/Comparator;)I"]=(a,f,t,v,c)=>{f|=0;t|=0;within(a,f,t);const o=byOrder(c);return search(a,f,t,(x)=>o(x,v));};
+regStatics(_JU+"Arrays",made);}}
 try{const cio=rt.getStatic(_STR,"CASE_INSENSITIVE_ORDER","Ljava/util/Comparator;");if(cio&&typeof cio==="object"){const f=function(a,b){if(a==null)throw npe('Cannot read field "value" because "s1" is null');if(b==null)throw npe('Cannot read field "value" because "s2" is null');return ciCmp(S(a),S(b));};cio.compare=f;cio["compare(Ljava/lang/Object;Ljava/lang/Object;)I"]=f;cio["compare(Ljava/lang/String;Ljava/lang/String;)I"]=f;}}catch(_e){}
 })();
 // ---- iofix-v1: java.io.File path strings, directory listing, Files.list/walk/find/newDirectoryStream, globs ----
@@ -53265,7 +54165,7 @@ case 6:return function(a0,a1,a2,a3,a4,a5){const s=_CH.sd;try{return dFn(selfRt,t
 default:return null;}},
 _getSystemClassLoader(){
 if(!systemClassLoaderObj){
-systemClassLoaderObj={__cls:_JL+"ClassLoader",_parent:null};}
+systemClassLoaderObj=rt._engine?knotClassLoader(rt):{__cls:_JL+"ClassLoader",_parent:null};}
 return systemClassLoaderObj;},
 // Gson runs from its real classes in the class pack: they replace the Gson facades before any mod
 // code runs, so mods get Gson's own streams, adapters, factories and databinding. The JSON tree
@@ -54723,7 +55623,7 @@ delete cls.methodDefs["<clinit>()V"];}
 cls.initState=2;
 }catch(err){
 _CH.sd=savedSd;
-if(cls._fromMcPack&&!cls._restoredInit&&!(err&&(err.__jvmStepLimit||err.__bgYield))){
+if(cls._fromMcPack&&!cls._restoredInit&&!(err&&(err.__jvmStepLimit||err.__bgYield))&&!lacksNative(err)){
 // A vanilla static initializer that trips over a missing facade member keeps whatever it set;
 // failing the class would break every mod that touches it, which the stub it replaces never did.
 cls.initState=2;
@@ -59093,7 +59993,7 @@ const blockedMixinSet=new Set();
 let blockedNotNeeded=0;
 for(const[mClsName,mParsed]of parsedClasses.entries()){
 if(preSkipFabricInjectors.has(mClsName))continue;
-const blockedAuthTarget=findBlockedAuthMixinTarget(mParsed);
+const blockedAuthTarget=findBlockedAuthMixinTarget(mParsed)||(AUTH_MIXINS_NOT_NEEDED.has(mClsName)?"com/mojang/authlib/services":null);
 if(blockedAuthTarget){
 blockedMixinSet.add(mClsName);
 rt.definedClasses.delete(mClsName);
@@ -76477,6 +77377,26 @@ fresh(SQV,AMVC,[SQCOL,COL,ITB],bare(sqvM));
 fresh(TS,AST,[...SQALL,CLN,SER],withBare(Object.assign(kTS,tsM)));
 fresh(SLM,AM,[CNMAP,CMAP,NMAP,SMAP,SQMAP,MAP,CLN,SER],withBare(Object.assign(kSLM,slM)));
 fresh(SLSM,AM,[CNMAP,CMAP,NMAP,SMAP,SQMAP,MAP,SER],bare(smM));
+// The ends of a SequencedMap that has no answer of its own, as LinkedHashMap: from its entrySet, as the interface's
+// default methods do. The entry is a copy that takes no value.
+const KVH="jdk/internal/util/NullableKeyValueHolder";
+rt.registerNativeClass(KVH,{interfaces:[ENT],methods:withBare({
+["getKey"+DO](){return this._k;},["getValue"+DO](){return this._v;},
+["setValue"+DOO](){throw ex(JL+"UnsupportedOperationException","not supported");},
+["equals"+DOZ](o){return isEnt(o)&&oeq(this._k,entK(o))&&oeq(this._v,entV(o))?1:0;},
+["hashCode"+DI](){return hashOf(this._k)^hashOf(this._v);},
+["toString()L"+STR+";"](){return sOf(this._k)+"="+sOf(this._v);}})});
+const mapEnd=(m,last,poll)=>{
+const es=ii(iv(m,"entrySet",DSET,[]),ITB,"iterator",DIT);
+if(!hasNx(es))return null;
+let e=nextOf(es);
+while(last&&hasNx(es))e=nextOf(es);
+const r={__cls:KVH,_k:entK(e),_v:entV(e)};
+if(poll)ii(es,ITER,"remove",DV);
+return r;};
+rt.registerNativeClass(SQMAP,{isInterface:true,methods:{
+["firstEntry"+DENT](){return mapEnd(this,false,false);},["lastEntry"+DENT](){return mapEnd(this,true,false);},
+["pollFirstEntry"+DENT](){return mapEnd(this,false,true);},["pollLastEntry"+DENT](){return mapEnd(this,true,true);}}});
 fresh(SLKS,AST,SQALL,bare(slKsM));
 fresh(SLVS,AC,[COL,ITB],bare(slValsM));
 fresh(SLES,AST,[SET,COL,ITB],bare(slEsM));
@@ -78429,10 +79349,7 @@ own(SPR,{interfaces:nat(JU+"random/RandomGenerator")?[JU+"random/RandomGenerator
 "nextLong(J)J"(n){bound(n>0n);let r=long(this);const m=n-1n;if((n&m)===0n)return r&m;for(let u=BigInt.asUintN(64,r)>>1n;u+m-(r=u%n)>=1n<<63n;u=BigInt.asUintN(64,long(this))>>1n);return r;},"nextLong(JJ)J"(a,b){range(a<b);const n=b-a;if(n<1n<<63n)return iv(this,"nextLong","(J)J",[n])+a;let r;do r=long(this);while(r<a||r>=b);return r;},
 "nextDouble()D"(){return Number(BigInt.asUintN(64,long(this))>>11n)*2**-53;},"nextDouble(D)D"(n){if(!(n>0&&n<Infinity))throw iae("bound must be finite and positive");return iv(this,"nextDouble","()D")*n;},"nextDouble(DD)D"(a,b){if(!(a<b&&b-a<Infinity))throw iae("bound must be greater than origin");return iv(this,"nextDouble","()D")*(b-a)+a;},
 "nextFloat()F"(){return(mix32(nextSeed(this))>>>8)*2**-24;},"nextBytes([B)V"(b){let i=0;for(let w=b.length>>3;w--;)for(let r=long(this),n=8;n--;r>>=8n)b[i++]=Number(BigInt.asIntN(8,r));if(i<b.length)for(let r=long(this);i<b.length;r>>=8n)b[i++]=Number(BigInt.asIntN(8,r));}}});
-const firstEntry=(m,last)=>{const e=all(ii(m,JU+"Map","entrySet","()Ljava/util/Set;")),x=last?e[e.length-1]:e[0];return x?make(JU+"AbstractMap$SimpleImmutableEntry","("+LO+LO+")V",[ii(x,JU+"Map$Entry","getKey","()"+LO),ii(x,JU+"Map$Entry","getValue","()"+LO)]):null;},ENT="Ljava/util/Map$Entry;";
-const gone=(m,e)=>{if(e)ii(m,JU+"Map","remove","("+LO+")"+LO,[iv(e,"getKey","()"+LO)]);return e;},seqMap={["firstEntry()"+ENT](){return firstEntry(this,false);},["lastEntry()"+ENT](){return firstEntry(this,true);},["pollFirstEntry()"+ENT](){return gone(this,firstEntry(this,false));},["pollLastEntry()"+ENT](){return gone(this,firstEntry(this,true));}};
 const lacking=(c,ms)=>{const h=nat(c);if(h)more(c,{methods:Object.fromEntries(Object.entries(ms).filter(([k])=>!h.methods||typeof h.methods[k]!=="function"))});};
-lacking(JU+"SequencedMap",seqMap);lacking(JU+"LinkedHashMap",seqMap);
 const seqC={["getFirst()"+LO](){const i=ii(this,JL+"Iterable","iterator","()Ljava/util/Iterator;");return ii(i,JU+"Iterator","next","()"+LO);},["getLast()"+LO](){const l=all(this);if(!l.length)throw ex(JU+"NoSuchElementException",null);return l[l.length-1];},["addFirst("+LO+")V"](){throw uoe();},["addLast("+LO+")V"](){throw uoe();},["removeFirst()"+LO](){const v=iv(this,"getFirst","()"+LO);ii(this,JU+"Collection","remove","("+LO+")Z",[v]);return v;},["removeLast()"+LO](){const v=iv(this,"getLast","()"+LO);ii(this,JU+"Collection","remove","("+LO+")Z",[v]);return v;}};
 lacking(JU+"SequencedCollection",seqC);
 const dropOne=(d,o,last)=>{const l=all(d),at=last?l.findLastIndex(x=>same(o,x)):l.findIndex(x=>same(o,x));if(at<0)return 0;l.splice(at,1);ii(d,JU+"Collection","clear","()V");for(const x of l)ii(d,JU+"Deque","addLast","("+LO+")V",[x]);return 1;};
@@ -78536,43 +79453,6 @@ lacking(JUC+"atomic/AtomicLongArray",{"decrementAndGet(I)J"(i){return iv(this,"a
 const hasOwn=(h,k)=>h&&((h.staticMethods||{})[k]||(h.methods||{})[k]);
 // adds what a class does not have yet
 const fill=(c,ms,st)=>{const h=nat(c);if(h)more(c,{methods:Object.fromEntries(Object.entries(ms).filter(([k])=>!h.methods||typeof h.methods[k]!=="function")),staticMethods:Object.fromEntries(Object.entries(st||{}).filter(([k])=>!hasOwn(h,k)))});};
-// ---- java.util.concurrent: fork and join. Forked work is done at once, on the thread that forks it.
-{
-const FJT=JUC+"ForkJoinTask",LT="L"+FJT+";",FJP=JUC+"ForkJoinPool",LP="L"+FJP+";",FJW=JUC+"ForkJoinWorkerThread",FJF=FJP+"$ForkJoinWorkerThreadFactory",COLL="Ljava/util/Collection;";
-let pool=null;
-const within=(p,f)=>{const was=pool;pool=p;try{return f();}finally{pool=was;}};
-const run=t=>{if(t._done)return t;try{iv(t,"exec","()Z");}catch(e){if(!e||!e.__cls)throw e;t._err=e;}t._done=true;return t;};
-const result=t=>{if(run(t)._cancelled)throw ex(JUC+"CancellationException");if(t._err)throw t._err;return iv(t,"getRawResult","()"+LO);};
-const got=function(){run(this);if(this._cancelled)throw ex(JUC+"CancellationException");if(this._err)throw make(JUC+"ExecutionException","(Ljava/lang/Throwable;)V",[this._err]);return iv(this,"getRawResult","()"+LO);};
-const allOf=l=>{for(const t of l)run(need(t));for(const t of l)result(t);};
-more(FJT,{methods:{"<init>()V"(){},["fork()"+LT](){return run(this);},["join()"+LO](){return result(this);},["invoke()"+LO](){return result(this);},["get()"+LO]:got,["get(JLjava/util/concurrent/TimeUnit;)"+LO]:got,"quietlyInvoke()V"(){run(this);},"quietlyJoin()V"(){run(this);},"tryUnfork()Z"(){return 0;},
-"isDone()Z"(){return B(this._done);},"isCancelled()Z"(){return B(this._cancelled);},"cancel(Z)Z"(){if(!this._done){this._cancelled=this._done=true;}return B(this._cancelled);},"isCompletedAbnormally()Z"(){return B(this._err||this._cancelled);},"isCompletedNormally()Z"(){return B(this._done&&!this._err&&!this._cancelled);},
-"getException()Ljava/lang/Throwable;"(){return this._cancelled?ex(JUC+"CancellationException"):this._err||null;},["complete("+LO+")V"](v){iv(this,"setRawResult","("+LO+")V",[v]);this._done=true;},"completeExceptionally(Ljava/lang/Throwable;)V"(e){this._err=e;this._done=true;},"reinitialize()V"(){this._done=this._cancelled=false;this._err=null;},["setRawResult("+LO+")V"](v){this._val=v;},"exec()Z"(){return 1;}},
-staticMethods:{["getPool()"+LP](){return pool;},"inForkJoinPool()Z"(){return B(pool);},"getQueuedTaskCount()I"(){return 0;},"getSurplusQueuedTaskCount()I"(){return 0;},"helpQuiesce()V"(){},
-["invokeAll("+LT+LT+")V"](a,b){allOf([a,b]);},["invokeAll(["+LT+")V"](l){allOf(Array.from(l));},["invokeAll("+COLL+")"+COLL](c){allOf(all(c));return c;},
-["adapt(Ljava/lang/Runnable;)"+LT](r){need(r);return{__cls:FJT+"$Adapted",_f:()=>{ii(r,JL+"Runnable","run","()V");return null;}};},["adapt(Ljava/lang/Runnable;"+LO+")"+LT](r,v){need(r);return{__cls:FJT+"$Adapted",_f:()=>{ii(r,JL+"Runnable","run","()V");return v;}};},
-["adapt(L"+JUC+"Callable;)"+LT](c){need(c);return{__cls:FJT+"$Adapted",_f:()=>ii(c,JUC+"Callable","call","()"+LO)};}}});
-own(FJT+"$Adapted",{superName:FJT,interfaces:[JL+"Runnable"],methods:{"exec()Z"(){try{this._val=this._f();}catch(e){if(!e||!e.__cls||isA(e,JL+"RuntimeException")||isA(e,JL+"Error"))throw e;throw make(JL+"RuntimeException","(Ljava/lang/Throwable;)V",[e]);}return 1;},"run()V"(){result(this);}}});
-own(JUC+"RecursiveTask",{superName:FJT,methods:{"<init>()V"(){},["compute()"+LO]:null,"exec()Z"(){this._val=iv(this,"compute","()"+LO);return 1;}}});
-own(JUC+"RecursiveAction",{superName:FJT,methods:{"<init>()V"(){},"compute()V":null,["getRawResult()"+LO](){return null;},"exec()Z"(){iv(this,"compute","()V");return 1;}}});
-const H=nat(FJP),PF="L"+FJF+";",UEH="Ljava/lang/Thread$UncaughtExceptionHandler;",init=(k,f)=>{const was=H.methods[k];return function(...a){was.apply(this,a);f.apply(this,a);};},size=(p,n)=>{if(n<1||n>32767)throw iae();p._par=n;p._pool=++pools;};
-const procs=()=>iv(is(JL+"Runtime","getRuntime","()Ljava/lang/Runtime;"),"availableProcessors","()I");
-let pools=0,threads=0;
-const common=()=>is(FJP,"commonPool","()"+LP),I1="<init>(I"+PF+UEH+"Z)V",I2="<init>(I"+PF+UEH+"ZIIILjava/util/function/Predicate;JLjava/util/concurrent/TimeUnit;)V";
-more(FJP,{fieldDescriptors:{defaultForkJoinWorkerThreadFactory:PF},staticFields:{defaultForkJoinWorkerThreadFactory:{__cls:FJP+"$DefaultForkJoinWorkerThreadFactory"}},staticMethods:{"getCommonPoolParallelism()I"(){return iv(common(),"getParallelism","()I");}},methods:{
-"<init>()V":init("<init>()V",function(){size(this,procs());}),"<init>(I)V":init("<init>(I)V",function(n){size(this,n);}),[I1]:init(I1,function(n,f,h,a){this._fact=need(f);this._async=!!a;size(this,n);}),[I2]:init(I2,function(n,f,h,a){this._fact=need(f);this._async=!!a;size(this,n);}),
-"getParallelism()I"(){return this._par||1;},"getPoolSize()I"(){return 0;},"getAsyncMode()Z"(){return B(this._async);},["getFactory()"+PF](){return this._fact||H.staticFields.defaultForkJoinWorkerThreadFactory;},
-"getActiveThreadCount()I"(){return(this._bgFibers||[]).length;},"getRunningThreadCount()I"(){return(this._bgFibers||[]).length;},"getQueuedTaskCount()J"(){return 0n;},"getQueuedSubmissionCount()I"(){return(this._pendingQueue||[]).length;},"hasQueuedSubmissions()Z"(){return B((this._pendingQueue||[]).length);},"getStealCount()J"(){return 0n;},"isQuiescent()Z"(){return B(!(this._bgFibers||[]).length);},
-"awaitQuiescence(JLjava/util/concurrent/TimeUnit;)Z"(n,u){if(!(this._bgFibers||[]).length)return 1;const was=this._shutdown;this._shutdown=true;try{return iv(this,"awaitTermination","(JLjava/util/concurrent/TimeUnit;)Z",[n,u]);}finally{this._shutdown=was;}},
-["invoke("+LT+")"+LO](t){return within(this,()=>result(need(t)));},["submit("+LT+")"+LT](t){return within(this,()=>run(need(t)));},["execute("+LT+")V"](t){within(this,()=>run(need(t)));}}});
-iface(FJF,{["newThread("+LP+")L"+FJW+";"]:null});
-own(FJP+"$DefaultForkJoinWorkerThreadFactory",{interfaces:[FJF],methods:{["newThread("+LP+")L"+FJW+";"](p){return make(FJW,"("+LP+")V",[p]);}}});
-iface(FJP+"$ManagedBlocker",{"block()Z":null,"isReleasable()Z":null});
-more(FJP,{staticMethods:{["managedBlock(L"+FJP+"$ManagedBlocker;)V"](b){while(!ii(need(b),FJP+"$ManagedBlocker","isReleasable","()Z")&&!ii(b,FJP+"$ManagedBlocker","block","()Z"));}}});
-const worker=(t,g,p)=>{need(p);rt.invokeSpecial(t,JL+"Thread","<init>","(Ljava/lang/ThreadGroup;Ljava/lang/String;)V",[g,(p._pool?"ForkJoinPool-"+p._pool:"ForkJoinPool.commonPool")+"-worker-"+ ++threads]);iv(t,"setDaemon","(Z)V",[1]);t._fjp=p;};
-own(FJW,{superName:JL+"Thread",methods:{["<init>("+LP+")V"](p){worker(this,null,p);},["<init>(Ljava/lang/ThreadGroup;"+LP+"Z)V"](g,p){worker(this,g,p);},["getPool()"+LP](){return this._fjp;},"getPoolIndex()I"(){return 0;},"getQueuedTaskCount()I"(){return 0;},"onStart()V"(){},"onTermination(Ljava/lang/Throwable;)V"(){},
-"run()V"(){let e=null;try{iv(this,"onStart","()V");}catch(x){e=x;throw x;}finally{iv(this,"onTermination","(Ljava/lang/Throwable;)V",[e]);}}}});
-}
 // ---- java.util.concurrent.locks: a lock made of somebody's tryAcquire
 lazy([JUC+"locks/AbstractOwnableSynchronizer",JUC+"locks/AbstractQueuedSynchronizer"],()=>{
 const AOS=JUC+"locks/AbstractOwnableSynchronizer",AQS=JUC+"locks/AbstractQueuedSynchronizer",TH="Ljava/lang/Thread;";
@@ -78641,9 +79521,6 @@ const sig="firePropertyChange("+LS,box={I:"Integer",Z:"Boolean"},pcs={["<init>("
 for(const d in box)pcs[sig+d+d+")V"]=function(n,a,b){const c=v=>is(JL+box[d],"valueOf","("+d+")Ljava/lang/"+box[d]+";",[v]);iv(this,"firePropertyChange","("+LS+LO+LO+")V",[n,c(a),c(b)]);};
 own(PCS,{interfaces:[JI+"Serializable"],methods:pcs});
 });
-for(const[c,d]of[["Long","J"],["Double","D"]]){const N=JUC+"atomic/"+c+"Accumulator",OP=JU+"function/"+c+"BinaryOperator",to={intValue:"I",longValue:"J",floatValue:"F",doubleValue:"D"},val=function(){return this._v;},own1=()=>c.toLowerCase()+"Value()"+d;
-lazy([N],()=>own(N,{superName:JL+"Number",methods:{["<init>(L"+OP+";"+d+")V"](f,v){this._f=need(f);this._v=this._id=v;},["accumulate("+d+")V"](x){this._v=ii(this._f,OP,"applyAs"+c,"("+d+d+")"+d,[this._v,x]);},["get()"+d]:val,"reset()V"(){this._v=this._id;},["getThenReset()"+d](){const v=this._v;this._v=this._id;return v;},
-["toString()"+LS](){return is(JL+c,"toString","("+d+")"+LS,[this._v]);},...Object.fromEntries(Object.entries(to).map(([n,r])=>[n+"()"+r,function(){return n+"()"+r===own1()?this._v:iv(is(JL+c,"valueOf","("+d+")L"+JL+c+";",[this._v]),n,"()"+r);}]))}}));}
 // ---- java.util.stream: numbers in order, their mean, and collecting them
 for(const[c,d,w,cmp]of[["Long","J","ObjLongConsumer",(a,b)=>a<b?-1:a>b?1:0],["Double","D","ObjDoubleConsumer",null]]){const S=JU+"stream/"+c+"Stream",L="L"+S+";",arr=s=>iv(s,"toArray","()["+d);
 more(S,{methods:{["sorted()"+L](){const a=arr(this);is(JU+"Arrays","sort","(["+d+")V",[a]);return is(S,"of","(["+d+")"+L,[a]);},
@@ -80023,6 +80900,36 @@ case 70:return"F";
 case 68:return"D";
 case 86:return"V";
 default:return d.startsWith(_DSTR,i)?"S":"L";}}
+/** Fabric Loader's class loader with the two fields through which mods put a transformer of their own around Mixin's:
+    loader.delegate.mixinTransformer. Mixin's part is done when that one is asked, so the object here passes on what it gets. */
+const KNOT="net/fabricmc/loader/impl/launch/knot/Knot",KNOT_MIXIN=KNOT+"MixinTransformer";
+function knotClassLoader(rt){
+const IT="org/spongepowered/asm/mixin/transformer/IMixinTransformer",ENV="(Lorg/spongepowered/asm/mixin/MixinEnvironment;",NODE="Lorg/objectweb/asm/tree/ClassNode;)",EXT="Lorg/spongepowered/asm/mixin/transformer/ext/IExtensionRegistry;";
+rt.registerNativeClass(KNOT+"ClassLoader",{superName:_JL+"ClassLoader",fields:{delegate:null},fieldDescriptors:{delegate:"L"+KNOT+"ClassDelegate;"}});
+rt.registerNativeClass(KNOT+"ClassDelegate",{fields:{mixinTransformer:null},fieldDescriptors:{mixinTransformer:"L"+IT+";"}});
+rt.registerNativeClass(KNOT_MIXIN,{superName:"org/spongepowered/asm/transformers/TreeTransformer",interfaces:[IT],methods:{
+["audit"+ENV+")V"](){},
+["reload(Ljava/lang/String;"+NODE+"Ljava/util/List;"](){return null;},
+["computeFramesForClass"+ENV+"Ljava/lang/String;"+NODE+"Z"](){return 0;},
+"transformClassBytes(Ljava/lang/String;Ljava/lang/String;[B)[B"(n,t,b){return b;},
+["transformClass"+ENV+"Ljava/lang/String;[B)[B"](e,n,b){return b;},
+["transformClass"+ENV+"Ljava/lang/String;"+NODE+"Z"](){return 0;},
+["couldTransformClass"+ENV+"Ljava/lang/String;)Z"](){return 0;},
+["generateClass"+ENV+"Ljava/lang/String;)[B"](){return null;},
+["generateClass"+ENV+"Ljava/lang/String;"+NODE+"Z"](){return 0;},
+"getName()Ljava/lang/String;"(){return "org.spongepowered.asm.mixin.transformer.MixinTransformer";},
+"isDelegationExcluded()Z"(){return 1;},
+["getExtensions()"+EXT](){
+const t=rt.getStatic("net/minecraft/client/web/mixin/WebMixin","transformer","L"+IT+";");
+return t===null?null:rt.invokeInterface(t,IT,"getExtensions","()"+EXT,_EA);}}});
+rt._knotDelegate={__cls:KNOT+"ClassDelegate",mixinTransformer:{__cls:KNOT_MIXIN}};
+return{__cls:KNOT+"ClassLoader",_parent:null,delegate:rt._knotDelegate};}
+/** A class file with nothing in it but the name. */
+function bareClass(name){
+const utf=function(s){const b=encodeUtf8Bytes(s);return[1,b.length>>8,b.length&255,...b];};
+return new Uint8Array([0xCA,0xFE,0xBA,0xBE,0,0,0,52,0,5,...utf(name),7,0,1,...utf(_OBJ),7,0,3,0,0x21,0,2,0,4,0,0,0,0,0,0,0,0]);}
+// net.minecraft.client.main.Main with an empty main(String[]).
+const CLIENT_MAIN=_MC+"client/main/Main",CLIENT_MAIN_CLASS="yv66vgAAAEUADAoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClWBwAIAQAebmV0L21pbmVjcmFmdC9jbGllbnQvbWFpbi9NYWluAQAEQ29kZQEABG1haW4BABYoW0xqYXZhL2xhbmcvU3RyaW5nOylWACEABwACAAAAAAACAAEABQAGAAEACQAAABEAAQABAAAABSq3AAGxAAAAAAAJAAoACwABAAkAAAANAAAAAQAAAAGxAAAAAAAA";
 function createEngineMode(rt,int,table,opts){
 const{nativeClasses,definedClasses,rawMapGet,classObjects}=int;
 const log=opts.log||function(){};
@@ -80104,7 +81011,7 @@ if(ci!==undefined&&!isJdk(ci))return true;
 if(opts.classBytes||opts.officialBytes)return classBytes(name)!==null;
 const pack=getMcClassPack();
 return!!pack&&(pack.dir.entries.has(name+".class")||
-portOf(name)!==null&&pack.dir.entries.has("port/"+name+".class"));}
+portOf(name)!==null&&pack.dir.entries.has("port/"+name+".class")||launcherFile(name)!==null);}
 /** The class of a name nobody brings: Mixin makes some up while it changes others. */
 function generated(name){
 if(!opts.generate||asking.has(name))return null;
@@ -80115,6 +81022,8 @@ return b===null?null:rt.defineClass(parseClass(b),true);
 }finally{asking.delete(name);}}
 const asking=new Set();
 const isJdk=function(ci){return CL[ci][3]===1;};
+/** The names of the game's and its libraries' classes in the table. */
+const tableClasses=function(){const r=[];for(const[n,ci]of classNo)if(!isJdk(ci))r.push(n);return r;};
 /** Whether this is a class of a library the pack brings as it is (Guava, Apache Commons). Its own class file then
     runs here, as on a JVM: a stand-in would only be like it. LIBRARY_KEPT names what stays a stand-in. */
 function ownFile(name){
@@ -80133,7 +81042,10 @@ return name.startsWith("net/minecraft/")||name.startsWith("com/mojang/")&&!name.
 /** Takes out the stand-ins that went in for classes the pack's own files serve. */
 function dropStandIns(){
 const names=[];
-for(const name of int.nativeClasses.keys())if(ownFile(name)&&int.nativeClasses.get(name).engine!==true)names.push(name);
+for(const name of int.nativeClasses.keys()){
+const c=int.nativeClasses.get(name);
+// Netty outside the engine is the library's own, but for the classes the bridge has to replace.
+if(c.engine!==true&&(ownFile(name)||c.fallbackOnly&&opts.keepStandIns!==true&&name.startsWith("io/netty/")&&hasFile(name)))names.push(name);}
 for(const name of names)int.nativeClasses.delete(name);
 if(names.length&&typeof rt._invalidateCaches==="function")rt._invalidateCaches();
 return names.length;}
@@ -80145,8 +81057,14 @@ const pack=getMcClassPack(),meta=pack?pack.dir.entries.get(path):null;
 const res=meta?extractZipEntry(pack.dir,meta,false):null;
 if(res!==null)packFileCache.set(path,res);
 return res;};
+// The page starts the client itself, so the pack has no launcher. Mods that want to be first mix into its main method:
+// they get a class with an empty one, which the loader runs when something was mixed in.
+let clientMain=null;
+const launcherFile=function(name){
+if(name!==CLIENT_MAIN||opts.side!=="client")return null;
+return clientMain||(clientMain=Uint8Array.from(atob(CLIENT_MAIN_CLASS),c=>c.charCodeAt(0)));};
 /** The class file mods were made for, also where the port changed the class. */
-const officialBytes=opts.officialBytes||function(name){return packFile(name+".class");};
+const officialBytes=opts.officialBytes||function(name){return packFile(name+".class")||launcherFile(name);};
 /** What the port changed, by class: the methods with its body, the methods only it has, its own names of lambdas, and 0
     for the official class with those put in, 1 for a class of the port in its place, 2 for one only the port has. */
 let ported=null;
@@ -81371,7 +82289,11 @@ c._engInit=c.methodDefs["<clinit>()V"]||null;
 delete c.methodDefs["<clinit>()V"];
 // What a JDK class above does is done by the engine's own copy of it.
 const up=c.superName;
-if(up&&up.startsWith(ENGINE_PORT)&&!classNo.has(up)){
+if(up==="io/netty/buffer/AbstractByteBufAllocator"){
+// The port's allocators have no pools: what makes a buffer is a default method of its interface.
+c.superName=_OBJ;
+if(!c.interfaces.includes("io/netty/buffer/ByteBufAllocator"))c.interfaces.push("io/netty/buffer/ByteBufAllocator");
+}else if(up&&up.startsWith(ENGINE_PORT)&&!classNo.has(up)){
 // A class of the port nobody here knows: the engine answers what its objects are.
 c.superName=_OBJ;
 c._engSample=null;
@@ -81398,6 +82320,17 @@ else if((ms[i+3]&5)===1&&(access&(ACC_STATIC|ACC_PRIVATE))===0&&(CL[ci][2]&0x200
 // inEventLoop()): the engine's objects answer it themselves; a mod's class keeps the default it was made with.
 c.methodDefs[k]={name:ST[ms[i]],descriptor:ST[ms[i+1]],accessFlags:access,code:null};
 (c._engAsked||(c._engAsked=new Set())).add(k);}}
+// The port's buffers are in one piece. Composite ones are the library's own class, over parts that may be the port's.
+if(c.name==="io/netty/buffer/ByteBufAllocator"){
+const T="Lio/netty/buffer/CompositeByteBuf;",D="(Lio/netty/buffer/ByteBufAllocator;ZI)V";
+for(const n of["compositeBuffer","compositeHeapBuffer","compositeDirectBuffer"])for(const d of["()","(I)"]){
+c.methodDefs[n+d+T]={name:n,descriptor:d+T,accessFlags:ACC_PUBLIC,code:null};
+answer(c.name,n+d+T,function(r,self,max){return r.newInstance("io/netty/buffer/CompositeByteBuf",D,[self,0,max===undefined?16:max]);});}}
+// The port's clipboard takes a string, the raw call the address of one.
+if(c.name==="org/lwjgl/sdl/SDLClipboard"){
+const k="nSDL_SetClipboardText(J)Z";
+if(!c.methodDefs[k])c.methodDefs[k]={name:"nSDL_SetClipboardText",descriptor:"(J)Z",accessFlags:ACC_PUBLIC|ACC_STATIC,code:null};
+answer(c.name,k,function(r,p){return r.invokeStatic(c.name,"SDL_SetClipboardText","(Ljava/lang/CharSequence;)Z",[r.invokeStatic("org/lwjgl/system/MemoryUtil","memUTF8","(J)Ljava/lang/String;",[p])]);});}
 // The engine owns SDL's mouse and surface classes. Keep their real input,
 // memory and window methods, and route image cursors to the browser encoder.
 if(c.name==="org/lwjgl/sdl/SDLMouse"&&rt.__bridgeCtx){
@@ -83829,12 +84762,12 @@ n++;}
 faces(u,0);
 u=u.superName?rt._resolveClassNoInit(u.superName):null;}
 if(n>0)rt._invalidateCaches(false);}
-/** A method of an engine class that such objects reach: on them it runs here. */
-function hereOr(c,md,fn){
+/** A method of an engine class that such objects reach: on them it runs here. always: on any object but the engine's own. */
+function hereOr(c,md,fn,always){
 let local=null;
 const run=function(r,a){
 const self=a[0];
-if(self!=null&&self.__only===true){
+if(self!=null&&(self.__only===true||always===true&&(self.__e===undefined||self.__ev!==undefined))){
 if(local===null)local=compileJvmMethod(rt,c,md);
 return local(r,a);}
 return fn(r,a);};
@@ -84936,7 +85869,10 @@ const s=stub(id),far=s!==null&&md.code?farArgs(methodOf(id).params):null;
 let fn=far===null?s:eitherWay(c,md,s,far);
 if(fn!==null&&md.code){
 if(md.name==="values"&&!watched.has(id)&&!replaced.has(id))fn=copiedConstants(c,md,fn)||fn;
-if(c._engBelow===true&&(md.accessFlags&ACC_STATIC)===0)fn=hereOr(c,md,fn);
+// A default method of the library's interface that the port's leaves to its classes (netty's Channel.newPromise()):
+// a class of a mod was made without one, so it has the default.
+const asked=c.isInterface&&(md.accessFlags&ACC_ABSTRACT)===0&&(CL[c._eng][5][(id-mBase[c._eng])*4+2]&ACC_ABSTRACT)!==0;
+if((c._engBelow===true||asked)&&(md.accessFlags&ACC_STATIC)===0)fn=hereOr(c,md,fn,asked);
 if(watched.has(id))fn=readyFirst(c,md,k,id,fn);}
 return wrapPw(fn);}
 /** A method the port's version of an interface has and Mojang's class file has not (Netty's EventLoop.inEventLoop is
@@ -84973,7 +85909,7 @@ return{
 lacking,lacks,portAsks,
 initialize:makeReady,
 options:opts,classBytes,madeClassBytes,officialBytes,portOf,mixins,hasFile,generated,clearPackCache:function(){packFileCache.clear();},
-isTable,owns,resolve,compile,compileSplit,given,allocFor,sampleIs,arraySet,arrayPut,redirect,restoreCallers,replace,relayout,answer,watchCall,preWatch,postWatch,wakeDormant,drain,imports,
+isTable,tableClasses,owns,resolve,compile,compileSplit,given,allocFor,sampleIs,arraySet,arrayPut,redirect,restoreCallers,replace,relayout,answer,watchCall,preWatch,postWatch,wakeDormant,drain,imports,
 /** The engine's own body of a method, to call as (rt, [self,] ...arguments), or null if it has none for calls from here. */
 own(name,key){
 const ci=classNo.get(name),id=ci===undefined?undefined:keysOf(ci).get(key),s=id===undefined?null:stub(id);
@@ -86897,7 +87833,13 @@ if(!_IA(arr))return arr;
 const out=[];
 for(let i=0;i<arr.length;i++){
 const mxName=arr[i];
-const rel=(pkg?(pkg.endsWith("/")?pkg:pkg+"/"):"")+String(mxName).replace(/\./g,"/")+".class";
+// Blocked and listed as no loss: Mixin never sees it, so it does not count as one that failed.
+const mxClass=(pkg?(pkg.endsWith("/")?pkg:pkg+"/"):"")+String(mxName).replace(/\./g,"/");
+if(AUTH_MIXINS_NOT_NEEDED.has(mxClass)){
+changed=true;
+if(typeof console!=="undefined"&&console.info)console.info("[mods] Login mixin "+cfgName+":"+mxName+" stays blocked; the mod does without it");
+continue;}
+const rel=mxClass+".class";
 const mbRaw=rt.getResourceBytes(rel)||(modObj&&modObj.dir&&modObj.dir.entries.has(rel)?extractZipEntry(modObj.dir,modObj.dir.entries.get(rel),false):null);
 if(mbRaw){
 const mb=remap262ClassBytes(mbRaw,INTERMEDIARY_CLASSES.size>0,SRG_METHODS.size>0);
@@ -86911,6 +87853,7 @@ out.push(mxName);}
 return out;};
 if(_IA(cfg.mixins))cfg.mixins=filterArr(cfg.mixins);
 if(_IA(cfg.client))cfg.client=filterArr(cfg.client);
+if(_IA(cfg.server))cfg.server=filterArr(cfg.server);
 return changed?encodeUtf8Bytes(JSON.stringify(cfg)):rawBytes;
 }catch(_eF){return rawBytes;}}
 const mixinConfigNames=new Map();
@@ -86950,6 +87893,13 @@ const p=portOf(n);
 if(p===null)return null;
 const a=rt._newObjectArray(_STR,p[0].length);
 for(let i=0;i<a.length;i++)a[i]=p[0][i];
+return a;});
+// The methods and lambdas only the port has.
+rt.addMethod(HN,"added","(Ljava/lang/String;)[Ljava/lang/String;",function(n){
+const p=portOf(n);
+if(p===null)return null;
+const names=(p[1]||[]).concat(Object.keys(p[2]||{})),a=rt._newObjectArray(_STR,names.length);
+for(let i=0;i<a.length;i++)a[i]=names[i];
 return a;});
 rt.addMethod(HN,"resource","(Ljava/lang/String;)[B",function(p){
 let b=rt.getResourceBytes(p);
@@ -87398,6 +88348,7 @@ for(let i=0;i<list.length;i++)targets.add(list[i].replace(/\./g,"/"));
 owned=Array.from(own,function(p){return p.replace(/\./g,"/");});
 const t2=clock();
 times.prepare=t2-t1;
+wrapperTargets();
 ready=true;
 EM.options.transform=transform;
 EM.options.edits=getEdits;
@@ -87466,8 +88417,51 @@ function wants(n){
 if(targets.has(n))return true;
 for(let i=0;i<owned.length;i++)if(n.startsWith(owned[i]))return true;
 return false;}
-/** The class file after all mixins, or the same one. ahead: nobody asked for the class yet. */
+/** The transformer a mod put around Mixin's, see knotClassLoader, or null. */
+function wrapper(){
+const d=rt._knotDelegate,t=d&&d.mixinTransformer;
+return t&&t.__cls!==KNOT_MIXIN?t:null;}
+function askWrapper(t,n,bytes){
+const dot=n.replace(/\//g,"."),input=signed(bytes),mod=rt.currentModId;
+rt.currentModId=null;
+try{
+const out=rt.invokeInterface(t,"org/spongepowered/asm/mixin/transformer/IMixinTransformer","transformClassBytes","(Ljava/lang/String;Ljava/lang/String;[B)[B",[dot,dot,input]);
+if(out===null||out===input)return null;
+const b=new Uint8Array(out.buffer,out.byteOffset,out.byteLength);
+return b.length===bytes.length&&b.every(function(v,i){return v===bytes[i];})?null:b;
+}finally{rt.currentModId=mod;}}
+/** The engine's own classes that a mod's transformer changes: it is asked with an empty class for each. */
+function wrapperTargets(){
+const t=wrapper();
+if(t===null)return;
+for(const n of EM.tableClasses()){
+if(targets.has(n)||rt.isAuthProtectedClass(n))continue;
+// One that cannot do without its methods wants this class.
+let hit=true;
+try{hit=askWrapper(t,n,bareClass(n))!==null;}catch(_e){/* wanted */}
+if(hit)targets.add(n);}}
 function transform(n,raw,ahead){
+const t=ready&&busy.length===0&&raw&&!rt.isAuthProtectedClass(n)?wrapper():null;
+const mixed=mixInto(n,raw,ahead);
+if(t===null)return mixed;
+const before=mixed===raw?null:{edits:getEdits(),base:getBase(),restored:getRestored()};
+let out=null;
+busy.push(n);
+try{out=askWrapper(t,n,mixed);}catch(x){o.say("A mod's class transformer failed for "+n,x);}finally{busy.pop();}
+if(out===null)return mixed;
+// What it did to the bodies is not known, so a changed one counts as new.
+const had=new Map(),rows=before&&before.edits?Array.from(before.edits):[];
+for(const m of parseClass(mixed).methods)had.set(m.name+m.descriptor,m.code);
+for(const m of parseClass(out).methods){
+const k=m.name+m.descriptor,c=had.get(k);
+if(had.has(k)&&(c===m.code||c&&m.code&&c.bytes.length===m.code.bytes.length&&c.bytes.every(function(v,i){return v===m.code.bytes[i];})))continue;
+let at=0;
+while(at<rows.length&&rows[at]!==k)at+=3;
+if(at<rows.length)rows[at+2]=null;else rows.push(k,had.has(k)?k:null,null);}
+lastCacheRec={bytes:out,edits:rows,base:before&&before.base,restored:before&&before.restored};
+return out;}
+/** The class file after all mixins, or the same one. ahead: nobody asked for the class yet. */
+function mixInto(n,raw,ahead){
 if(!ready||!wants(n))return raw;
 if(!targets.has(n)&&!bytesHasAscii(raw,MIXIN_ANNO_BYTES))return raw;
 if(busy.length!==0){
@@ -89107,7 +90101,40 @@ own(FLA+"FabricLoader",loaderMethods);
 own("net/fabricmc/loader/impl/FabricLoaderImpl",loaderMethods);
 own("net/fabricmc/loader/impl/entrypoint/EntrypointStorage",{...queries,
 "hasEntrypoints(Ljava/lang/String;)Z"(key){return entries(String(key)).length?1:0;}});
-own("net/fabricmc/loader/FabricLoader",loaderMethods);}
+own("net/fabricmc/loader/FabricLoader",loaderMethods);
+// The launcher, for mods that carry a jar of their own and put it on the class path before the game starts.
+const LB="net/fabricmc/loader/impl/launch/FabricLauncher",launcher={__cls:LB+"Base"};
+const loaderGet=function(name,desc){return rt.invokeInterface(rt.__bridgeCtx.fabricLoaderSingleton,FLA+"FabricLoader",name,desc,_EA);};
+const mixed=function(){const l=rt._modLoader;return !!(l&&l.mixins);};
+const appLoader=function(){return rt.invokeStatic(_JL+"ClassLoader","getSystemClassLoader","()Ljava/lang/ClassLoader;",_EA);};
+rt.registerNativeClass(LB,{isInterface:true});
+rt.registerNativeClass(LB+"Base",{interfaces:[LB],staticMethods:{
+["getLauncher()L"+LB+";"](){return launcher;},
+"isMixinReady()Z"(){return mixed()?1:0;},
+"getClass(Ljava/lang/String;)Ljava/lang/Class;"(n){return rt.invokeStatic(_JL+"Class","forName","(Ljava/lang/String;)Ljava/lang/Class;",[n]);}},methods:{
+"addToClassPath(Ljava/nio/file/Path;[Ljava/lang/String;)V"(p,prefixes){addToClassPath(p,prefixes?Array.from(prefixes,String):_EA);},
+"getEnvironmentType()Lnet/fabricmc/api/EnvType;"(){return loaderGet("getEnvironmentType","()Lnet/fabricmc/api/EnvType;");},
+"isDevelopment()Z"(){return loaderGet("isDevelopmentEnvironment","()Z");},
+"getTargetClassLoader()Ljava/lang/ClassLoader;"(){return appLoader();},
+"loadIntoTarget(Ljava/lang/String;)Ljava/lang/Class;"(n){return rt.invokeStatic(_JL+"Class","forName","(Ljava/lang/String;)Ljava/lang/Class;",[n]);},
+"getResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;"(n){return rt.invokeVirtual(appLoader(),"getResourceAsStream","(Ljava/lang/String;)Ljava/io/InputStream;",[n]);}}});
+// Other languages' adapters leave what is plain Java to this one.
+own("net/fabricmc/loader/impl/util/DefaultLanguageAdapter",{
+"create(Lnet/fabricmc/loader/api/ModContainer;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;"(mod,spec,type){
+return create({modId:idOf(mod),spec:rt.asJsString(spec)},type?type._internalName:null);}});}
+/** Classes and files of a jar that a mod unpacked. What is there already comes first, as on a class path. */
+function addToClassPath(p,prefixes){
+const _F=_JNF+"Files",name=rt.asJsString(rt.invokeVirtual(p,"toString",_DS,_EA)),m=byId.get(rt.currentModId);
+if(rt.invokeStatic(_F,"isDirectory","(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z",[p,rt._newObjectArray(_JNF+"LinkOption",0)])){say("A folder cannot be added to the class path: "+name);return;}
+const bytes=rt.invokeStatic(_F,"readAllBytes","(Ljava/nio/file/Path;)[B",[p]);
+const source={id:m?m.id:rt.currentModId,dir:engineZipDir(toUint8Array(bytes).slice())};
+for(const[path,meta]of source.dir.entries){
+if(path.endsWith("/"))continue;
+const c=path.endsWith(".class")?parseClassEntryPath(path):null;
+if(c&&(classOwner.has(c.internalName)||prefixes.length&&!prefixes.some(function(x){return c.internalName.replace(/\//g,".").startsWith(x);})))continue;
+const f=engineModFile(source,meta,name);
+if(c){if(m)classOwner.set(c.internalName,m);rt._registerLazyClass(c.internalName,f,source.id);}
+else if(!path.endsWith(".class"))rt._registerResource(path,f,source.id);}}
 function create(e,type){
 const adapter=String(e.adapter||"default");
 let a=e.stored&&e.stored._adapter;
@@ -89384,6 +90411,10 @@ const cf=function(){return defVal;};cf.__isCompiled=true;cf.__direct=function(){
 tc.methods[mk]=cf;}}}}
 }}catch(_eDm){}}}}}
 invoke("preLaunch","net/fabricmc/loader/api/entrypoint/PreLaunchEntrypoint","onPreLaunch");
+const mx=rt._modLoader&&rt._modLoader.mixins;
+if(side==="client"&&mx&&mx.targets.has(CLIENT_MAIN)){
+try{rt.invokeStatic(CLIENT_MAIN,"main","([Ljava/lang/String;)V",[rt._newObjectArray(_STR,0)]);}
+catch(x){say("A mod's code at the start of the client's main method failed",x);}}
 const list=[];
 for(let i=0;i<jars.length;i++){if(jars[i]){const r=record(of.get(i),jars[i],i);byFile.set(r.filename,r);list.push(r);}}
 return list;}
@@ -89425,7 +90456,14 @@ m.blocked=true;
 aside.set(m.id,m);
 return false;}
 const d=m.json.depends&&typeof m.json.depends==="object"?m.json.depends:{};
-if(engineMinecraftFits(d.minecraft,m.id))return true;
+if(engineMinecraftFits(d.minecraft,m.id)){
+// A mod for this very version may carry one part per game version: like Fabric, take only those that fit.
+const up=m.parent,ud=up&&up.json.depends;
+if(up===null||engineVersionFits(ENGINE_GAME_VERSION,d.minecraft)||!engineVersionFits(ENGINE_GAME_VERSION,ud?ud.minecraft:undefined)
+||best.some(function(o){const od=o.json.depends;return!!od&&typeof od==="object"&&od[m.id]!==undefined;}))return true;
+m.aside="Made for another Minecraft version than the one running";
+aside.set(m.id,m);
+return false;}
 const wantMc=_IA(d.minecraft)?d.minecraft.join(" or "):String(d.minecraft);
 m.aside=ENGINE_FABRIC_API_RE.test(m.id)
 ?("Built for Minecraft "+wantMc+"; Fabric API must match "+ENGINE_GAME_VERSION)
@@ -90100,7 +91138,7 @@ const det=formatErrorShort(x);
 const idc=identifyModFailureCulprit(engineSiteNow(),x,det,isSecondaryInitError(det));
 if(idc&&idc.id)return idc.id;
 return fallback;};
-globalScope.__minecraftEngineMode={table:parts.table,log:parts.log||_NOOP,count:parts.count===true,
+globalScope.__minecraftEngineMode={side,table:parts.table,log:parts.log||_NOOP,count:parts.count===true,
 profile:function(id,name){return rt.__bridgeCtx._engineProfile(id,name);},
 onStart:function(kind){
 try{started();}catch(x){if(parts.onError)parts.onError(ownerIdFor(x,"Mod loader"),"Starting mod callbacks",x);throw x;}

@@ -3544,6 +3544,13 @@ strMethods["<init>([BLjava/nio/charset/Charset;)V"]=(_coreStrCs&&_coreStrCs["<in
 strMethods["<init>([BLjava/lang/String;)V"]=(_coreStrCs&&_coreStrCs["<init>([BLjava/lang/String;)V"])||strMethods["<init>([B)V"];
 strMethods["<init>([BIILjava/nio/charset/Charset;)V"]=(_coreStrCs&&_coreStrCs["<init>([BIILjava/nio/charset/Charset;)V"])||strMethods["<init>([BII)V"];
 strMethods["<init>([BIILjava/lang/String;)V"]=(_coreStrCs&&_coreStrCs["<init>([BIILjava/lang/String;)V"])||strMethods["<init>([BII)V"];
+// The deprecated ones: each byte is the low half of a char.
+strMethods["<init>([BIII)V"]=function(a,high,off,count){
+var arr=unwrapArray(a),s="";
+if(off<0||count<0||off>arr.length-count){throw rt.makeException(_JL+"StringIndexOutOfBoundsException","Range ["+off+", "+off+" + "+count+") out of bounds for length "+arr.length);}
+for(var i=0;i<count;i++){s+=String.fromCharCode((high&255)<<8|arr[off+i]&255);}
+setStrVal(this,s);};
+strMethods["<init>([BI)V"]=function(a,high){strMethods["<init>([BIII)V"].call(this,a,high,0,unwrapArray(a).length);};
 strMethods["<init>"]=function(a,b,c,d){
 if(arguments.length===0){setStrVal(this,"");return;}
 if(isJavaString(a)){setStrVal(this,toJsStr(a));return;}
@@ -3596,7 +3603,7 @@ strMethods["lastIndexOf"]=function(needle,from){
 var s=toJsStr(this);
 var target=typeof needle==="number"?String.fromCharCode(needle&0xffff):toJsStr(needle);
 return arguments.length>=2&&from!==undefined?s.lastIndexOf(target,toInt(from)):s.lastIndexOf(target);};
-strMethods.contains=_B(function(seq){return toJsStr(this).indexOf(toJsStr(seq))>=0;});
+strMethods.contains=_B(function(seq){return toJsStr(this).indexOf(javaToString(rt,seq))>=0;});
 strMethods.startsWith=_B(function(pref,off){
 var s=toJsStr(this),p=toJsStr(pref);
 return arguments.length>=2&&off!==undefined?s.startsWith(p,toInt(off)):s.startsWith(p);});
@@ -3608,7 +3615,7 @@ strMethods.equalsIgnoreCase=_B(function(other){
 if(other===null||other===undefined){return false;}
 return toJsStr(this).toLowerCase()===toJsStr(other).toLowerCase();});
 strMethods.contentEquals=_B(function(seq){
-return seq!==null&&seq!==undefined&&toJsStr(this)===toJsStr(seq);});
+return seq!==null&&seq!==undefined&&toJsStr(this)===javaToString(rt,seq);});
 strMethods.compareTo=function(other){
 var a=toJsStr(this),b=toJsStr(other);
 var min=Math.min(a.length,b.length);
@@ -3764,9 +3771,9 @@ strStatics.join=function(delim,elems){
 if(delim===null||delim===undefined||elems===null||elems===undefined){
 if(rt&&typeof rt.makeException==="function"){throw rt.makeException(_JL+"NullPointerException","String.join null argument");}
 throw new TypeError("String.join null argument");}
-var d=toJsStr(delim);
+var d=javaToString(rt,delim);
 var parts=[];
-function pushElem(v){parts.push(v===null||v===undefined?"null":toJsStr(v));}
+function pushElem(v){parts.push(javaToString(rt,v));}
 if(Array.isArray(elems)||Array.isArray(elems.data)){
 var arr=unwrapArray(elems);
 for(var i=0;i<arr.length;i++){pushElem(arr[i]);}}else if(Array.isArray(elems._arr)){
@@ -3821,17 +3828,19 @@ var m={};
 m["<init>()V"]=function(){this._buf="";};
 m["<init>(I)V"]=function(){this._buf="";};
 m["<init>(Ljava/lang/String;)V"]=function(s){this._buf=s===null||s===undefined?"":toJsStr(s);};
-m["<init>(Ljava/lang/CharSequence;)V"]=function(s){this._buf=s===null||s===undefined?"":toJsStr(s);};
+m["<init>(Ljava/lang/CharSequence;)V"]=function(s){this._buf=s===null||s===undefined?"":javaToString(rt,s);};
 m["<init>"]=function(a){
 if(arguments.length===0||typeof a==="number"){this._buf="";}
 else{this._buf=a===null||a===undefined?"":toJsStr(a);}};
 function bufOf(self){return typeof self._buf==="string"?self._buf:(self._buf="");}
 m["append(Ljava/lang/String;)"+retDesc]=function(s){this._buf=bufOf(this)+(s===null||s===undefined?"null":toJsStr(s));return this;};
 m["append(Ljava/lang/Object;)"+retDesc]=function(o){this._buf=bufOf(this)+(o===null||o===undefined?"null":javaToString(rt,o));return this;};
-m["append(Ljava/lang/CharSequence;)"+retDesc]=function(s){this._buf=bufOf(this)+(s===null||s===undefined?"null":toJsStr(s));return this;};
+// A CharSequence may be any class, one of a mod too: its text is what its toString() says.
+m["append(Ljava/lang/CharSequence;)"+retDesc]=function(s){this._buf=bufOf(this)+javaToString(rt,s);return this;};
 m["append(Ljava/lang/CharSequence;II)"+retDesc]=function(s,st,en){
-var str=s===null||s===undefined?"null":toJsStr(s);
-this._buf=bufOf(this)+str.substring(toInt(st),toInt(en));
+var str=javaToString(rt,s),from=toInt(st),to=toInt(en);
+if(from<0||from>to||to>str.length){throw rt.makeException(_JL+"IndexOutOfBoundsException","Range ["+from+", "+to+") out of bounds for length "+str.length);}
+this._buf=bufOf(this)+str.substring(from,to);
 return this;};
 m["append(Ljava/lang/StringBuffer;)"+retDesc]=m["append(Ljava/lang/CharSequence;)"+retDesc];
 m["append([C)"+retDesc]=function(chars){
@@ -3885,7 +3894,7 @@ m["insert(IF)"+retDesc]=function(o,n){return doInsert(this,o,jfmtF(n));};
 m["insert(ID)"+retDesc]=function(o,n){return doInsert(this,o,jfmtD(n));};
 m["insert(ILjava/lang/String;)"+retDesc]=function(o,s){return doInsert(this,o,s===null||s===undefined?"null":toJsStr(s));};
 m["insert(ILjava/lang/Object;)"+retDesc]=function(o,x){return doInsert(this,o,x===null||x===undefined?"null":javaToString(rt,x));};
-m["insert(ILjava/lang/CharSequence;)"+retDesc]=m["insert(ILjava/lang/String;)"+retDesc];
+m["insert(ILjava/lang/CharSequence;)"+retDesc]=function(o,s){return doInsert(this,o,javaToString(rt,s));};
 m["insert"]=function(o,x){return doInsert(this,o,x===null||x===undefined?"null":javaToString(rt,x));};
 addOverloads(m,function(start,end,str){
 var b=bufOf(this);
@@ -4672,9 +4681,10 @@ var m=this.detailMessage!==undefined?this.detailMessage:this._message;
 return m!=null?(cls+": "+m):cls;};
 throwableMethods.printStackTrace=function(stream){
 var msg=rt._formatThrowable?rt._formatThrowable(this):throwableMethods.toString.call(this);
-if(stream&&typeof stream.println==="function"){
-var ls=msg.split("\n");
-for(var li=0;li<ls.length;li++){stream.println(ls[li]);}}
+if(stream){
+// By its descriptor: a bare println is the one without an argument, and a class of a mod has none.
+var ls=msg.replace(/\n$/,"").split("\n");
+for(var li=0;li<ls.length;li++){rt.invokeVirtual(stream,"println","(Ljava/lang/Object;)V",[ls[li]]);}}
 else{console.error("[jvm] "+msg);}};
 _R(_JL+"Throwable",{interfaces:[_JI+"Serializable"],methods:throwableMethods});
 /*thr-generic-bare-v2*/for(var tgk in throwableMethods){if(tgk.indexOf("<init>")===0&&typeof throwableMethods[tgk]==="function")throwableMethods[tgk]._thrGeneric=true;}
@@ -6626,7 +6636,7 @@ if(!p||p==="."){return null;}
 var ri=p.lastIndexOf("/");
 return ri<=0?null:makeRelPathObj(p.slice(0,ri));}
 if(p.length>2&&p.slice(-2)==="/."){return makePathObj(p.slice(0,-2));}
-if(p==="/"||p===""){return null;}
+if(p==="/"||p===""){return this._gameDir?makePathObj("/"):null;}
 var i=p.lastIndexOf("/");
 if(i<0){return null;}
 return makePathObj(i===0?"/":p.slice(0,i));};
@@ -6678,7 +6688,11 @@ if(b===a){return makeRelPathObj("");}
 if(b.indexOf(a==="/"?"/":(a+"/"))===0){
 var rel=b.slice(a==="/"?1:a.length+1);
 return makeRelPathObj(rel);}
-return makeRelPathObj(b);};
+if(!this._relative!==(b.charAt(0)==="/")){return makeRelPathObj(b);}
+// Up to what both have in common, then down again.
+var as=a.split("/").filter(Boolean),bs=b.split("/").filter(Boolean),c=0;
+while(c<as.length&&c<bs.length&&as[c]===bs[c]){c++;}
+return makeRelPathObj(as.slice(c).map(function(){return "..";}).concat(bs.slice(c)).join("/"));};
 pathMethods.toUri=function(){var u="file://"+VFS.normalize(this._path||"/");return _O("java/net/URI",{_str:u,_uri:u});};
 pathMethods.compareTo=function(o){
 var a=this._path||"",b=(o&&o._path!==undefined)?String(o._path):toJsStr(o);
@@ -6713,6 +6727,7 @@ pathMethods[n]=function(o){
 if(pathIs(o)&&o._zfs!==this._zfs&&(n==="resolve"||n==="resolveSibling"||n==="relativize")){throw rt.makeException(_JN+"file/ProviderMismatchException",null);}
 var r=f.apply(this,arguments);
 if(this._zfs&&r&&r!==this&&r!==o){r._zfs=this._zfs;}
+if(this._gameDir&&r&&(n==="toAbsolutePath"||n==="normalize"||n==="toRealPath")){r._gameDir=true;}
 return r;};});
 ["iterator","spliterator"].forEach(function(n){
 var f=pathMethods[n];
@@ -7702,6 +7717,1103 @@ function installOpus(ctx){
 		}
 	}});
 }
+// SQLite for mods. sqlite-jdbc ships the library as native code; this is the same database for its JNI calls: the SQL that
+// mods use, on tables held in memory, read from and written to files in SQLite's own format. No views, triggers, virtual
+// tables, tables without a rowid, or foreign key checks: those statements fail as errors, they are not skipped.
+const SqliteDb = (() => {
+	const ERROR = 1, BUSY = 5, READONLY = 8, CORRUPT = 11, CANTOPEN = 14, CONSTRAINT = 19, CHECK = 275, NOTNULL = 1299, PRIMARYKEY = 1555, UNIQUE = 2067, ROWID = 2579, MISMATCH = 20, NOTADB = 26;
+	class SqlError extends Error { constructor(message, code = ERROR) { super(message); this.code = code; } }
+	const fail = (m, c) => { throw new SqlError(m, c); };
+	const utf8 = new TextEncoder(), text = new TextDecoder("utf-8");
+	const isBlob = v => typeof v === "object" && v !== null;
+	const isNum = v => typeof v === "bigint" || typeof v === "number";
+	const I64 = v => { const w = BigInt.asIntN(64, v); return w === v ? v : Number(v); };
+	const rank = v => v === null ? 0 : isNum(v) ? 1 : typeof v === "string" ? 2 : 3;
+	const cmpBytes = (a, b) => { const n = Math.min(a.length, b.length); for (let i = 0; i < n; i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; };
+	// Strings compare by their UTF-8 bytes, which is the order of their code points.
+	const cmpText = (a, b) => {
+		const n = Math.min(a.length, b.length);
+		for (let i = 0; i < n; i++) {
+			let x = a.charCodeAt(i), y = b.charCodeAt(i);
+			if (x !== y) { if (x >= 0xd800 && y >= 0xd800) { x = x < 0xe000 ? x + 0x2000 : x - 0x800; y = y < 0xe000 ? y + 0x2000 : y - 0x800; } return x - y; }
+		}
+		return a.length - b.length;
+	};
+	const compare = (a, b) => {
+		const x = rank(a), y = rank(b);
+		if (x !== y) return x - y;
+		return x === 0 ? 0 : x === 1 ? (a < b ? -1 : a > b ? 1 : 0) : x === 2 ? cmpText(a, b) : cmpBytes(a, b);
+	};
+	const keyOf = list => { let s = ""; for (const v of list) { if (v === null) return null; s += isNum(v) ? "n" + (typeof v === "number" && Number.isInteger(v) ? BigInt(v) : v) + "|" : typeof v === "string" ? "t" + v.length + ":" + v : "b" + v.length + ":" + Array.from(v).join(","); } return s; };
+	const realText = v => {
+		if (Number.isNaN(v)) return null;
+		if (!Number.isFinite(v)) return v > 0 ? "Inf" : "-Inf";
+		let s = String(Number(v.toPrecision(15)));
+		if (s.includes("e")) { const [m, e] = s.split("e"); return (m.includes(".") ? m : m + ".0") + "e" + e[0] + e.slice(1).padStart(2, "0"); }
+		if (!s.includes(".")) s = s.replace(/^-?\d{16,}$/, d => { const p = Number(d).toExponential().split("e"); return (p[0].includes(".") ? p[0] : p[0] + ".0") + "e" + p[1]; });
+		return /[.e]/.test(s) ? s : s + ".0";
+	};
+	const toText = v => v === null ? null : typeof v === "string" ? v : typeof v === "bigint" ? String(v) : typeof v === "number" ? realText(v) : text.decode(v);
+	const NUMERIC = /^[ \t\n\f\r]*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?/;
+	const parseNum = s => /^[ \t\n\f\r]*[+-]?\d+$/.test(s) ? I64(BigInt(s.trim().replace(/^\+/, ""))) : Number(s);
+	// As arithmetic sees a value: the number at its start, or 0.
+	const toNum = v => { if (v === null || isNum(v)) return v; const m = NUMERIC.exec(toText(v)); return m ? parseNum(m[0]) : 0n; };
+	const toInt = v => { v = toNum(v); if (v === null || typeof v === "bigint") return v; return v >= 9223372036854775807 ? 9223372036854775807n : v <= -9223372036854775808 ? -9223372036854775808n : Number.isNaN(v) ? 0n : BigInt(Math.trunc(v)); };
+	const affinityOf = t => { t = (t || "").toUpperCase(); return t.includes("INT") ? "I" : /CHAR|CLOB|TEXT/.test(t) ? "T" : t === "" || t.includes("BLOB") ? "B" : /REAL|FLOA|DOUB/.test(t) ? "R" : "N"; };
+	const affine = (v, a) => {
+		if (v === null || a === "B" || a === undefined || isBlob(v)) return v;
+		if (a === "T") return isNum(v) ? toText(v) : v;
+		if (typeof v === "string") { const m = NUMERIC.exec(v); if (!m || m[0].length !== v.trimEnd().length) return v; v = parseNum(v); }
+		if (a === "R") return Number(v);
+		return typeof v === "number" && Number.isInteger(v) && Math.abs(v) < 9223372036854775807 ? BigInt(v) : v;
+	};
+	const truth = v => { v = toNum(v); return v === null ? null : v != 0; };
+	const bool = b => b === null ? null : b ? 1n : 0n;
+
+	// ---- the language
+	const TOKEN = /\s+|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|([xX]'[0-9a-fA-F]*')|('(?:[^']|'')*')|("(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\])|(0[xX][0-9a-fA-F]+|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)|([A-Za-z_\u0080-\uffff][\w$\u0080-\uffff]*)|(\?\d*|[:@$][\w$]+)|(\|\||<<|>>|<=|>=|<>|!=|==|[-+*\/%&|<>=~(),.;])/y;
+	const tokenize = sql => {
+		const out = []; TOKEN.lastIndex = 0;
+		while (TOKEN.lastIndex < sql.length) {
+			const at = TOKEN.lastIndex, m = TOKEN.exec(sql);
+			if (!m) fail(sql[at] === "'" || sql[at] === '"' ? `unrecognized token: "${sql.slice(at)}"` : `unrecognized token: "${sql[at]}"`);
+			const [s, x, str, q, num, word, par, op] = m, t = x ? "blob" : str ? "str" : q ? "id" : num ? "num" : word ? "word" : par ? "par" : op ? "op" : "";
+			if (t) out.push({t, s, at, end: TOKEN.lastIndex, u: t === "word" ? s.toUpperCase() : t === "op" ? s : "", v: q ? (s[0] === "[" ? s.slice(1, -1) : s.slice(1, -1).split(s[0] + s[0]).join(s[0])) : str ? s.slice(1, -1).split("''").join("'") : s});
+		}
+		return out;
+	};
+	const AGG = new Set(["COUNT", "SUM", "TOTAL", "AVG", "MIN", "MAX", "GROUP_CONCAT"]);
+	const RESERVED = new Set("SELECT FROM WHERE GROUP ORDER BY HAVING LIMIT OFFSET UNION ALL AND OR NOT IN IS NULL LIKE GLOB BETWEEN CASE WHEN THEN ELSE END JOIN LEFT INNER CROSS NATURAL ON USING AS SET VALUES INTO INSERT UPDATE DELETE CREATE TABLE INDEX DROP ALTER EXISTS DISTINCT COLLATE ISNULL NOTNULL ESCAPE EXCEPT INTERSECT RETURNING CONSTRAINT PRIMARY UNIQUE CHECK DEFAULT REFERENCES FOREIGN".split(" "));
+	class Parser {
+		constructor(sql) { this.sql = sql; this.toks = tokenize(sql); this.i = 0; this.params = 0; this.names = new Map(); }
+		get tok() { return this.toks[this.i]; }
+		is(...u) { return u.every((x, k) => this.toks[this.i + k]?.u === x); }
+		take(...u) { if (!this.is(...u)) return false; this.i += u.length; return true; }
+		bad() { const t = this.tok; fail(t ? `near "${t.s}": syntax error` : "incomplete input"); }
+		need(...u) { if (!this.take(...u)) this.bad(); }
+		name() { const t = this.tok; if (!t || t.t !== "id" && t.t !== "str" && (t.t !== "word" || RESERVED.has(t.u))) this.bad(); this.i++; return t.v; }
+		/** A table's name; "main." in front says nothing. */
+		table() { let n = this.name(); if (this.take(".")) { if (n.toLowerCase() !== "main") fail(`unknown database ${n}`); n = this.name(); } return n; }
+		list(f) { const out = [f()]; while (this.take(",")) out.push(f()); return out; }
+		names1() { this.need("("); const l = this.list(() => this.name()); this.need(")"); return l; }
+		expr() { let a = this.and(); while (this.take("OR")) { const b = this.and(); a = {k: "or", a, b}; } return a; }
+		and() { let a = this.not(); while (this.take("AND")) { const b = this.not(); a = {k: "and", a, b}; } return a; }
+		not() { return this.is("NOT") && !this.is("NOT", "EXISTS") && this.take("NOT") ? {k: "not", a: this.not()} : this.equal(); }
+		equal() {
+			let a = this.order();
+			for (;;) {
+				const t = this.tok;
+				if (!t) return a;
+				if (["=", "==", "<>", "!="].includes(t.u)) { this.i++; a = {k: "cmp", op: t.u === "=" || t.u === "==" ? "=" : "<>", a, b: this.order()}; continue; }
+				if (this.take("ISNULL") || this.take("NOT", "NULL") && (a = {k: "isnot", a, b: {k: "lit", v: null}})) { if (a.k !== "isnot") a = {k: "is", a, b: {k: "lit", v: null}}; continue; }
+				if (this.take("NOTNULL")) { a = {k: "isnot", a, b: {k: "lit", v: null}}; continue; }
+				if (this.take("IS")) { const no = this.take("NOT"); if (this.take("DISTINCT")) fail('near "DISTINCT": syntax error'); a = {k: no ? "isnot" : "is", a, b: this.order()}; continue; }
+				const not = this.is("NOT") && ["IN", "LIKE", "GLOB", "BETWEEN"].includes(this.toks[this.i + 1]?.u) && this.take("NOT");
+				let e = null;
+				if (this.take("IN")) {
+					this.need("(");
+					if (this.is("SELECT")) e = {k: "insel", a, sel: this.select()}; else e = {k: "in", a, list: this.is(")") ? [] : this.list(() => this.expr())};
+					this.need(")");
+				} else if (this.is("LIKE") || this.is("GLOB")) { const op = this.toks[this.i++].u, b = this.order(); e = {k: "like", op, a, b, esc: this.take("ESCAPE") ? this.order() : null}; }
+				else if (this.take("BETWEEN")) { const lo = this.order(); this.need("AND"); e = {k: "between", a, lo, hi: this.order()}; }
+				if (!e) return a;
+				a = not ? {k: "not", a: e} : e;
+			}
+		}
+		chain(ops, next, k) { let a = next.call(this); while (this.tok && ops.includes(this.tok.u)) { const op = this.toks[this.i++].u; a = {k, op, a, b: next.call(this)}; } return a; }
+		order() { return this.chain(["<", "<=", ">", ">="], this.bits, "cmp"); }
+		bits() { return this.chain(["&", "|", "<<", ">>"], this.sum, "math"); }
+		sum() { return this.chain(["+", "-"], this.mul, "math"); }
+		mul() { return this.chain(["*", "/", "%"], this.cat, "math"); }
+		cat() { return this.chain(["||"], this.unary, "cat"); }
+		unary() {
+			if (this.take("-")) { const a = this.unary(); return a.k === "lit" && isNum(a.v) ? {k: "lit", v: -a.v} : {k: "neg", a}; }
+			if (this.take("+")) return {k: "plus", a: this.unary()};
+			if (this.take("~")) return {k: "inv", a: this.unary()};
+			let a = this.primary();
+			while (this.take("COLLATE")) { const c = this.name().toUpperCase(); if (c !== "BINARY") fail(`no such collation sequence: ${c}`); a = {k: "plus", a}; }
+			return a;
+		}
+		primary() {
+			const t = this.tok; if (!t) this.bad();
+			if (t.t === "num") { this.i++; return {k: "lit", v: /^0x/i.test(t.s) ? BigInt.asIntN(64, BigInt(t.s)) : parseNum(t.s)}; }
+			if (t.t === "str") { this.i++; return {k: "lit", v: t.v}; }
+			if (t.t === "blob") { this.i++; if (t.s.length % 2 === 0) fail(`unrecognized token: "${t.s}"`); return {k: "lit", v: Uint8Array.from(t.s.slice(2, -1).match(/../g) || [], h => parseInt(h, 16))}; }
+			if (t.t === "par") {
+				this.i++; let n;
+				if (t.s === "?") n = ++this.params; else if (t.s[0] === "?") n = Number(t.s.slice(1)); else { n = this.names.get(t.s); if (!n) this.names.set(t.s, n = this.params + 1); }
+				this.params = Math.max(this.params, n); return {k: "par", n: n - 1};
+			}
+			if (this.take("(")) { if (this.is("SELECT")) { const sel = this.select(); this.need(")"); return {k: "scalar", sel}; } const a = this.expr(); this.need(")"); return a.k === "col" ? {...a} : a; }
+			if (this.take("NULL")) return {k: "lit", v: null};
+			if (this.is("TRUE") || this.is("FALSE")) { this.i++; return {k: "lit", v: t.u === "TRUE" ? 1n : 0n}; }
+			if (["CURRENT_TIMESTAMP", "CURRENT_DATE", "CURRENT_TIME"].includes(t.u)) { this.i++; return {k: "now", u: t.u}; }
+			if (this.take("NOT")) { const a = this.primary(); return {k: "not", a}; }
+			if (this.take("EXISTS")) { this.need("("); const sel = this.select(); this.need(")"); return {k: "exists", sel}; }
+			if (this.take("CAST")) { this.need("("); const a = this.expr(); this.need("AS"); let ty = ""; while (this.tok && !this.is(")")) ty += " " + this.toks[this.i++].s; this.need(")"); return {k: "cast", a, aff: affinityOf(ty)}; }
+			if (this.take("CASE")) {
+				const base = this.is("WHEN") ? null : this.expr(), whens = [];
+				while (this.take("WHEN")) { const w = this.expr(); this.need("THEN"); whens.push([w, this.expr()]); }
+				const other = this.take("ELSE") ? this.expr() : null; this.need("END"); return {k: "case", base, whens, other};
+			}
+			if (t.t === "word" && this.toks[this.i + 1]?.u === "(") {
+				this.i += 2; const f = t.u; let star = false, distinct = false, args = [];
+				if (this.take("*")) star = true; else if (!this.is(")")) { distinct = this.take("DISTINCT"); args = this.list(() => this.expr()); }
+				this.need(")"); if (this.is("OVER") || this.is("FILTER")) this.bad();
+				return {k: AGG.has(f) && !((f === "MIN" || f === "MAX") && args.length > 1) ? "agg" : "fn", f, name: t.s, args, star, distinct};
+			}
+			const n = this.name(); return this.take(".") ? {k: "col", table: n, name: this.name()} : {k: "col", name: n, quoted: t.t === "id" && t.s[0] === '"'};
+		}
+		select() {
+			const first = this.core(), rest = [];
+			for (;;) { const op = this.take("UNION", "ALL") ? "ALL" : this.take("UNION") ? "UNION" : this.take("EXCEPT") ? "EXCEPT" : this.take("INTERSECT") ? "INTERSECT" : null; if (!op) break; rest.push([op, this.core()]); }
+			const s = {k: "select", first, rest, order: [], limit: null, offset: null};
+			if (this.take("ORDER")) { this.need("BY"); s.order = this.list(() => { const e = this.expr(), desc = this.take("DESC"); if (!desc) this.take("ASC"); let nulls = null; if (this.take("NULLS")) nulls = this.take("FIRST") ? "F" : (this.need("LAST"), "L"); return {e, desc, nulls}; }); }
+			if (this.take("LIMIT")) { s.limit = this.expr(); if (this.take("OFFSET")) s.offset = this.expr(); else if (this.take(",")) { s.offset = s.limit; s.limit = this.expr(); } }
+			return s;
+		}
+		core() {
+			if (this.take("VALUES")) return {values: this.list(() => { this.need("("); const l = this.list(() => this.expr()); this.need(")"); return l; })};
+			this.need("SELECT"); const c = {distinct: this.take("DISTINCT"), cols: null, from: [], where: null, group: null, having: null}; if (!c.distinct) this.take("ALL");
+			c.cols = this.list(() => {
+				if (this.take("*")) return {star: true};
+				if (this.toks[this.i + 1]?.u === "." && this.toks[this.i + 2]?.u === "*") { const table = this.name(); this.i += 2; return {star: true, table}; }
+				const from = this.tok?.at, e = this.expr(), end = this.toks[this.i - 1].end; let as = null;
+				if (this.take("AS")) as = this.name(); else if (this.tok && (this.tok.t === "id" || this.tok.t === "str" || this.tok.t === "word" && !RESERVED.has(this.tok.u))) as = this.name();
+				return {e, as, src: this.sql.slice(from, end)};
+			});
+			if (this.take("FROM")) {
+				const source = join => {
+					const s = {join, on: null, using: null};
+					if (this.take("(")) { s.sel = this.select(); this.need(")"); } else s.table = this.table();
+					if (this.take("AS")) s.as = this.name(); else if (this.tok && (this.tok.t === "id" || this.tok.t === "word" && !RESERVED.has(this.tok.u) && this.tok.u !== "INDEXED")) s.as = this.name();
+					if (this.take("NOT", "INDEXED")) ; else if (this.take("INDEXED")) { this.need("BY"); this.name(); }
+					if (join) { if (this.take("ON")) s.on = this.expr(); else if (this.take("USING")) s.using = this.names1(); }
+					c.from.push(s);
+				};
+				source(null);
+				for (;;) {
+					if (this.take(",") || this.take("JOIN") || this.take("INNER", "JOIN") || this.take("CROSS", "JOIN")) source("inner");
+					else if (this.take("LEFT", "JOIN") || this.take("LEFT", "OUTER", "JOIN")) source("left"); else break;
+				}
+			}
+			if (this.take("WHERE")) c.where = this.expr();
+			if (this.take("GROUP")) { this.need("BY"); c.group = this.list(() => this.expr()); }
+			if (this.take("HAVING")) c.having = this.expr();
+			return c;
+		}
+		conflict() { if (!this.take("OR")) return "ABORT"; const t = this.tok?.u; if (!["ABORT", "FAIL", "IGNORE", "REPLACE", "ROLLBACK"].includes(t)) this.bad(); this.i++; return t; }
+		sets() { return this.list(() => { const c = this.name(); this.need("="); return [c, this.expr()]; }); }
+		statement() {
+			const t = this.tok, start = t.at; let s, named = null;
+			if (this.is("SELECT") || this.is("VALUES")) s = this.select();
+			else if (this.is("INSERT") || this.is("REPLACE")) {
+				s = {k: "insert", or: this.take("REPLACE") ? "REPLACE" : (this.i++, this.conflict())}; this.need("INTO"); s.table = this.table(); s.as = this.take("AS") ? this.name() : null; s.cols = this.is("(") ? this.names1() : null;
+				if (this.take("DEFAULT", "VALUES")) s.sel = null; else s.sel = this.select(); s.up = [];
+				while (this.take("ON")) { this.need("CONFLICT"); const u = {cols: null, sets: null, where: null}; if (this.is("(")) u.cols = this.names1(); if (this.take("WHERE")) this.expr(); this.need("DO"); if (!this.take("NOTHING")) { this.need("UPDATE"); this.need("SET"); u.sets = this.sets(); if (this.take("WHERE")) u.where = this.expr(); } s.up.push(u); }
+			} else if (this.take("UPDATE")) { s = {k: "update", or: this.conflict(), table: this.table()}; s.as = this.take("AS") ? this.name() : null; this.need("SET"); s.sets = this.sets(); s.where = this.take("WHERE") ? this.expr() : null; }
+			else if (this.take("DELETE")) { this.need("FROM"); s = {k: "delete", table: this.table()}; s.as = this.take("AS") ? this.name() : null; s.where = this.take("WHERE") ? this.expr() : null; }
+			else if (this.take("CREATE")) {
+				const temp = this.take("TEMP") || this.take("TEMPORARY");
+				if (this.take("TABLE")) { const ine = this.take("IF", "NOT", "EXISTS"); named = ["TABLE ", this.tok?.at]; const table = this.table(); if (this.take("AS")) s = {k: "createas", table, ine, temp, sel: this.select()}; else s = {...this.columns(), k: "create", table, ine, temp}; }
+				else { const unique = this.take("UNIQUE"); this.need("INDEX"); const ine = this.take("IF", "NOT", "EXISTS"); named = [(unique ? "UNIQUE " : "") + "INDEX ", this.tok?.at]; const name = this.table(); this.need("ON"); const table = this.name(); this.need("("); const cols = this.list(() => { const e = this.expr(), desc = this.take("DESC"); if (!desc) this.take("ASC"); return {e, desc}; }); this.need(")"); s = {k: "index", name, table, unique, ine, cols, where: this.take("WHERE") ? this.expr() : null}; }
+			} else if (this.take("DROP")) { const what = this.take("TABLE") ? "table" : (this.need("INDEX"), "index"); s = {k: "drop", what, ie: this.take("IF", "EXISTS"), name: this.table()}; }
+			else if (this.take("ALTER")) {
+				this.need("TABLE"); s = {k: "alter", table: this.table()};
+				if (this.take("RENAME", "TO")) s.to = this.name();
+				else if (this.take("RENAME")) { this.take("COLUMN"); s.col = this.name(); this.need("TO"); s.colTo = this.name(); }
+				else if (this.take("ADD")) { this.take("COLUMN"); const at = this.tok?.at; s.add = this.column(); s.addSql = this.sql.slice(at, this.toks[this.i - 1].end); }
+				else { this.need("DROP"); this.take("COLUMN"); s.dropCol = this.name(); }
+			} else if (this.take("PRAGMA")) {
+				let n = this.name(); if (this.take(".")) n = this.name(); s = {k: "pragma", name: n.toLowerCase(), arg: null};
+				const eq = this.take("="), par = !eq && this.take("(");
+				if (eq || par) { const sign = this.take("-") ? "-" : ""; const v = this.tok; if (!v) this.bad(); this.i++; s.arg = sign + v.v; if (par) this.need(")"); }
+			} else if (this.take("BEGIN")) { this.take("DEFERRED") || this.take("IMMEDIATE") || this.take("EXCLUSIVE"); this.take("TRANSACTION"); s = {k: "begin"}; }
+			else if (this.take("COMMIT") || this.take("END")) { this.take("TRANSACTION"); s = {k: "commit"}; }
+			else if (this.take("ROLLBACK")) { this.take("TRANSACTION"); s = {k: "rollback", to: this.take("TO") ? (this.take("SAVEPOINT"), this.name()) : null}; }
+			else if (this.take("SAVEPOINT")) s = {k: "savepoint", name: this.name()};
+			else if (this.take("RELEASE")) { this.take("SAVEPOINT"); s = {k: "release", name: this.name()}; }
+			else if (this.take("VACUUM") || this.take("ANALYZE") || this.take("REINDEX")) { while (this.tok && !this.is(";")) this.i++; s = {k: "noop"}; }
+			else this.bad();
+			if (this.tok && !this.is(";")) this.bad();
+			s.sql = named ? "CREATE " + named[0] + this.sql.slice(named[1], this.toks[this.i - 1].end) : this.sql.slice(start, this.toks[this.i - 1].end); s.params = this.params; this.take(";"); return s;
+		}
+		/** The next statement, or null at the end. */
+		next() { while (this.take(";")); this.params = 0; this.names = new Map(); return this.tok ? this.statement() : null; }
+		column() {
+			const c = {name: this.name(), type: "", notNull: false, dflt: null, dfltSql: null, pk: false, auto: false, unique: false, desc: false, checks: []}, ty = [];
+			while (this.tok && (this.tok.t === "word" && !["CONSTRAINT", "PRIMARY", "NOT", "NULL", "UNIQUE", "CHECK", "DEFAULT", "COLLATE", "REFERENCES", "GENERATED", "AS"].includes(this.tok.u) || this.tok.t === "id")) ty.push(this.toks[this.i++].v);
+			c.type = ty.join(" "); if (ty.length && this.take("(")) { const at = this.i; while (this.tok && !this.is(")")) this.i++; c.type += "(" + this.toks.slice(at, this.i).map(t => t.s).join("") + ")"; this.need(")"); }
+			for (;;) {
+				if (this.take("CONSTRAINT")) this.name();
+				if (this.take("PRIMARY", "KEY")) { c.pk = true; c.desc = this.take("DESC"); if (!c.desc) this.take("ASC"); this.onConflict(); c.auto = this.take("AUTOINCREMENT"); }
+				else if (this.take("NOT", "NULL")) { c.notNull = true; this.onConflict(); } else if (this.take("NULL")) ;
+				else if (this.take("UNIQUE")) { c.unique = true; this.onConflict(); }
+				else if (this.take("CHECK")) { this.need("("); c.checks.push(this.expr()); this.need(")"); }
+				else if (this.take("DEFAULT")) { const at = this.tok?.at; if (this.take("(")) { c.dflt = this.expr(); this.need(")"); } else { c.dflt = this.unary(); if (c.dflt.k === "col") c.dflt = {k: "lit", v: c.dflt.name}; } c.dfltSql = this.sql.slice(at, this.toks[this.i - 1].end).replace(/^\((.*)\)$/s, "$1"); }
+				else if (this.take("COLLATE")) { if (this.name().toUpperCase() !== "BINARY") fail("only the BINARY collation is available"); }
+				else if (this.take("REFERENCES")) this.references(); else return c;
+			}
+		}
+		onConflict() { if (this.take("ON", "CONFLICT")) this.i++; }
+		references() { this.name(); if (this.is("(")) this.names1(); while (this.tok && !this.is(",") && !this.is(")") && !this.is("NOT", "NULL") && !this.is("UNIQUE") && !this.is("DEFAULT")) this.i++; }
+		columns() {
+			this.need("("); const cols = [], pk = [], uniques = [], checks = []; let auto = false, colEnd = 0;
+			do {
+				if (this.take("CONSTRAINT")) this.name();
+				if (this.take("PRIMARY", "KEY")) { this.need("("); pk.push(...this.list(() => { const n = this.name(); if (!this.take("DESC")) this.take("ASC"); if (this.take("AUTOINCREMENT")) auto = true; return n; })); this.need(")"); this.onConflict(); uniques.push(pk); }
+				else if (this.take("UNIQUE")) { uniques.push(this.names1()); this.onConflict(); }
+				else if (this.take("CHECK")) { this.need("("); checks.push(this.expr()); this.need(")"); }
+				else if (this.take("FOREIGN", "KEY")) { this.names1(); this.need("REFERENCES"); this.references(); }
+				else { const c = this.column(); cols.push(c); colEnd = this.toks[this.i - 1].end; if (c.pk) { if (pk.length) fail(`table has more than one primary key`); pk.push(c.name); uniques.push(pk); } if (c.unique) uniques.push([c.name]); if (c.auto) auto = true; checks.push(...c.checks); }
+			} while (this.take(","));
+			this.need(")"); if (this.take("WITHOUT")) fail("tables WITHOUT ROWID are not available"); if (this.take("STRICT")) fail("STRICT tables are not available");
+			return {cols, pk, uniques, checks, auto, colEnd};
+		}
+	}
+
+	// ---- expressions as functions of an environment {row, params, db, conn, out, agg}
+	const pad = (n, w = 2) => String(n).padStart(w, "0");
+	const stamp = d => ({date: `${pad(d.getUTCFullYear(), 4)}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`, time: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`});
+	const when = (v, mods) => {
+		let d;
+		if (v === undefined || v === "now") d = new Date();
+		else if (isNum(v)) d = mods.includes("unixepoch") ? new Date(Number(v) * 1000) : new Date((Number(v) - 2440587.5) * 864e5);
+		else { const m = /^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d)(?::(\d\d(?:\.\d+)?))?)?Z?$/.exec(toText(v) || ""); if (!m) return null; d = new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), 0) + Math.round((m[6] || 0) * 1000)); }
+		for (const x of mods) {
+			if (x === "unixepoch" || x === "utc" || x === "localtime") continue;
+			const m = /^([+-]?\d+(?:\.\d+)?) (second|minute|hour|day|month|year)s?$/.exec(x); if (!m) return null;
+			const n = Number(m[1]), ms = {second: 1e3, minute: 6e4, hour: 36e5, day: 864e5}[m[2]];
+			if (ms) d = new Date(d.getTime() + n * ms); else if (m[2] === "month") d.setUTCMonth(d.getUTCMonth() + n); else d.setUTCFullYear(d.getUTCFullYear() + n);
+		}
+		return Number.isNaN(d.getTime()) ? null : d;
+	};
+	const strings = f => (...a) => a.some(v => v === null) ? null : f(...a.map(toText));
+	const floats = f => (...a) => { if (a.some(v => v === null)) return null; const r = f(...a.map(v => Number(toNum(v)))); return Number.isNaN(r) ? null : r; };
+	const dated = f => (v, ...mods) => { const d = when(v, mods.map(toText)); return d && f(d); };
+	const FN = {
+		ABS: v => { v = toNum(v); return v === null ? null : v < 0 ? -v : v; },
+		POWER: floats(Math.pow), POW: floats(Math.pow), SQRT: floats(Math.sqrt), FLOOR: v => { v = toNum(v); return typeof v === "number" ? Math.floor(v) : v; }, CEIL: v => { v = toNum(v); return typeof v === "number" ? Math.ceil(v) : v; },
+		LENGTH: v => v === null ? null : isBlob(v) ? BigInt(v.length) : BigInt([...toText(v).split("\0")[0]].length),
+		LOWER: strings(s => s.replace(/[A-Z]+/g, x => x.toLowerCase())), UPPER: strings(s => s.replace(/[a-z]+/g, x => x.toUpperCase())),
+		COALESCE: (...a) => { for (const v of a) if (v !== null) return v; return null; }, IFNULL: (a, b) => a !== null ? a : b, NULLIF: (a, b) => compare(a, b) === 0 && a !== null ? null : a,
+		IIF: (c, a, b = null) => truth(c) ? a : b,
+		MAX: (...a) => a.includes(null) ? null : a.reduce((x, y) => compare(x, y) >= 0 ? x : y), MIN: (...a) => a.includes(null) ? null : a.reduce((x, y) => compare(x, y) <= 0 ? x : y),
+		ROUND: (v, n = 0n) => { v = toNum(v); if (v === null || n === null) return null; const p = Math.max(0, Math.min(30, Number(toInt(n)))), x = Number(v), r = Number(Math.abs(x).toPrecision(17)), s = Number(Math.round(Number(r + "e" + p)) + "e-" + p); return Number.isFinite(s) ? (x < 0 ? -s : s) : x; },
+		TYPEOF: v => v === null ? "null" : typeof v === "bigint" ? "integer" : typeof v === "number" ? "real" : typeof v === "string" ? "text" : "blob",
+		HEX: v => Array.from(v === null ? [] : isBlob(v) ? v : utf8.encode(toText(v)), x => x.toString(16).toUpperCase().padStart(2, "0")).join(""),
+		REPLACE: strings((s, a, b) => a === "" ? s : s.split(a).join(b)), INSTR: (a, b) => a === null || b === null ? null : BigInt([...toText(a).split(toText(b))[0]].length + 1) * (toText(a).includes(toText(b)) ? 1n : 0n),
+		TRIM: strings((s, c = " ") => { let i = 0, j = s.length; while (i < j && c.includes(s[i])) i++; while (j > i && c.includes(s[j - 1])) j--; return s.slice(i, j); }),
+		LTRIM: strings((s, c = " ") => { let i = 0; while (i < s.length && c.includes(s[i])) i++; return s.slice(i); }), RTRIM: strings((s, c = " ") => { let j = s.length; while (j > 0 && c.includes(s[j - 1])) j--; return s.slice(0, j); }),
+		SUBSTR: (v, from, len) => {
+			if (v === null || from === null || len === null) return null;
+			const s = isBlob(v) ? v : [...toText(v)]; let a = Number(toInt(from)), n = len === undefined ? Infinity : Number(toInt(len));
+			if (a < 0) { a = s.length + a; if (a < 0) { n += a; a = 0; } } else if (a > 0) a--; else if (n !== Infinity) n--;
+			let b = a + n; if (n < 0) { [a, b] = [a + n, a]; } const o = s.slice(Math.max(0, a), Math.max(0, b)); return isBlob(v) ? o : o.join("");
+		},
+		RANDOM: () => BigInt.asIntN(64, (BigInt(Math.floor(Math.random() * 4294967296)) << 32n) | BigInt(Math.floor(Math.random() * 4294967296))),
+		SQLITE_VERSION: () => "3.50.0", ZEROBLOB: n => new Uint8Array(Number(toInt(n))), QUOTE: v => v === null ? "NULL" : typeof v === "string" ? "'" + v.split("'").join("''") + "'" : isBlob(v) ? "X'" + FN.HEX(v) + "'" : toText(v), UNICODE: strings(s => s ? BigInt(s.codePointAt(0)) : null), CHAR: (...a) => String.fromCodePoint(...a.map(v => Number(toInt(v)))),
+		DATE: dated(d => stamp(d).date), TIME: dated(d => stamp(d).time), DATETIME: dated(d => stamp(d).date + " " + stamp(d).time), JULIANDAY: dated(d => d.getTime() / 864e5 + 2440587.5), UNIXEPOCH: dated(d => BigInt(Math.floor(d.getTime() / 1000))),
+		STRFTIME: (f, v, ...mods) => { const d = when(v, mods.map(toText)); return d && toText(f).replace(/%([a-zA-Z%])/g, (_, c) => ({Y: pad(d.getUTCFullYear(), 4), m: pad(d.getUTCMonth() + 1), d: pad(d.getUTCDate()), H: pad(d.getUTCHours()), M: pad(d.getUTCMinutes()), S: pad(d.getUTCSeconds()), s: String(Math.floor(d.getTime() / 1000)), f: pad(d.getUTCSeconds()) + "." + pad(d.getUTCMilliseconds(), 3), w: String(d.getUTCDay()), "%": "%"})[c] ?? fail("bad format")); }
+	};
+	FN.SUBSTRING = FN.SUBSTR; FN.CEILING = FN.CEIL;
+	const ARGS = {ABS: [1, 1], POWER: [2, 2], POW: [2, 2], LENGTH: [1, 1], LOWER: [1, 1], UPPER: [1, 1], IFNULL: [2, 2], NULLIF: [2, 2], COALESCE: [2, 99], ROUND: [1, 2], SUBSTR: [2, 3], REPLACE: [3, 3], INSTR: [2, 2], TYPEOF: [1, 1], HEX: [1, 1], TRIM: [1, 2], RANDOM: [0, 0]};
+	const arith = (op, a, b) => {
+		if (op === "&" || op === "|" || op === "<<" || op === ">>") {
+			a = toInt(a); b = toInt(b); if (a === null || b === null) return null;
+			if (op === "&") return a & b; if (op === "|") return a | b; if (op === ">>") b = -b;
+			return b >= 64n ? 0n : b >= 0n ? BigInt.asIntN(64, a << b) : b <= -64n ? (a < 0n ? -1n : 0n) : a >> -b;
+		}
+		a = toNum(a); b = toNum(b); if (a === null || b === null) return null;
+		if (op === "%") { const x = toInt(a), y = toInt(b); if (y === 0n) return null; return typeof a === "bigint" && typeof b === "bigint" ? x % y : Number(x % y); }
+		if (typeof a === "bigint" && typeof b === "bigint") return op === "+" ? I64(a + b) : op === "-" ? I64(a - b) : op === "*" ? I64(a * b) : b === 0n ? null : I64(a / b);
+		a = Number(a); b = Number(b); const r = op === "+" ? a + b : op === "-" ? a - b : op === "*" ? a * b : b === 0 ? NaN : a / b; return Number.isNaN(r) ? null : r;
+	};
+	const pattern = (p, op, esc) => {
+		let r = ""; const cs = [...p];
+		for (let i = 0; i < cs.length; i++) {
+			const c = cs[i], lit = x => x.replace(/[\\^$.*+?()[\]{}|\/-]/g, "\\$&");
+			if (esc && c === esc) r += lit(cs[++i] ?? ""); else if (op === "LIKE" ? c === "%" : c === "*") r += "[^]*"; else if (op === "LIKE" ? c === "_" : c === "?") r += "[^]";
+			else if (op === "GLOB" && c === "[") { const end = cs.indexOf("]", i + 2); if (end < 0) { r += "(?!)"; break; } let set = cs.slice(i + 1, end).join(""); i = end; const no = set[0] === "^"; if (no) set = set.slice(1); r += "[" + (no ? "^" : "") + set.replace(/[\\\]^]/g, "\\$&") + "]"; }
+			else r += op === "LIKE" && /[a-zA-Z]/.test(c) ? "[" + c.toLowerCase() + c.toUpperCase() + "]" : lit(c);
+		}
+		return new RegExp("^" + r + "$", "u");
+	};
+	/** scope: {sources:[{name, cols:[{name,aff}], at}], outer, alias(name), aggs, conn}; gives a function with .aff for a column's type. */
+	const compile = (e, scope) => {
+		const c = x => compile(x, scope), plain = f => f;
+		switch (e.k) {
+			case "lit": return plain(() => e.v);
+			case "par": return env => env.params[e.n] ?? null;
+			case "now": return () => { const s = stamp(new Date()); return e.u === "CURRENT_DATE" ? s.date : e.u === "CURRENT_TIME" ? s.time : s.date + " " + s.time; };
+			case "col": {
+				const want = e.name.toLowerCase(), tab = e.table?.toLowerCase(); let up = 0;
+				for (let s = scope; s; s = s.outer, up++) {
+					let hit = null;
+					for (const src of s.sources) {
+						if (tab !== undefined && src.name.toLowerCase() !== tab) continue;
+						let i = src.cols.findIndex(x => x.name.toLowerCase() === want);
+						if (i < 0 && src.rowid !== undefined && ["rowid", "oid", "_rowid_"].includes(want)) i = -2;
+						if (i === -1) continue;
+						if (hit) fail(`ambiguous column name: ${e.name}`);
+						hit = {at: i === -2 ? src.rowid : src.at + i, aff: i === -2 ? "I" : src.cols[i].aff};
+					}
+					if (hit) { const {at} = hit, f = up === 0 ? env => env.row[at] : up === 1 ? env => env.outer.row[at] : env => { let x = env; for (let n = up; n; n--) x = x.outer; return x.row[at]; }; f.aff = hit.aff; return f; }
+					const al = tab === undefined && s.alias && s.alias(want);
+					if (al && up === 0) { const f = compile(al, {...s, alias: null}); return f; }
+				}
+				if (e.quoted) return () => e.name;
+				return fail(`no such column: ${e.table ? e.table + "." : ""}${e.name}`);
+			}
+			case "and": { const a = c(e.a), b = c(e.b); return env => { const x = truth(a(env)); if (x === false) return 0n; const y = truth(b(env)); return y === false ? 0n : x === null || y === null ? null : 1n; }; }
+			case "or": { const a = c(e.a), b = c(e.b); return env => { const x = truth(a(env)); if (x === true) return 1n; const y = truth(b(env)); return y === true ? 1n : x === null || y === null ? null : 0n; }; }
+			case "not": { const a = c(e.a); return env => { const x = truth(a(env)); return x === null ? null : bool(!x); }; }
+			case "neg": { const a = c(e.a); return env => { const x = toNum(a(env)); return x === null ? null : typeof x === "bigint" ? I64(-x) : -x; }; }
+			case "inv": { const a = c(e.a); return env => { const x = toInt(a(env)); return x === null ? null : ~x; }; }
+			case "plus": { const a = c(e.a); return env => a(env); }
+			case "cast": { const a = c(e.a), t = e.aff, f = env => { const v = a(env); return v === null ? null : t === "T" ? toText(v) : t === "I" ? toInt(v) : t === "R" ? Number(toNum(v)) : t === "B" ? (isBlob(v) ? v : utf8.encode(toText(v))) : affine(toNum(v), "N"); }; f.aff = t; return f; }
+			case "cat": { const a = c(e.a), b = c(e.b); return env => { const x = toText(a(env)), y = toText(b(env)); return x === null || y === null ? null : x + y; }; }
+			case "math": { const a = c(e.a), b = c(e.b), {op} = e; return env => arith(op, a(env), b(env)); }
+			case "cmp": case "is": case "isnot": {
+				const [a, b] = paired(c(e.a), c(e.b)), op = e.op;
+				if (e.k === "is") return env => bool(compare(a(env), b(env)) === 0); if (e.k === "isnot") return env => bool(compare(a(env), b(env)) !== 0);
+				return env => { const x = a(env), y = b(env); if (x === null || y === null) return null; const d = compare(x, y); return bool(op === "=" ? d === 0 : op === "<>" ? d !== 0 : op === "<" ? d < 0 : op === "<=" ? d <= 0 : op === ">" ? d > 0 : d >= 0); };
+			}
+			case "between": return c({k: "and", a: {k: "cmp", op: ">=", a: e.a, b: e.lo}, b: {k: "cmp", op: "<=", a: e.a, b: e.hi}});
+			case "in": { const a = c(e.a), t = a.aff, list = e.list.map(x => { const f = c(x); return env => affine(f(env), t === "T" || t === "B" || !t ? t : "N"); }); return env => { const x = a(env); if (!list.length) return 0n; if (x === null) return null; let none = false; for (const f of list) { const y = f(env); if (y === null) none = true; else if (compare(x, y) === 0) return 1n; } return none ? null : 0n; }; }
+			case "insel": { const a = c(e.a), q = query(e.sel, scope.conn, scope); return env => { const x = a(env), rows = q.run(env); if (!rows.length) return 0n; if (x === null) return null; let none = false; for (const r of rows) { if (r[0] === null) none = true; else if (compare(x, affine(r[0], a.aff)) === 0) return 1n; } return none ? null : 0n; }; }
+			case "exists": { const q = query(e.sel, scope.conn, scope); return env => bool(q.run(env, 1).length > 0); }
+			case "scalar": { const q = query(e.sel, scope.conn, scope); if (q.cols.length !== 1) fail(`sub-select returns ${q.cols.length} columns - expected 1`); return env => { const r = q.run(env, 1); return r.length ? r[0][0] : null; }; }
+			case "like": { const a = c(e.a), b = c(e.b), esc = e.esc && c(e.esc); let was = null, re = null; return env => { const x = toText(a(env)), p = toText(b(env)); if (x === null || p === null) return null; if (p !== was) { re = pattern(p, e.op, esc && toText(esc(env))); was = p; } return bool(re.test(x)); }; }
+			case "case": {
+				const base = e.base && c(e.base), whens = e.whens.map(([w, t]) => [c(w), c(t)]), other = e.other && c(e.other);
+				return env => { const x = base && base(env); for (const [w, t] of whens) { const y = w(env); if (base ? x !== null && y !== null && compare(x, y) === 0 : truth(y)) return t(env); } return other ? other(env) : null; };
+			}
+			case "fn": {
+				const a = e.args.map(c), conn = scope.conn;
+				if (e.f === "LAST_INSERT_ROWID") return () => conn.lastRowid; if (e.f === "CHANGES") return () => BigInt(conn.changed); if (e.f === "TOTAL_CHANGES") return () => BigInt(conn.total);
+				const f = FN[e.f] || fail(`no such function: ${e.name}`), [lo, hi] = ARGS[e.f] || [0, 99]; if (e.star || a.length < lo || a.length > hi) fail(`wrong number of arguments to function ${e.name}()`);
+				return env => f(...a.map(x => x(env)));
+			}
+			case "agg": {
+				if (!scope.aggs) fail(`misuse of aggregate function ${e.name}()`); if (e.f !== "COUNT" && e.args.length < 1 || e.args.length > (e.f === "GROUP_CONCAT" ? 2 : 1)) fail(`wrong number of arguments to function ${e.name}()`);
+				const inner = {...scope, aggs: null}, a = e.args.map(x => compile(x, inner)), n = scope.aggs.push({f: e.f, a, distinct: e.distinct, all: e.star || !a.length}) - 1; return env => env.agg[n];
+			}
+		}
+		return fail("unknown expression " + e.k);
+	};
+	// The types of both sides decide how they are compared: "WHERE id = '0'" finds the number.
+	const paired = (a, b) => {
+		const num = t => t === "I" || t === "N" || t === "R", to = (f, t) => env => affine(f(env), t);
+		if (num(a.aff) && !num(b.aff)) return [a, to(b, "N")]; if (num(b.aff) && !num(a.aff)) return [to(a, "N"), b];
+		if (a.aff === "T" && b.aff === undefined) return [a, to(b, "T")]; if (b.aff === "T" && a.aff === undefined) return [to(a, "T"), b];
+		return [a, b];
+	};
+	const aggregate = (g, rows, env) => {
+		let vals = g.all ? null : [];
+		if (vals) { const seen = g.distinct && new Set(); for (const row of rows) { env.row = row; const v = g.a[0](env); if (v === null) continue; if (seen) { const k = keyOf([v]); if (seen.has(k)) continue; seen.add(k); } vals.push(v); } }
+		switch (g.f) {
+			case "COUNT": return BigInt(vals ? vals.length : rows.length);
+			case "MIN": return vals.length ? vals.reduce((x, y) => compare(x, y) <= 0 ? x : y) : null; case "MAX": return vals.length ? vals.reduce((x, y) => compare(x, y) >= 0 ? x : y) : null;
+			case "GROUP_CONCAT": { const sep = g.a[1] ? toText(g.a[1](env)) : ","; return vals.length ? vals.map(toText).join(sep) : null; }
+			case "TOTAL": return vals.reduce((x, y) => x + Number(toNum(y)), 0); case "AVG": return vals.length ? vals.reduce((x, y) => x + Number(toNum(y)), 0) / vals.length : null;
+		}
+		if (!vals.length) return null; let s = 0n, real = false;
+		for (const v of vals) { const n = toNum(v); if (!real && typeof n === "bigint" && typeof v === "bigint") s += n; else { if (!real) { s = Number(s); real = true; } s += Number(n); } }
+		return real ? s : BigInt.asIntN(64, s) === s ? s : fail("integer overflow");
+	};
+	const conjuncts = (e, out = []) => { if (e && e.k === "and") { conjuncts(e.a, out); conjuncts(e.b, out); } else if (e) out.push(e); return out; };
+	/** The rows of a table that can match, found through a unique key when the condition names all its columns. */
+	const planned = (t, name, where, scope) => {
+		const eq = new Map();
+		for (const w of conjuncts(where)) if (w.k === "cmp" && w.op === "=") for (const [x, y] of [[w.a, w.b], [w.b, w.a]]) if (x.k === "col" && (!x.table || x.table.toLowerCase() === name.toLowerCase()) && (y.k === "lit" || y.k === "par")) { const i = ["rowid", "oid", "_rowid_"].includes(x.name.toLowerCase()) && t.colAt(x.name) < 0 ? t.alias < 0 ? -1 : t.alias : t.colAt(x.name); if (i >= 0 || t.colAt(x.name) < 0 && /^_?(row|o)id_?$/i.test(x.name)) eq.set(i, compile(y, scope)); }
+		const key = (i, env) => affine(eq.get(i)(env), i < 0 ? "I" : t.cols[i].aff);
+		for (const i of [-1, t.alias]) if (eq.has(i) && (i >= 0 || i === -1)) return env => { const id = key(i, env), r = id === null ? undefined : t.rows.get(typeof id === "number" && Number.isInteger(id) ? BigInt(id) : id); return r ? [r] : []; };
+		for (const u of t.keys) if (u.cols && !u.where && u.cols.every(i => eq.has(i))) return env => { const k = keyOf(u.cols.map(i => key(i, env))), id = k === null ? undefined : u.map.get(k); return id === undefined ? [] : [t.rows.get(id)]; };
+		return () => t.scan();
+	};
+	/** A SELECT made ready: {cols:[{name,table,type}], run(env, max) -> rows}. */
+	const query = (s, conn, outer = null) => {
+		const cores = [s.first, ...s.rest.map(r => r[1])].map((c, i) => core(c, conn, outer, s.rest.length ? [] : s.order));
+		const {cols} = cores[0]; for (const c of cores) if (c.cols.length !== cols.length) fail("SELECTs to the left and right of " + (s.rest[0][0] === "ALL" ? "UNION ALL" : s.rest[0][0]) + " do not have the same number of result columns");
+		const none = {sources: [], outer, conn}, limit = s.limit && compile(s.limit, none), offset = s.offset && compile(s.offset, none);
+		const late = s.rest.length ? s.order.map(o => { let i = o.e.k === "lit" ? Number(o.e.v) - 1 : cols.findIndex(c => o.e.k === "col" && c.name.toLowerCase() === o.e.name.toLowerCase()); if (!(i >= 0 && i < cols.length)) fail("1st ORDER BY term does not match any column in the result set"); return i; }) : null;
+		return {cols, run(env, max = Infinity) {
+			let n = limit ? Number(toInt(limit(env)) ?? 0n) : -1; const skip = offset ? Math.max(0, Number(toInt(offset(env)))) : 0; if (n < 0) n = Infinity; n = Math.min(n, max);
+			let rows = cores[0].run(env, s.rest.length || s.order.length ? Infinity : n + skip);
+			s.rest.forEach(([op], i) => {
+				const more = cores[i + 1].run(env, Infinity), id = r => r.map(v => v === null ? "0" : keyOf([v])).join(";");
+				if (op === "ALL") { rows = rows.concat(more); return; }
+				const right = new Set(more.map(id)), seen = new Set(); rows = (op === "UNION" ? rows.concat(more) : rows).filter(r => { const k = id(r); if (seen.has(k) || op === "EXCEPT" && right.has(k) || op === "INTERSECT" && !right.has(k)) return false; seen.add(k); return true; });
+				if (!s.order.length) rows.sort((a, b) => { for (let j = 0; j < a.length; j++) { const d = compare(a[j], b[j]); if (d) return d; } return 0; });
+			});
+			if (late && late.length) rows.sort((a, b) => { for (let j = 0; j < late.length; j++) { const d = compare(a[late[j]], b[late[j]]); if (d) return s.order[j].desc ? -d : d; } return 0; });
+			return skip || rows.length > n ? rows.slice(skip, skip + n) : rows;
+		}};
+	};
+	const core = (c, conn, outer, order) => {
+		if (c.values) { const sc = {sources: [], outer, conn}, rows = c.values.map(r => r.map(e => compile(e, sc))); if (rows.some(r => r.length !== rows[0].length)) fail("all VALUES must have the same number of terms"); return {cols: rows[0].map((_, i) => ({name: "column" + (i + 1)})), run: env => rows.map(r => r.map(f => f({...env, row: [], outer: env})))}; }
+		const sources = [], scope = {sources, outer, conn, aggs: null}; let width = 0;
+		for (const f of c.from) {
+			let src;
+			if (f.sel) { const q = query(f.sel, conn, outer); src = {name: f.as || "", cols: q.cols.map(x => ({...x, aff: x.aff})), read: env => q.run(env.outer || {...env, row: []})}; src.size = q.cols.length; }
+			else { const t = conn.db.table(f.table) || fail(`no such table: ${f.table}`); src = {t, name: f.as || f.table, cols: t.cols.map(x => ({name: x.name, aff: x.aff, table: t.name, type: x.type})), size: t.cols.length + 1}; }
+			src.at = width; if (src.t) src.rowid = width + src.size - 1; width += src.size; src.join = f.join; src.on = f.on; src.using = f.using; sources.push(src);
+		}
+		const names = new Map(); for (const x of c.cols) if (x.as) names.set(x.as.toLowerCase(), x.e);
+		const withAlias = {...scope, alias: n => names.get(n)};
+		sources.forEach((src, i) => {
+			const seen = {sources: sources.slice(0, i + 1), outer, conn};
+			if (src.using) src.on = src.using.map(n => ({k: "cmp", op: "=", a: {k: "col", table: sources[i - 1].name, name: n}, b: {k: "col", table: src.name, name: n}})).reduce((a, b) => ({k: "and", a, b}));
+			if (src.on) src.test = compile(src.on, seen); if (src.t) src.read = i === 0 ? planned(src.t, src.name, c.where, {sources: [], outer, conn}) : () => src.t.scan();
+		});
+		const where = c.where && compile(c.where, withAlias), cols = [], aggs = [], sel = {...scope, aggs};
+		for (const x of c.cols) {
+			if (x.star) { if (!sources.length) fail("no tables specified"); let any = false; for (const src of sources) if (!x.table || src.name.toLowerCase() === x.table.toLowerCase()) { any = true; src.cols.forEach((k, i) => { const at = src.at + i; cols.push({name: k.name, table: k.table, type: k.type, aff: k.aff, f: env => env.row[at]}); }); } if (!any) fail(`no such table: ${x.table}`); continue; }
+			const f = compile(x.e, sel), src = x.e.k === "col" && sources.flatMap(y => y.cols).find(y => y.name.toLowerCase() === x.e.name.toLowerCase());
+			cols.push({name: x.as || (src ? src.name : x.src), table: src ? src.table : undefined, type: src ? src.type : undefined, aff: f.aff, f});
+		}
+		const sorts = order.map(o => { if (o.e.k === "lit" && typeof o.e.v === "bigint") { const k = cols[Number(o.e.v) - 1] || fail(`1st ORDER BY term out of range - should be between 1 and ${cols.length}`); return k.f; } const n = o.e.k === "col" && !o.e.table && cols.find(k => k.name.toLowerCase() === o.e.name.toLowerCase()); return n ? n.f : compile(o.e, {...withAlias, aggs}); });
+		const group = c.group && c.group.map(g => g.k === "lit" && typeof g.v === "bigint" ? cols[Number(g.v) - 1].f : compile(g, withAlias)), having = c.having && compile(c.having, {...withAlias, aggs});
+		const run = (up, max) => {
+			const env = {...up, row: null, outer: up, agg: null}; let rows = [];
+			const stop = sorts.length || group || aggs.length || c.distinct ? Infinity : max;
+			const walk = (i, row) => {
+				if (i === sources.length) { env.row = row; if (!where || truth(where(env))) rows.push(row); return rows.length < stop; }
+				const src = sources[i]; let any = false;
+				for (const r of src.read(env)) {
+					const next = sources.length === 1 ? r : row.concat(r); if (src.test) { env.row = next; if (!truth(src.test(env))) continue; }
+					any = true; if (!walk(i + 1, next)) return false;
+				}
+				return any || src.join !== "left" || walk(i + 1, row.concat(new Array(src.size).fill(null)));
+			};
+			if (stop > 0) walk(0, []);
+			let envs;
+			if (group || aggs.length) {
+				const sets = new Map(); if (group) for (const r of rows) { env.row = r; const k = group.map(g => { const v = g(env); return v === null ? "0" : keyOf([v]); }).join(";"), s = sets.get(k); if (s) s.push(r); else sets.set(k, [r]); } else sets.set("", rows);
+				let lists = [...sets.values()]; if (group) { const ks = new Map(lists.map(l => { env.row = l[0]; return [l, group.map(g => g(env))]; })); lists.sort((a, b) => { const x = ks.get(a), y = ks.get(b); for (let i = 0; i < x.length; i++) { const d = compare(x[i], y[i]); if (d) return d; } return 0; }); }
+				envs = lists.map(l => ({...env, row: l[0] || new Array(width).fill(null), agg: aggs.map(g => aggregate(g, l, env))})); if (having) envs = envs.filter(x => truth(having(x)));
+			} else envs = rows.map(r => ({...env, row: r}));
+			if (sorts.length) { const ks = envs.map(x => ({x, k: sorts.map(f => f(x))})); ks.sort((a, b) => { for (let i = 0; i < sorts.length; i++) { const p = a.k[i], q = b.k[i], o = order[i]; if (o.nulls && (p === null) !== (q === null)) return (p === null) === (o.nulls === "F") ? -1 : 1; const d = compare(p, q); if (d) return o.desc ? -d : d; } return 0; }); envs = ks.map(k => k.x); }
+			let out = envs.map(x => cols.map(k => k.f(x)));
+			if (c.distinct) { const seen = new Set(); out = out.filter(r => { const k = r.map(v => v === null ? "0" : keyOf([v])).join(";"); return !seen.has(k) && !!seen.add(k); }); }
+			return out;
+		};
+		return {cols, run};
+	};
+
+	// ---- tables. A row is its columns followed by its rowid.
+	class Table {
+		constructor(db, def, sql) {
+			this.db = db; this.name = def.table; this.sql = sql; this.temp = def.temp; this.rows = new Map(); this.last = 0n; this.sorted = true; this.auto = def.auto; this.seq = 0n; this.keys = []; this.pk = def.pk.map(n => n.toLowerCase());
+			this.cols = def.cols.map(c => ({...c, aff: affinityOf(c.type)}));
+			const seen = new Set(); for (const c of this.cols) { const n = c.name.toLowerCase(); if (seen.has(n)) fail(`duplicate column name: ${c.name}`); seen.add(n); }
+			const p = def.pk.length === 1 ? this.cols[this.colAt(def.pk[0])] : null; this.alias = p && p.type.toUpperCase() === "INTEGER" && !p.desc ? this.cols.indexOf(p) : -1; if (this.auto && this.alias < 0) fail("AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY");
+			let n = 0; const made = new Set();
+			for (const u of def.uniques) { const cols = u.map(x => { const i = this.colAt(x); if (i < 0) fail(`table ${this.name} has no column named ${x}`); return i; }); if (u === def.pk && this.alias >= 0 || made.has(cols.join())) continue; made.add(cols.join()); this.keys.push({name: `sqlite_autoindex_${this.name}_${++n}`, unique: true, cols, map: new Map(), sql: null, where: null, desc: cols.map(() => false)}); }
+			this.checks = def.checks; this.compileRow();
+		}
+		colAt(n) { n = n.toLowerCase(); return this.cols.findIndex(c => c.name.toLowerCase() === n); }
+		get scope() { return {sources: [{name: this.name, cols: this.cols, at: 0, rowid: this.cols.length}], outer: null, conn: this.db.any}; }
+		compileRow() { this.tests = this.checks.map(e => compile(e, this.scope)); for (const k of this.keys) { k.test = k.where && compile(k.where, this.scope); if (k.exprs) k.fs = k.exprs.map(e => compile(e, this.scope)); } }
+		scan() { if (!this.sorted) { this.rows = new Map([...this.rows].sort((a, b) => a[0] < b[0] ? -1 : 1)); this.sorted = true; } return [...this.rows.values()]; }
+		part(k, row) { const env = {row, params: []}; return k.cols ? k.cols.map(i => row[i]) : k.fs.map(f => f(env)); }
+		keyFor(k, row) { return k.test && !truth(k.test({row, params: []})) ? null : keyOf(this.part(k, row)); }
+		put(row) { const id = row[this.cols.length]; if (this.rows.size && id < this.last) this.sorted = false; if (id > this.last || !this.rows.size) this.last = id; if (id > this.seq) this.seq = id; this.rows.set(id, row); for (const k of this.keys) if (k.unique) { const s = this.keyFor(k, row); if (s !== null) k.map.set(s, id); } }
+		cut(row) { const id = row[this.cols.length]; this.rows.delete(id); for (const k of this.keys) if (k.unique) { const s = this.keyFor(k, row); if (s !== null && k.map.get(s) === id) k.map.delete(s); } if (id === this.last) { this.last = 0n; for (const r of this.rows.keys()) if (r > this.last) this.last = r; } }
+		insert(row) { this.put(row); this.db.undo.push(() => this.cut(row)); }
+		remove(row) { this.cut(row); this.db.undo.push(() => this.put(row)); }
+		/** The rows that stand in the way of this one: [[what, row]]. */
+		clashes(row, self) {
+			const out = [], id = row[this.cols.length], r = this.rows.get(id); if (r && r !== self) out.push([this.alias >= 0 ? `${this.name}.${this.cols[this.alias].name}` : `${this.name}.rowid`, r, null]);
+			for (const k of this.keys) if (k.unique) { const s = this.keyFor(k, row), at = s === null ? undefined : k.map.get(s), x = at === undefined ? null : this.rows.get(at); if (x && x !== self) out.push([k.cols ? k.cols.map(i => `${this.name}.${this.cols[i].name}`).join(", ") : `index '${k.name}'`, x, k]); }
+			return out;
+		}
+		codeOf(k) { return k ? k.cols && !k.sql && k.cols.map(i => this.cols[i].name.toLowerCase()).join() === this.pk.join() ? PRIMARYKEY : UNIQUE : this.alias >= 0 ? PRIMARYKEY : ROWID; }
+		check(row) {
+			for (let i = 0; i < this.cols.length; i++) if (row[i] === null && this.cols[i].notNull) fail(`NOT NULL constraint failed: ${this.name}.${this.cols[i].name}`, NOTNULL);
+			this.tests.forEach(f => { if (truth(f({row, params: []})) === false) fail(`CHECK constraint failed: ${this.name}`, CHECK); });
+		}
+	}
+	const quoteId = s => '"' + s.split('"').join('""') + '"';
+
+	// ---- the file format
+	const PAGE = 4096;
+	const varint = (v, out) => {
+		v = BigInt.asUintN(64, BigInt(v)); if (v < 128n) { out.push(Number(v)); return; }
+		const b = []; if (v >> 56n) { b.push(Number(v & 255n)); v >>= 8n; for (let i = 0; i < 8; i++) { b.push(Number(v & 127n) | 128); v >>= 7n; } } else { b.push(Number(v & 127n)); v >>= 7n; while (v) { b.push(Number(v & 127n) | 128); v >>= 7n; } }
+		while (b.length) out.push(b.pop());
+	};
+	const readVar = (d, p) => { let lo = 0; for (let i = 0; i < 4; i++) { const x = d[p + i]; lo = lo * 128 + (x & 127); if (x < 128) return [lo, p + i + 1]; } let v = BigInt(lo); for (let i = 4; i < 8; i++) { const x = d[p + i]; v = v << 7n | BigInt(x & 127); if (x < 128) return [v, p + i + 1]; } return [BigInt.asIntN(64, v << 8n | BigInt(d[p + 8])), p + 9]; };
+	const record = vals => {
+		const types = [], parts = []; let size = 0;
+		for (const v of vals) {
+			let t, b = null;
+			if (v === null) t = 0; else if (v === 0n) t = 8; else if (v === 1n) t = 9;
+			else if (typeof v === "bigint") { let n = 1; for (const w of [1, 2, 3, 4, 6, 8]) { n = w; if (BigInt.asIntN(w * 8, v) === v) break; } t = {1: 1, 2: 2, 3: 3, 4: 4, 6: 5, 8: 6}[n]; b = new Uint8Array(n); let x = v; for (let i = n - 1; i >= 0; i--) { b[i] = Number(x & 255n); x >>= 8n; } }
+			else if (typeof v === "number") { t = 7; b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, v); }
+			else if (typeof v === "string") { b = utf8.encode(v); t = b.length * 2 + 13; } else { b = v; t = b.length * 2 + 12; }
+			varint(t, types); if (b) { parts.push(b); size += b.length; }
+		}
+		const head = []; let n = types.length + 1; if (n > 127) n++; varint(n, head);
+		const out = new Uint8Array(n + size); out.set(head); out.set(types, head.length); let p = n; for (const b of parts) { out.set(b, p); p += b.length; } return out;
+	};
+	const unrecord = d => {
+		let [n, p] = readVar(d, 0), at = Number(n); const out = [], dv = new DataView(d.buffer, d.byteOffset, d.byteLength), end = at;
+		while (p < end) {
+			let t; [t, p] = readVar(d, p); t = Number(t);
+			if (t === 0) out.push(null); else if (t === 8 || t === 9) out.push(BigInt(t - 8)); else if (t === 7) { out.push(dv.getFloat64(at)); at += 8; }
+			else if (t < 7) { const w = [0, 1, 2, 3, 4, 6, 8][t]; let v = BigInt(dv.getInt8(at)); for (let i = 1; i < w; i++) v = v << 8n | BigInt(d[at + i]); out.push(v); at += w; }
+			else { const l = t - (t & 1 ? 13 : 12) >> 1, b = d.slice(at, at + l); out.push(t & 1 ? text.decode(b) : b); at += l; }
+		}
+		return out;
+	};
+	class Writer {
+		constructor() { this.pages = [null]; }
+		add(p) { this.pages.push(p); return this.pages.length; }
+		/** The cell of a payload; what does not fit in the page goes on overflow pages. */
+		payload(d, index, head) {
+			const max = index ? ((PAGE - 12) * 64 / 255 | 0) - 23 : PAGE - 35, min = ((PAGE - 12) * 32 / 255 | 0) - 23; let keep = d.length;
+			if (d.length > max) { const k = min + (d.length - min) % (PAGE - 4); keep = k <= max ? k : min; }
+			const cell = new Uint8Array(head.length + keep + (keep < d.length ? 4 : 0)); cell.set(head); cell.set(d.subarray(0, keep), head.length);
+			if (keep < d.length) { const first = this.pages.length + 1; new DataView(cell.buffer).setUint32(cell.length - 4, first); for (let p = keep; p < d.length; p += PAGE - 4) { const b = new Uint8Array(PAGE); b.set(d.subarray(p, p + PAGE - 4), 4); if (p + PAGE - 4 < d.length) new DataView(b.buffer).setUint32(0, this.pages.length + 2); this.add(b); } }
+			return cell;
+		}
+		page(type, cells, right, first) {
+			const b = new Uint8Array(PAGE), dv = new DataView(b.buffer), h = first ? 100 : 0, leaf = type >= 10; let top = PAGE, p = h + (leaf ? 8 : 12);
+			b[h] = type; dv.setUint16(h + 3, cells.length); if (!leaf) dv.setUint32(h + 8, right);
+			for (const c of cells) { top -= c.length; b.set(c, top); dv.setUint16(p, top); p += 2; } dv.setUint16(h + 5, top); return b;
+		}
+		/** items: [payload, key] in order. Tables keep all rows in leaves; in an index the row between two pages moves up. */
+		tree(items, index, first) {
+			const four = n => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n); return b; }, h0 = first ? 100 : 0;
+			let level = [], cells = [], size = 0;
+			const flush = (type, sep, extra) => { level.push({page: this.add(this.page(type, cells, extra, false)), sep}); cells = []; size = 0; };
+			let prevKey = 0n;
+			for (const [d, key] of items) {
+				const head = []; varint(d.length, head); if (!index) varint(key, head); const c = this.payload(d, index, head);
+				if (size + c.length + 2 > PAGE - 8 - h0) { if (index) { flush(10, c); prevKey = key; continue; } flush(13, prevKey); }
+				cells.push(c); size += c.length + 2; prevKey = key;
+			}
+			if (!level.length) { const p = this.page(index ? 10 : 13, cells, 0, first); if (!first) return this.add(p); this.pages[0] = p; return 1; }
+			if (index && !cells.length) { // a page may not be empty: give it the last key back
+				const last = level[level.length - 1]; cells.push(last.sep); last.sep = null; const b = this.pages[last.page - 1], dv = new DataView(b.buffer), n = dv.getUint16(3), at = dv.getUint16(8 + 2 * (n - 1)), len = dv.getUint16(5), cellAt = b.slice(at, n > 1 ? dv.getUint16(8 + 2 * (n - 2)) : PAGE); void len;
+				last.sep = cellAt; const keep = []; for (let i = 0; i < n - 1; i++) keep.push(b.slice(dv.getUint16(8 + 2 * i), i ? dv.getUint16(8 + 2 * (i - 1)) : PAGE)); this.pages[last.page - 1] = this.page(10, keep, 0, false);
+			}
+			flush(index ? 10 : 13, prevKey);
+			while (level.length > 1) {
+				const below = level; level = []; cells = []; size = 0; const type = index ? 2 : 5;
+				for (let i = 0; i < below.length; i++) {
+					const k = below[i]; if (i === below.length - 1) { flush(type, k.sep, k.page); break; }
+					let c; if (index) { c = new Uint8Array(4 + k.sep.length); c.set(k.sep, 4); c.set(four(k.page)); } else { const t = []; varint(k.sep, t); c = new Uint8Array(4 + t.length); c.set(four(k.page)); c.set(t, 4); }
+					// This child closes the page as its right one, so at least one more must follow it.
+					if (size + c.length + 2 > PAGE - 12 - 100 && i < below.length - 2) { flush(type, k.sep, k.page); continue; }
+					cells.push(c); size += c.length + 2;
+				}
+			}
+			if (!first) return level[0].page;
+			const b = this.pages[level[0].page - 1], type = b[0], dv = new DataView(b.buffer), n = dv.getUint16(3), list = []; for (let i = 0; i < n; i++) list.push(b.slice(dv.getUint16(12 + 2 * i), i ? dv.getUint16(12 + 2 * (i - 1)) : PAGE)); this.pages[0] = this.page(type, list, dv.getUint32(8), true); return 1;
+		}
+	}
+	const save = db => {
+		const w = new Writer(), master = []; let n = 0n;
+		const seqs = [...db.tables.values()].filter(t => t.auto);
+		for (const t of db.tables.values()) {
+			if (t.temp) continue; const rows = t.scan(), c = t.cols.length;
+			master.push(["table", t.name, t.name, BigInt(w.tree(rows.map(r => { const v = r.slice(0, c); if (t.alias >= 0) v[t.alias] = null; return [record(v), r[c]]; }), false, false)), t.sql]);
+			for (const k of t.keys) {
+				const list = []; for (const r of rows) if (!k.test || truth(k.test({row: r, params: []}))) list.push([...t.part(k, r), r[c]]);
+				list.sort((a, b) => { for (let i = 0; i < a.length; i++) { const d = compare(a[i], b[i]); if (d) return k.desc[i] ? -d : d; } return 0; });
+				master.push(["index", k.name, t.name, BigInt(w.tree(list.map(v => [record(v), 0n]), true, false)), k.sql]);
+			}
+		}
+		if (seqs.length) master.push(["table", "sqlite_sequence", "sqlite_sequence", BigInt(w.tree(seqs.filter(t => t.seq).map((t, i) => [record([t.name, t.seq]), BigInt(i + 1)]), false, false)), "CREATE TABLE sqlite_sequence(name,seq)"]);
+		w.tree(master.map(m => [record(m), ++n]), false, true);
+		const out = new Uint8Array(w.pages.length * PAGE), dv = new DataView(out.buffer); w.pages.forEach((p, i) => out.set(p, i * PAGE));
+		out.set(utf8.encode("SQLite format 3\0")); dv.setUint16(16, PAGE); out.set([1, 1, 0, 64, 32, 32], 18); db.version++; dv.setUint32(24, db.version); dv.setUint32(28, w.pages.length); dv.setUint32(40, db.schema); dv.setUint32(44, 4); dv.setUint32(56, 1); dv.setInt32(60, db.user); dv.setInt32(68, db.app); dv.setUint32(92, db.version); dv.setUint32(96, 3050000); return out;
+	};
+	const load = (db, d) => {
+		if (!d.length) return; if (d.length < 100 || text.decode(d.subarray(0, 15)) !== "SQLite format 3") fail("file is not a database", NOTADB);
+		const dv = new DataView(d.buffer, d.byteOffset, d.byteLength), size = dv.getUint16(16) === 1 ? 65536 : dv.getUint16(16), use = size - d[20]; if (dv.getUint32(56) > 1) fail("UTF-16 databases are not available"); db.version = dv.getUint32(24); db.schema = dv.getUint32(40); db.user = dv.getInt32(60); db.app = dv.getInt32(68);
+		const walk = (no, f, depth = 0) => {
+			const o = (no - 1) * size, h = o + (no === 1 ? 100 : 0), type = d[h]; if (no < 1 || o + size > d.length || depth > 20) fail("database disk image is malformed", CORRUPT);
+			const n = dv.getUint16(h + 3), leaf = type === 13; if (!leaf && type !== 5) fail("database disk image is malformed", CORRUPT);
+			for (let i = 0; i < n; i++) {
+				let p = o + dv.getUint16(h + (leaf ? 8 : 12) + 2 * i); if (!leaf) { walk(dv.getUint32(p), f, depth + 1); continue; }
+				let len, id; [len, p] = readVar(d, p); [id, p] = readVar(d, p); len = Number(len); let keep = len; const min = ((use - 12) * 32 / 255 | 0) - 23;
+				if (len > use - 35) { const k = min + (len - min) % (use - 4); keep = k <= use - 35 ? k : min; }
+				let body = d.subarray(p, p + keep); if (keep < len) { const all = new Uint8Array(len); all.set(body); let at = keep, next = dv.getUint32(p + keep); while (at < len) { const q = (next - 1) * size; if (next < 1 || q + size > d.length) fail("database disk image is malformed", CORRUPT); const m = Math.min(use - 4, len - at); all.set(d.subarray(q + 4, q + 4 + m), at); at += m; next = dv.getUint32(q); } body = all; }
+				f(BigInt(id), unrecord(body));
+			}
+			if (!leaf) walk(dv.getUint32(h + 8), f, depth + 1);
+		};
+		const master = []; walk(1, (_, r) => master.push(r)); let seq = null;
+		for (const [type, name, , root, sql] of master) if (type === "table") {
+			if (name === "sqlite_sequence") { seq = Number(root); continue; } if (name.startsWith("sqlite_")) continue;
+			const def = new Parser(sql).next(), t = new Table(db, {...def, table: name}, sql), c = t.cols.length; db.tables.set(name.toLowerCase(), t);
+			const fill = t.cols.map(x => x.dflt ? affine(compile(x.dflt, {sources: [], conn: db.any})({params: [], row: []}), x.aff) : null);
+			walk(Number(root), (id, r) => { const row = new Array(c + 1); for (let i = 0; i < c; i++) { const v = i < r.length ? r[i] : fill[i]; row[i] = i === t.alias ? id : t.cols[i].aff === "R" && typeof v === "bigint" ? Number(v) : v; } row[c] = id; t.put(row); });
+		} else if (type !== "index") fail(`a ${type} is not available: ${name}`);
+		for (const [type, , tab, , sql] of master) if (type === "index" && sql) db.index(new Parser(sql).next(), sql, db.tables.get(tab.toLowerCase()));
+		if (seq) walk(seq, (_, [name, v]) => { const t = db.tables.get(String(name).toLowerCase()); if (t) t.seq = v; });
+	};
+
+	class Database {
+		constructor() { this.tables = new Map(); this.undo = []; this.owner = null; this.user = 0; this.app = 0; this.schema = 1; this.version = 0; this.any = {db: this, lastRowid: 0n, changed: 0, total: 0}; this.dirty = false; this.conns = 0; this.onDirty = null; }
+		table(n) {
+			n = n.toLowerCase(); const t = this.tables.get(n), m = /^sqlite_(temp_)?(master|schema)$/.exec(n); if (t || !m) return t;
+			const rows = []; let id = 0n; for (const x of this.tables.values()) if (!x.temp === !m[1]) { rows.push(["table", x.name, x.name, 2n, x.sql, ++id]); for (const k of x.keys) rows.push(["index", k.name, x.name, 2n, k.sql, ++id]); }
+			return {name: n, system: true, alias: -1, keys: [], cols: ["type", "name", "tbl_name", "rootpage", "sql"].map(name => ({name, type: name === "rootpage" ? "INT" : "TEXT", aff: name === "rootpage" ? "I" : "T"})), rows: new Map(rows.map(r => [r[5], r])), scan: () => rows, colAt(c) { return this.cols.findIndex(x => x.name === c.toLowerCase()); }};
+		}
+		index(def, sql, t) {
+			const plain = def.cols.every(c => c.e.k === "col" && (t.colAt(c.e.name) >= 0 || fail(`table ${t.name} has no column named ${c.e.name}`))), k = {name: def.name, unique: def.unique, cols: plain ? def.cols.map(c => t.colAt(c.e.name)) : null, exprs: plain ? null : def.cols.map(c => c.e), desc: def.cols.map(c => c.desc), map: new Map(), where: def.where, sql};
+			t.keys.push(k); try { t.compileRow(); if (k.unique) for (const r of t.rows.values()) { const s = t.keyFor(k, r); if (s === null) continue; if (k.map.has(s)) fail(`UNIQUE constraint failed: ${k.cols ? k.cols.map(i => t.name + "." + t.cols[i].name).join(", ") : k.name}`, UNIQUE); k.map.set(s, r[t.cols.length]); } } catch (e) { t.keys.splice(t.keys.indexOf(k), 1); throw e; }
+			return k;
+		}
+		revert(to) { while (this.undo.length > to) this.undo.pop()(); }
+		bytes() { return save(this); }
+		load(bytes) { load(this, bytes); this.undo.length = 0; }
+	}
+
+	// ---- connections and statements
+	class Connection {
+		constructor(db, readonly) { this.db = db; this.readonly = readonly; this.lastRowid = 0n; this.changed = 0; this.total = 0; this.marks = null; db.conns++; }
+		get inTransaction() { return this.marks !== null; }
+		parse(sql) { const p = new Parser(sql), s = p.next(); return s && new Statement(this, s); }
+		exec(sql) { const p = new Parser(sql); for (let s; (s = p.next());) { const q = new Statement(this, s); q.run(); } }
+		close() { if (this.marks) this.end(false); this.db.conns--; }
+		end(keep) { if (!keep) this.db.revert(0); else if (this.db.undo.length) this.touch(); this.db.undo.length = 0; this.marks = null; if (this.db.owner === this) this.db.owner = null; }
+		touch() { this.db.dirty = true; if (this.db.onDirty) this.db.onDirty(this.db); }
+		write(f) {
+			const {db} = this; if (this.readonly) fail("attempt to write a readonly database", READONLY); if (db.owner && db.owner !== this) fail("database is locked", BUSY);
+			const from = db.undo.length; if (this.marks) db.owner = this;
+			try { f(); } catch (e) { db.revert(from); throw e; }
+			if (!this.marks) { if (db.undo.length) this.touch(); db.undo.length = 0; }
+		}
+	}
+	class Statement {
+		constructor(conn, s) {
+			this.conn = conn; this.s = s; this.params = new Array(s.params).fill(null); this.cols = []; this.reset(); const {db} = conn;
+			const target = () => { const t = db.table(s.table) || fail(`no such table: ${s.table}`); if (t.system) fail(`table ${t.name} may not be modified`); return t; };
+			if (s.k === "select") { this.q = query(s, conn); this.cols = this.q.cols; }
+			else if (s.k === "pragma") { this.q = pragma(s, conn); this.cols = this.q.cols; }
+			else if (s.k === "insert") this.ready(this.insert(target())); else if (s.k === "update" || s.k === "delete") this.ready(this.change(target()));
+			else if (s.k === "create" || s.k === "createas") { if (!s.ine && db.table(s.table)) fail(`table ${quoteIf(s.table)} already exists`); if (/^sqlite_/i.test(s.table)) fail(`object name reserved for internal use: ${s.table}`); if (s.k === "create" && !db.table(s.table)) new Table(db, s, s.sql); }
+			else if (s.k === "index") { const had = find(db, s.name); if (had && !s.ine) fail(`index ${s.name} already exists`); if (!had) { const t = db.table(s.table) || fail(`no such table: main.${s.table}`); for (const c of s.cols) compile(c.e, t.scope); } }
+			else if (s.k === "drop" && !s.ie) { if (!(s.what === "table" ? db.table(s.name) : find(db, s.name))) fail(`no such ${s.what}: ${s.name}`); }
+			else if (s.k === "alter") target();
+			this.seen = db.schema;
+		}
+		ready(f) { this.act = f; }
+		reset() { this.rows = null; this.at = -1; this.done = false; }
+		get env() { return {params: this.params, row: []}; }
+		/** True for a row, false at the end. */
+		step() { if (this.done) this.reset(); if (!this.rows) { if (this.q) { this.fresh(); this.rows = this.q.run(this.env); } else { this.apply(); this.rows = []; } } if (++this.at < this.rows.length) return true; this.done = true; return false; }
+		get row() { return this.rows && !this.done && this.at >= 0 ? this.rows[this.at] : null; }
+		run() { while (this.step()); }
+		// A statement outlives changes of the tables it names.
+		fresh() { const {db} = this.conn; if (this.seen !== db.schema) { this.seen = db.schema; const n = new Statement(this.conn, this.s); this.q = n.q; this.cols = n.cols; this.act = n.act; } }
+		insert(t) {
+			const {s, conn} = this, {db} = conn, c = t.cols.length, into = s.cols ? s.cols.map(n => { const i = t.colAt(n); return i >= 0 ? i : /^(rowid|oid|_rowid_)$/i.test(n) ? c : fail(`table ${t.name} has no column named ${n}`); }) : t.cols.map((_, i) => i);
+			const q = s.sel && query(s.sel, conn); if (q && q.cols.length !== into.length) fail(s.cols ? `${q.cols.length} values for ${into.length} columns` : `table ${t.name} has ${c} columns but ${q.cols.length} values were supplied`);
+			const dflt = t.cols.map(x => x.dflt ? compile(x.dflt, {sources: [], conn}) : null), both = {sources: [{name: s.as || t.name, cols: t.cols, at: 0, rowid: c}, {name: "excluded", cols: t.cols.map(x => ({name: x.name, aff: x.aff})), at: c + 1}], outer: null, conn};
+			// In DO UPDATE a bare name means the row that is there.
+			const mine = {...both, sources: [both.sources[0]], outer: null}, comp = e => compile(e, {...both, sources: both.sources.map((x, i) => i ? {...x, cols: x.cols} : x), bare: mine});
+			const ups = s.up.map(u => ({key: u.cols && u.cols.map(n => { const i = t.colAt(n); return i < 0 ? fail(`no such column: ${n}`) : i; }).sort().join(), sets: u.sets && u.sets.map(([n, e]) => { const i = t.colAt(n); return [i < 0 ? fail(`no such column: ${n}`) : i, comp(bare(e, s.as || t.name))]; }), where: u.where && comp(bare(u.where, s.as || t.name))}));
+			for (const u of ups) if (u.key !== null && !(t.alias >= 0 && u.key === String(t.alias)) && !t.keys.some(k => k.unique && k.cols && [...k.cols].sort().join() === u.key)) fail("ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint");
+			return env => {
+				let n = 0;
+				for (const vals of q ? q.run(env) : [[]]) {
+					const row = new Array(c + 1).fill(undefined); if (q) into.forEach((i, j) => { row[i] = vals[j]; });
+					for (let i = 0; i < c; i++) row[i] = row[i] === undefined ? dflt[i] ? affine(dflt[i](env), t.cols[i].aff) : null : affine(row[i], t.cols[i].aff);
+					let id = t.alias >= 0 && row[t.alias] !== null ? row[t.alias] : row[c] ?? null; if (id !== null) { id = affine(id, "I"); if (typeof id !== "bigint") fail("datatype mismatch", MISMATCH); } else id = (t.auto && t.seq > t.last ? t.seq : t.rows.size ? t.last : 0n) + 1n;
+					row[c] = id; if (t.alias >= 0) row[t.alias] = id;
+					try { t.check(row); } catch (e) { if (s.or === "IGNORE" && (e.code & 255) === CONSTRAINT) continue; throw e; }
+					const clash = t.clashes(row, null);
+					if (clash.length) {
+						const on = ([, , k]) => k ? [...k.cols || []].sort().join() : String(t.alias), u = ups.find(x => x.key === null || clash.some(y => on(y) === x.key));
+						if (u) { if (!u.sets) continue; const old = (u.key === null ? clash[0] : clash.find(y => on(y) === u.key))[1], e = {...env, row: [...old, ...row]}; if (u.where && !truth(u.where(e))) continue; const next = old.slice(); for (const [i, f] of u.sets) next[i] = affine(f(e), t.cols[i].aff); this.replace(t, old, next, "ABORT"); n++; continue; }
+						if (s.or === "IGNORE") continue; if (s.or !== "REPLACE") fail(`UNIQUE constraint failed: ${clash[0][0]}`, t.codeOf(clash[0][2])); for (const r of new Set(clash.map(y => y[1]))) t.remove(r);
+					}
+					t.insert(row); conn.lastRowid = id; n++;
+				}
+				return n;
+			};
+		}
+		replace(t, old, next, or) {
+			const c = t.cols.length; if (t.alias >= 0) { if (typeof next[t.alias] !== "bigint") fail("datatype mismatch", MISMATCH); next[c] = next[t.alias]; }
+			try { t.check(next); } catch (e) { if (or === "IGNORE" && (e.code & 255) === CONSTRAINT) return false; throw e; }
+			const clash = t.clashes(next, old); if (clash.length) { if (or === "IGNORE") return false; if (or !== "REPLACE") fail(`UNIQUE constraint failed: ${clash[0][0]}`, t.codeOf(clash[0][2])); for (const r of new Set(clash.map(y => y[1]))) t.remove(r); }
+			t.remove(old); t.insert(next); return true;
+		}
+		change(t) {
+			const {s, conn} = this, scope = {sources: [{name: s.as || t.name, cols: t.cols, at: 0, rowid: t.cols.length}], outer: null, conn}, where = s.where && compile(s.where, scope), rows = planned(t, s.as || t.name, s.where, scope);
+			const sets = s.sets && s.sets.map(([n, e]) => { const i = t.colAt(n); return [i < 0 ? fail(`no such column: ${n}`) : i, compile(e, scope)]; });
+			return env => {
+				const hits = rows(env).filter(r => { env.row = r; return !where || truth(where(env)); }); let n = 0;
+				if (sets) { const next = hits.map(r => { env.row = r; const x = r.slice(); for (const [i, f] of sets) x[i] = affine(f(env), t.cols[i].aff); return x; }); hits.forEach((r, i) => { if (t.rows.get(r[t.cols.length]) === r && this.replace(t, r, next[i], s.or)) n++; }); }
+				else for (const r of hits) { t.remove(r); n++; } return n;
+			};
+		}
+		apply() {
+			const {s, conn} = this, {db} = conn;
+			if (this.act) { conn.write(() => { this.fresh(); const n = this.act(this.env); conn.changed = n; conn.total += n; }); return; }
+			switch (s.k) {
+				case "noop": return;
+				case "begin": if (conn.marks) fail("cannot start a transaction within a transaction"); conn.marks = []; return;
+				case "commit": if (!conn.marks) fail("cannot commit - no transaction is active"); conn.end(true); return;
+				case "rollback": {
+					if (!s.to) { if (!conn.marks) fail("cannot rollback - no transaction is active"); conn.end(false); return; }
+					const i = conn.marks ? conn.marks.findLastIndex(m => m[0] === s.to.toLowerCase()) : -1; if (i < 0) fail(`no such savepoint: ${s.to}`); db.revert(conn.marks[i][1]); conn.marks.length = i + 1; return;
+				}
+				case "savepoint": { const own = !conn.marks; if (own) conn.marks = []; conn.marks.push([s.name.toLowerCase(), db.undo.length, own]); return; }
+				case "release": { const i = conn.marks ? conn.marks.findLastIndex(m => m[0] === s.name.toLowerCase()) : -1; if (i < 0) fail(`no such savepoint: ${s.name}`); const own = conn.marks[i][2]; conn.marks.length = i; if (own) conn.end(true); return; }
+			}
+			conn.write(() => this.define());
+		}
+		define() {
+			const {s, conn} = this, {db} = conn, key = (s.table || "").toLowerCase(), bump = undo => { db.schema++; db.undo.push(() => { undo(); db.schema++; }); };
+			const swap = (t, next) => { const was = {name: t.name, sql: t.sql, cols: t.cols, keys: t.keys, checks: t.checks, alias: t.alias, rows: t.rows, pk: t.pk}, tables = db.tables; Object.assign(t, next); t.compileRow(); bump(() => { Object.assign(t, was); db.tables = tables; t.compileRow(); }); };
+			if (s.k === "create" || s.k === "createas") {
+				if (db.tables.has(key)) return; let t;
+				if (s.k === "create") t = new Table(db, s, s.sql); else { const q = query(s.sel, conn), sql = `CREATE TABLE ${quoteIf(s.table)}(${q.cols.map(c => quoteIf(c.name) + ({I: " INT", T: " TEXT", R: " REAL", N: " NUM"}[c.aff] || "")).join(",")})`; t = new Table(db, {...new Parser(sql).next(), temp: s.temp}, sql); let id = 0n; for (const r of q.run(this.env)) t.put([...r, ++id]); }
+				db.tables.set(key, t); bump(() => db.tables.delete(key)); return;
+			}
+			if (s.k === "index") { if (find(db, s.name)) return; const t = db.table(s.table), k = db.index(s, s.sql, t); bump(() => { t.keys.splice(t.keys.indexOf(k), 1); }); return; }
+			if (s.k === "drop") {
+				if (s.what === "table") { const n = s.name.toLowerCase(), t = db.tables.get(n); if (!t) return; const was = db.tables; db.tables = new Map(was); db.tables.delete(n); bump(() => { db.tables = was; }); return; }
+				const hit = find(db, s.name); if (!hit) return; const [t, k] = hit; if (!k.sql) fail("index associated with UNIQUE or PRIMARY KEY constraint cannot be dropped"); const was = t.keys; t.keys = was.filter(x => x !== k); bump(() => { t.keys = was; }); return;
+			}
+			const t = db.table(s.table);
+			if (s.to !== undefined) {
+				if (db.table(s.to)) fail(`there is already another table or index with this name: ${s.to}`);
+				const was = t.name, head = new RegExp("^(\\s*CREATE\\s+(?:TEMP(?:ORARY)?\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?)(\"(?:[^\"]|\"\")*\"|`[^`]*`|\\[[^\\]]*\\]|[^\\s(]+)", "i"), on = /^(\s*CREATE\s+(?:UNIQUE\s+)?INDEX[^]*?\sON\s+)("(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|[^\s(]+)/i;
+				swap(t, {name: s.to, sql: t.sql.replace(head, (_, a) => a + quoteId(s.to)), keys: t.keys.map(k => ({...k, name: k.sql ? k.name : k.name.replace(was, () => s.to), sql: k.sql && k.sql.replace(on, (_, a) => a + quoteId(s.to))}))});
+				db.tables = new Map([...db.tables].map(([n, x]) => [x === t ? s.to.toLowerCase() : n, x])); return;
+			}
+			const rebuilt = (cols, sql, map) => { const c = t.cols.length, rows = new Map(); for (const [id, r] of t.rows) rows.set(id, [...map(r.slice(0, c)), id]); return {cols, sql, rows}; };
+			if (s.add) {
+				const c = s.add; if (t.colAt(c.name) >= 0) fail(`duplicate column name: ${c.name}`); if (c.pk) fail("Cannot add a PRIMARY KEY column"); if (c.unique) fail("Cannot add a UNIQUE column"); const aff = affinityOf(c.type), v = c.dflt ? affine(compile(c.dflt, {sources: [], conn})(this.env), aff) : null;
+				if (c.notNull && v === null) fail("Cannot add a NOT NULL column with default value NULL"); if (c.dflt && c.dflt.k !== "lit") fail("Cannot add a column with non-constant default");
+				const at = new Parser(t.sql).next().colEnd; swap(t, {...rebuilt([...t.cols, {...c, aff}], t.sql.slice(0, at) + ", " + s.addSql + t.sql.slice(at), r => [...r, v]), checks: [...t.checks, ...c.checks]}); return;
+			}
+			const name = s.col ?? s.dropCol, i = t.colAt(name); if (i < 0) fail(`no such column: "${name}"`);
+			if (s.dropCol !== undefined && (t.pk.includes(name.toLowerCase()) || t.cols.length === 1 || t.keys.some(k => !k.cols || k.cols.includes(i)))) fail(`cannot drop column "${name}"` + (t.pk.includes(name.toLowerCase()) ? ": PRIMARY KEY" : t.cols.length === 1 ? ": no other columns exist" : ": it is part of an index"));
+			const p = new Parser(t.sql), toks = p.toks; let depth = 0, parts = [], from = -1; for (let j = 0; j < toks.length; j++) { if (toks[j].u === "(") { if (++depth === 1) from = j + 1; } else if (toks[j].u === ")") { if (--depth === 0) { parts.push([from, j]); break; } } else if (toks[j].u === "," && depth === 1) { parts.push([from, j]); from = j + 1; } }
+			if (s.dropCol !== undefined) { const [a, b] = parts[i], cut = i ? [toks[a - 1].at, toks[b - 1].end] : [toks[a].at, toks[b].end]; swap(t, {...rebuilt(t.cols.filter((_, j) => j !== i), t.sql.slice(0, cut[0]) + t.sql.slice(cut[1]), r => r.filter((_, j) => j !== i)), alias: t.alias > i ? t.alias - 1 : t.alias, keys: t.keys.map(k => ({...k, cols: k.cols.map(x => x > i ? x - 1 : x)}))}); return; }
+			const ren = sql => { let out = "", at = 0; for (const x of new Parser(sql).toks) if ((x.t === "word" || x.t === "id") && x.v.toLowerCase() === name.toLowerCase()) { out += sql.slice(at, x.at) + quoteIf(s.colTo); at = x.end; } return out + sql.slice(at); }, sql = ren(t.sql), def = new Parser(sql).next();
+			if (t.colAt(s.colTo) >= 0) fail(`duplicate column name: ${s.colTo}`); swap(t, {cols: t.cols.map((x, j) => j === i ? {...x, name: s.colTo} : x), sql, checks: def.checks, pk: def.pk.map(x => x.toLowerCase()), keys: t.keys.map(k => { if (!k.sql) return {...k}; const q = ren(k.sql), d = new Parser(q).next(); return {...k, sql: q, where: d.where, exprs: k.exprs && d.cols.map(x => x.e)}; })});
+		}
+	}
+	const quoteIf = s => /^[A-Za-z_]\w*$/.test(s) && !RESERVED.has(s.toUpperCase()) ? s : quoteId(s);
+	const bare = (e, table) => { if (!e || typeof e !== "object" || e.v !== undefined) return e; if (Array.isArray(e)) return e.map(x => bare(x, table)); if (e.k === "col") return e.table ? e : {...e, table}; if (e.k === "select") return e; const o = {}; for (const k in e) o[k] = bare(e[k], table); return o; };
+	const find = (db, name) => { for (const t of db.tables.values()) for (const k of t.keys) if (k.name.toLowerCase() === name.toLowerCase()) return [t, k]; return null; };
+	const pragma = (s, conn) => {
+		const {db} = conn, one = (name, f) => ({cols: [{name}], run: () => { const v = f(); return v === undefined ? [] : [[v]]; }}), int = v => BigInt(parseInt(v, 10) || 0), onoff = v => /^(1|on|yes|true)$/i.test(v) ? 1n : 0n;
+		const num = (field, name) => one(name, () => { if (s.arg === null) return BigInt(db[field]); conn.write(() => { const was = db[field]; db[field] = Number(BigInt.asIntN(32, int(s.arg))); db.undo.push(() => { db[field] = was; }); }); return undefined; });
+		const held = (name, dflt, conv) => one(name, () => { conn.pragmas ||= {}; if (s.arg === null) return conn.pragmas[name] ?? dflt; conn.pragmas[name] = conv(s.arg); return undefined; });
+		switch (s.name) {
+			case "user_version": return num("user", "user_version"); case "application_id": return num("app", "application_id"); case "schema_version": return one("schema_version", () => BigInt(db.schema));
+			case "journal_mode": return one("journal_mode", () => { const m = s.arg && s.arg.toLowerCase(); if (m && ["delete", "truncate", "persist", "memory", "wal", "off"].includes(m)) db.journal = db.memory ? (m === "off" ? m : "memory") : m; return db.journal || (db.memory ? "memory" : "delete"); });
+			case "synchronous": return held("synchronous", 2n, v => ({off: 0n, normal: 1n, full: 2n, extra: 3n})[v.toLowerCase()] ?? int(v)); case "foreign_keys": return held("foreign_keys", 0n, onoff); case "cache_size": return held("cache_size", -2000n, int); case "temp_store": return held("temp_store", 0n, v => ({default: 0n, file: 1n, memory: 2n})[v.toLowerCase()] ?? int(v)); case "busy_timeout": return {cols: [{name: "timeout"}], run: () => { if (s.arg !== null) conn.timeout = int(s.arg); return [[conn.timeout ?? 0n]]; }};
+			case "page_size": return one("page_size", () => s.arg === null ? BigInt(PAGE) : undefined); case "encoding": return one("encoding", () => s.arg === null ? "UTF-8" : undefined); case "auto_vacuum": return one("auto_vacuum", () => s.arg === null ? 0n : undefined); case "integrity_check": case "quick_check": return one(s.name, () => "ok");
+			case "wal_checkpoint": return {cols: ["busy", "log", "checkpointed"].map(name => ({name})), run: () => [[0n, db.journal === "wal" ? 0n : -1n, db.journal === "wal" ? 0n : -1n]]};
+			case "database_list": return {cols: ["seq", "name", "file"].map(name => ({name})), run: () => [[0n, "main", db.path || ""]]};
+			case "table_info": case "table_xinfo": return {cols: ["cid", "name", "type", "notnull", "dflt_value", "pk", ...s.name === "table_xinfo" ? ["hidden"] : []].map(name => ({name})), run: () => { const t = s.arg && db.table(s.arg); return t ? t.cols.map((c, i) => [BigInt(i), c.name, c.type, bool(!!c.notNull), c.dfltSql ?? null, BigInt((t.pk || []).indexOf(c.name.toLowerCase()) + 1), ...s.name === "table_xinfo" ? [0n] : []]) : []; }};
+			case "index_list": return {cols: ["seq", "name", "unique", "origin", "partial"].map(name => ({name})), run: () => { const t = s.arg && db.table(s.arg); return t ? [...t.keys].reverse().map((k, i) => [BigInt(i), k.name, bool(k.unique), k.sql ? "c" : k.cols.map(x => t.cols[x].name.toLowerCase()).join() === t.pk.join() ? "pk" : "u", bool(!!k.where)]) : []; }};
+			case "index_info": return {cols: ["seqno", "cid", "name"].map(name => ({name})), run: () => { const h = s.arg && find(db, s.arg); return h ? (h[1].cols || h[1].exprs.map(() => -2)).map((c, i) => [BigInt(i), BigInt(c), c < 0 ? null : h[0].cols[c].name]) : []; }};
+			case "foreign_key_list": case "foreign_key_check": return {cols: ["id", "seq", "table", "from", "to", "on_update", "on_delete", "match"].map(name => ({name})), run: () => []};
+		}
+		return {cols: [], run: () => []};
+	};
+	return {Database, Connection, SqlError, toText, toNum, toInt, CANTOPEN};
+})();
+// Zstandard for mods, in place of zstd-jni's native library. It reads every frame without a dictionary; what it writes is a
+// plain frame that every zstd reads: matches inside each block, literals as they are, the format's own code tables.
+const Zstd = (() => {
+	class ZstdError extends Error { constructor(code) { super("zstd error " + code); this.code = code; } }
+	const CORRUPT = 20, WRONG_SRC = 72, SMALL_DST = 70, PREFIX = 10, DICT = 32, WINDOW = 16, UNSUPPORTED = 14;
+	const fail = c => { throw new ZstdError(c); };
+	const LLB = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 40, 48, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
+	const LLX = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+	const MLB = [...Array.from({length: 32}, (_, i) => i + 3), 35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99, 131, 259, 515, 1027, 2051, 4099, 8195, 16387, 32771, 65539];
+	const MLX = [...new Array(32).fill(0), 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+	const LLD = [4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1];
+	const MLD = [1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1];
+	const OFD = [1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1];
+	const table = (probs, log) => {
+		const size = 1 << log, sym = new Uint8Array(size), bits = new Uint8Array(size), base = new Uint16Array(size), next = []; let high = size;
+		probs.forEach((p, s) => { if (p === -1) { sym[--high] = s; next[s] = 1; } else next[s] = p; });
+		const step = (size >> 1) + (size >> 3) + 3; let at = 0;
+		probs.forEach((p, s) => { for (let i = 0; i < p; i++) { sym[at] = s; do at = at + step & size - 1; while (at >= high); } });
+		if (at !== 0) fail(CORRUPT);
+		for (let i = 0; i < size; i++) { const n = next[sym[i]]++; bits[i] = log - (31 - Math.clz32(n)); base[i] = (n << bits[i]) - size; }
+		return {log, sym, bits, base};
+	};
+	const only = s => ({log: 0, sym: [s], bits: [0], base: [0]});
+	const LL = table(LLD, 6), ML = table(MLD, 6), OF = table(OFD, 5);
+	/** Probabilities at p: [table, end]. */
+	const readTable = (d, p, end, maxLog, maxSym) => {
+		let pos = p * 8; const peek = n => { let v = 0; for (let i = 0; i < n; i++) { const q = pos + i; if (q >> 3 < end) v |= (d[q >> 3] >> (q & 7) & 1) << i; } return v; };
+		const log = peek(4) + 5; pos += 4; if (log > maxLog) fail(44); let left = (1 << log) + 1, limit = 1 << log, n = log + 1; const probs = [];
+		while (left > 1) {
+			const max = 2 * limit - 1 - left; let v = peek(n); if ((v & limit - 1) < max) { v &= limit - 1; pos += n - 1; } else { v &= 2 * limit - 1; if (v >= limit) v -= max; pos += n; }
+			v--; left -= Math.abs(v); probs.push(v); if (left < 1 || probs.length > maxSym + 1 || pos >> 3 > end) fail(CORRUPT);
+			if (v === 0) for (;;) { const z = peek(2); pos += 2; for (let i = 0; i < z; i++) probs.push(0); if (z < 3) break; }
+			while (left < limit) { n--; limit >>= 1; }
+		}
+		if (probs.length > maxSym + 1) fail(CORRUPT); return [table(probs, log), pos + 7 >> 3];
+	};
+	/** Bits read from the end of a part towards its start. Past the start come zeros. */
+	class Back {
+		constructor(d, from, to) { if (to <= from || d[to - 1] === 0) fail(CORRUPT); this.d = d; this.from = from * 8; this.pos = (to - 1) * 8 + 31 - Math.clz32(d[to - 1]); }
+		read(n) {
+			if (n === 0) return 0; if (n > 24) { const h = this.read(n - 16); return h * 65536 + this.read(16); }
+			let q = this.pos -= n, cut = 0; if (q < this.from) { cut = this.from - q; if (cut >= n) return 0; n -= cut; q = this.from; }
+			const {d} = this, i = q >> 3; return ((d[i] | d[i + 1] << 8 | d[i + 2] << 16 | d[i + 3] << 24) >>> (q & 7) & (1 << n) - 1) << cut;
+		}
+		get over() { return this.pos < this.from; }
+		done() { if (this.pos !== this.from) fail(CORRUPT); }
+	}
+	const huffman = (d, p, end) => {
+		const head = d[p++], w = [];
+		if (head >= 128) { const n = head - 127; for (let i = 0; i < n; i++) w.push(i & 1 ? d[p + (i >> 1)] & 15 : d[p + (i >> 1)] >> 4); p += n + 1 >> 1; }
+		else {
+			const stop = p + head; if (stop > end) fail(CORRUPT); const [t, q] = readTable(d, p, stop, 6, 255), b = new Back(d, q, stop); let s1 = b.read(t.log), s2 = b.read(t.log);
+			for (;;) { w.push(t.sym[s1]); s1 = t.base[s1] + b.read(t.bits[s1]); if (b.over) { w.push(t.sym[s2]); break; } w.push(t.sym[s2]); s2 = t.base[s2] + b.read(t.bits[s2]); if (b.over) { w.push(t.sym[s1]); break; } if (w.length > 255) fail(CORRUPT); }
+			p = stop;
+		}
+		let sum = 0; for (const x of w) if (x) sum += 1 << x - 1; if (!sum || w.length > 255) fail(CORRUPT); const log = 32 - Math.clz32(sum), rest = (1 << log) - sum; if (log > 11 || rest & rest - 1) fail(CORRUPT); w.push(32 - Math.clz32(rest));
+		const sym = new Uint8Array(1 << log), len = new Uint8Array(1 << log); let at = 0; for (let k = 1; k <= log; k++) w.forEach((x, s) => { if (x === k) { const n = 1 << k - 1; sym.fill(s, at, at + n); len.fill(log + 1 - k, at, at + n); at += n; } });
+		return [{log, sym, len}, p];
+	};
+	const decodeHuff = (h, d, from, to, out, at, n) => {
+		const b = new Back(d, from, to), {log, sym, len} = h, mask = (1 << log) - 1; let s = b.read(log);
+		for (const end = at + n; at < end; at++) { out[at] = sym[s]; const l = len[s]; s = (s << l & mask) | b.read(l); }
+		if (b.pos + log !== b.from) fail(CORRUPT);
+	};
+	/** One compressed block into the state's output. */
+	const block = (st, d, p, end) => {
+		const kind = d[p] & 3, form = d[p] >> 2 & 3; let n, c = 0, streams = 1, lit;
+		if (kind < 2) { if (form === 1) { n = d[p] >> 4 | d[p + 1] << 4; p += 2; } else if (form === 3) { n = d[p] >> 4 | d[p + 1] << 4 | d[p + 2] << 12; p += 3; } else n = d[p++] >> 3; }
+		else {
+			streams = form === 0 ? 1 : 4;
+			if (form < 2) { const v = d[p] | d[p + 1] << 8 | d[p + 2] << 16; n = v >> 4 & 1023; c = v >> 14; p += 3; } else if (form === 2) { const v = (d[p] | d[p + 1] << 8 | d[p + 2] << 16 | d[p + 3] << 24) >>> 0; n = v >>> 4 & 16383; c = v >>> 18; p += 4; } else { const v = d[p] + d[p + 1] * 256 + d[p + 2] * 65536 + d[p + 3] * 16777216 + d[p + 4] * 4294967296; n = Math.floor(v / 16) & 262143; c = Math.floor(v / 4194304); p += 5; }
+		}
+		if (n > 131072) fail(CORRUPT);
+		if (kind === 0) { if (p + n > end) fail(CORRUPT); lit = d.subarray(p, p + n); p += n; } else if (kind === 1) { lit = new Uint8Array(n).fill(d[p++]); }
+		else {
+			let q = p; const stop = p + c; if (stop > end) fail(CORRUPT); if (kind === 2) [st.huff, q] = huffman(d, p, stop); if (!st.huff) fail(DICT); lit = new Uint8Array(n);
+			if (streams === 1) decodeHuff(st.huff, d, q, stop, lit, 0, n);
+			else { const a = [0, 1, 2].map(i => d[q + 2 * i] | d[q + 2 * i + 1] << 8), part = n + 3 >> 2; q += 6; const ends = [q + a[0], q + a[0] + a[1], q + a[0] + a[1] + a[2], stop]; if (ends[2] > stop || part * 3 > n) fail(CORRUPT); for (let i = 0; i < 4; i++) { decodeHuff(st.huff, d, q, ends[i], lit, i * part, i < 3 ? part : n - 3 * part); q = ends[i]; } }
+			p = stop;
+		}
+		let count = d[p++]; if (count > 127) { if (count === 255) { count = (d[p] | d[p + 1] << 8) + 32512; p += 2; } else count = (count - 128 << 8) + d[p++]; }
+		let from = 0; const start = st.size;
+		if (count) {
+			const modes = d[p++], pick = (mode, k, dflt, log, max) => { if (mode === 0) st[k] = dflt; else if (mode === 1) { if (d[p] > max) fail(CORRUPT); st[k] = only(d[p++]); } else if (mode === 2) [st[k], p] = readTable(d, p, end, log, max); else if (!st[k]) fail(CORRUPT); return st[k]; };
+			const ll = pick(modes >> 6, "ll", LL, 9, 35), of = pick(modes >> 4 & 3, "of", OF, 8, 31), ml = pick(modes >> 2 & 3, "ml", ML, 9, 52), b = new Back(d, p, end), {rep} = st; let a = b.read(ll.log), o = b.read(of.log), m = b.read(ml.log);
+			for (let i = 0; i < count; i++) {
+				const oc = of.sym[o], mc = ml.sym[m], lc = ll.sym[a]; let off = 2 ** oc + b.read(oc); const len = MLB[mc] + b.read(MLX[mc]), run = LLB[lc] + b.read(LLX[lc]);
+				if (off > 3) { off -= 3; rep[2] = rep[1]; rep[1] = rep[0]; rep[0] = off; } else { let k = off - 1 + (run === 0 ? 1 : 0); if (k === 0) off = rep[0]; else { off = k === 3 ? rep[0] - 1 : rep[k]; if (off < 1) fail(CORRUPT); if (k !== 1) rep[2] = rep[1]; rep[1] = rep[0]; rep[0] = off; } }
+				if (i < count - 1) { a = ll.base[a] + b.read(ll.bits[a]); m = ml.base[m] + b.read(ml.bits[m]); o = of.base[o] + b.read(of.bits[o]); }
+				if (from + run > n || b.over) fail(CORRUPT); st.room(run + len); const {out} = st; for (let j = 0; j < run; j++) out[st.size + j] = lit[from + j]; st.size += run; from += run; let t = st.size; if (off > t) fail(CORRUPT);
+				if (off >= len) out.copyWithin(t, t - off, t - off + len); else for (let j = 0; j < len; j++, t++) out[t] = out[t - off]; st.size += len;
+			}
+			b.done();
+		}
+		st.room(n - from); st.out.set(lit.subarray(from), st.size); st.size += n - from; if (st.size - start > 131072) fail(CORRUPT);
+	};
+	const rd = (d, p, n) => { let v = 0; for (let i = n - 1; i >= 0; i--) v = v * 256 + d[p + i]; return v; };
+	const MAGIC = 0xFD2FB528;
+	/** A frame's header: {size, content, window, check}, or null when more bytes are needed. */
+	const header = (d, p, end) => {
+		if (end - p < 4) return null; const m = rd(d, p, 4); if (m >= 0x184D2A50 && m <= 0x184D2A5F) return end - p < 8 ? null : {skip: 8 + rd(d, p + 4, 4)}; if (m !== MAGIC) fail(PREFIX); if (end - p < 5) return null;
+		const f = d[p + 4], single = f & 32, fcs = [single ? 1 : 0, 2, 4, 8][f >> 6], dic = [0, 1, 2, 4][f & 3], size = 5 + (single ? 0 : 1) + dic + fcs; if (f & 8) fail(UNSUPPORTED); if (end - p < size) return null; let q = p + 5, window = 0; if (!single) { const w = d[q++], e = 2 ** (10 + (w >> 3)); window = e + e / 8 * (w & 7); }
+		const id = rd(d, q, dic); q += dic; const content = fcs ? rd(d, q, fcs) + (fcs === 2 ? 256 : 0) : -1; return {size, content, window: single ? content : window, check: f & 4, dict: id};
+	};
+	class State {
+		constructor(hint) { this.out = new Uint8Array(Math.max(1024, hint)); this.size = 0; this.rep = [1, 4, 8]; this.huff = this.ll = this.ml = this.of = null; }
+		room(n) { if (this.size + n > this.out.length) { const o = new Uint8Array(Math.max(this.size + n, this.out.length * 2)); o.set(this.out.subarray(0, this.size)); this.out = o; } }
+	}
+	/** Blocks as far as they are there: the place after them. st.end once the frame is through. */
+	const blocks = (st, d, p, end, check) => {
+		while (!st.end) {
+			if (!st.last) { if (end - p < 3) break; const h = rd(d, p, 3), type = h >> 1 & 3, n = h >> 3, len = type === 1 ? 1 : n; if (type === 3 || n > 131072) fail(CORRUPT); if (end - p < 3 + len) break; p += 3; if (type === 2) block(st, d, p, p + n); else { st.room(n); if (type === 1) st.out.fill(d[p], st.size, st.size + n); else st.out.set(d.subarray(p, p + n), st.size); st.size += n; } p += len; st.last = h & 1; if (!st.last) continue; }
+			if (check) { if (end - p < 4) break; p += 4; } st.end = true;
+		}
+		return p;
+	};
+	const sizeOf = (d, p, end) => { const h = header(d, p, end); if (!h) fail(WRONG_SRC); if (h.skip) { if (p + h.skip > end) fail(WRONG_SRC); return h.skip; } let q = p + h.size; for (let last = 0; !last;) { if (q + 3 > end) fail(WRONG_SRC); const b = rd(d, q, 3); last = b & 1; if ((b >> 1 & 3) === 3) fail(CORRUPT); q += 3 + ((b >> 1 & 3) === 1 ? 1 : b >> 3); } q += h.check ? 4 : 0; if (q > end) fail(WRONG_SRC); return q - p; };
+	const decompress = (d, max = Infinity) => {
+		const parts = []; let p = 0, total = 0;
+		while (p < d.length) { const h = header(d, p, d.length); if (!h) fail(WRONG_SRC); if (h.skip) { p += h.skip; if (p > d.length) fail(WRONG_SRC); continue; } if (h.dict) fail(DICT); if (h.content > max - total) fail(SMALL_DST); const st = new State(Math.min(h.content < 0 ? d.length * 3 : h.content, 268435456)); p = blocks(st, d, p + h.size, d.length, h.check); if (!st.end) fail(WRONG_SRC); if (h.content >= 0 && st.size !== h.content) fail(CORRUPT); total += st.size; if (total > max) fail(SMALL_DST); parts.push(st.out.subarray(0, st.size)); }
+		if (parts.length === 1) return parts[0]; const out = new Uint8Array(total); p = 0; for (const x of parts) { out.set(x, p); p += x.length; } return out;
+	};
+	class Inflater {
+		constructor() { this.reset(); }
+		reset() { this.in = new Uint8Array(0); this.h = null; this.st = null; this.sent = 0; }
+		/** Takes from src, gives to dst: [bytes taken, bytes given, 0 when a frame is through]. */
+		step(src, dst) {
+			let took = 0, gave = 0;
+			for (;;) {
+				if (this.st && this.sent < this.st.size) { const n = Math.min(dst.length - gave, this.st.size - this.sent); dst.set(this.st.out.subarray(this.sent, this.sent + n), gave); gave += n; this.sent += n; if (this.sent < this.st.size) return [took, gave, 1]; }
+				if (this.st && this.st.end) { this.h = this.st = null; this.sent = 0; return [took, gave, 0]; }
+				// The window stays; older output is dropped.
+				if (this.st && this.sent > 4194304 + this.h.window * 2) { const {st} = this, keep = Math.min(this.sent, Math.max(this.h.window, 131072)); st.out.copyWithin(0, this.sent - keep, st.size); st.size -= this.sent - keep; this.sent = keep; }
+				const before = this.in.length, all = new Uint8Array(before + src.length - took); all.set(this.in); all.set(src.subarray(took), before); let p = 0;
+				if (!this.h) { this.h = header(all, 0, all.length); if (this.h) { if (this.h.skip) { if (all.length < this.h.skip) { this.h = null; this.in = all; return [src.length, gave, 1]; } took += this.h.skip - before; this.in = new Uint8Array(0); this.h = null; return [took, gave, 0]; } if (this.h.dict) fail(DICT); if (this.h.window > 2 ** 27 && this.h.content < 0) fail(WINDOW); p = this.h.size; this.st = new State(131072); } }
+				if (this.st) p = blocks(this.st, all, p, all.length, this.h.check);
+				if (this.st && this.st.end) { took += p - before; this.in = new Uint8Array(0); continue; }
+				this.in = all.slice(p); took = src.length; if (!this.st || this.sent >= this.st.size) return [took, gave, 1];
+			}
+		}
+	}
+	// ---- writing
+	const inverse = t => { const o = []; t.sym.forEach((s, x) => { const l = o[s] || (o[s] = new Int16Array(1 << t.log)); for (let i = 0; i < 1 << t.bits[x]; i++) l[t.base[x] + i] = x; }); return o; };
+	const LLE = inverse(LL), MLE = inverse(ML), OFE = inverse(OF);
+	const codeOf = (bases, size) => { const t = new Uint8Array(size); let c = 0; for (let i = 0; i < size; i++) { while (c + 1 < bases.length && bases[c + 1] <= i) c++; t[i] = c; } return v => v < size ? t[v] : (() => { let k = bases.length - 1; while (bases[k] > v) k--; return k; })(); };
+	const llCode = codeOf(LLB, 512), mlCode = codeOf(MLB, 515);
+	const head = new Int32Array(65536);
+	const encode = (d, from, to, last) => {
+		const size = to - from, hdr = (type, n) => { const v = n << 3 | type << 1 | (last ? 1 : 0); return [v & 255, v >> 8 & 255, v >> 16 & 255]; };
+		let same = size > 3; for (let i = from + 1; same && i < to; i++) same = d[i] === d[from]; if (same) return Uint8Array.from([...hdr(1, size), d[from]]);
+		const raw = () => { const o = new Uint8Array(size + 3); o.set(hdr(0, size)); o.set(d.subarray(from, to), 3); return o; }; if (size < 16) return raw();
+		head.fill(-1); const seqs = [], lits = new Uint8Array(size); let nl = 0, anchor = from, p = from, miss = 0; const at = i => d[i] | d[i + 1] << 8 | d[i + 2] << 16 | d[i + 3] << 24;
+		while (p + 4 <= to) {
+			const v = at(p), h = Math.imul(v, 2654435761) >>> 16, c = head[h]; head[h] = p;
+			if (c >= 0 && at(c) === v) { let n = 4; while (p + n < to && d[c + n] === d[p + n]) n++; const run = p - anchor; for (let i = anchor; i < p; i++) lits[nl++] = d[i]; seqs.push(run, n, p - c); const stop = p + n; for (let q = p + 1; q < stop && q + 4 <= to; q += n > 64 ? 8 : 2) head[Math.imul(at(q), 2654435761) >>> 16] = q; p = anchor = stop; miss = 0; }
+			else p += 1 + (miss++ >> 6);
+		}
+		const count = seqs.length / 3; if (!count) return raw(); for (let i = anchor; i < to; i++) lits[nl++] = d[i];
+		const out = new Uint8Array(size + 64 + count * 8); let o = 3; if (nl < 32) out[o++] = nl << 3; else if (nl < 4096) { out[o++] = nl << 4 & 255 | 4; out[o++] = nl >> 4; } else { out[o++] = nl << 4 & 255 | 12; out[o++] = nl >> 4 & 255; out[o++] = nl >> 12; }
+		out.set(lits.subarray(0, nl), o); o += nl; if (count < 128) out[o++] = count; else if (count < 32512) { out[o++] = (count >> 8) + 128; out[o++] = count & 255; } else { out[o++] = 255; out[o++] = count - 32512 & 255; out[o++] = count - 32512 >> 8; } out[o++] = 0;
+		let acc = 0, bits = 0; const put = (v, n) => { while (n > 16) { put(v & 65535, 16); v >>>= 16; n -= 16; } acc |= (v & (1 << n) - 1) << bits; bits += n; while (bits >= 8) { out[o++] = acc & 255; acc >>>= 8; bits -= 8; } };
+		let a = -1, m = -1, f = -1;
+		for (let i = count - 1; i >= 0; i--) {
+			const run = seqs[3 * i], len = seqs[3 * i + 1], off = seqs[3 * i + 2] + 3, lc = llCode(run), mc = mlCode(len), oc = 31 - Math.clz32(off);
+			if (a < 0) { a = LLE[lc].find(x => x >= 0 && LL.sym[x] === lc); m = MLE[mc].find(x => MLD && ML.sym[x] === mc); f = OFE[oc].find(x => OF.sym[x] === oc); }
+			else { let x = OFE[oc][f]; put(f - OF.base[x], OF.bits[x]); f = x; x = MLE[mc][m]; put(m - ML.base[x], ML.bits[x]); m = x; x = LLE[lc][a]; put(a - LL.base[x], LL.bits[x]); a = x; }
+			put(run - LLB[lc], LLX[lc]); put(len - MLB[mc], MLX[mc]); put(off - (1 << oc), oc);
+		}
+		put(m, 6); put(f, 5); put(a, 6); put(1, 1); if (bits) put(0, 8 - bits); if (o - 3 >= size) return raw(); out.set(hdr(2, o - 3)); return out.subarray(0, o);
+	};
+	const le = (v, n) => { const o = []; for (let i = 0; i < n; i++) { o.push(v % 256); v = Math.floor(v / 256); } return o; };
+	const join = list => { let n = 0; for (const x of list) n += x.length; const o = new Uint8Array(n); n = 0; for (const x of list) { o.set(x, n); n += x.length; } return o; };
+	const chunks = (d, last) => { const out = []; for (let p = 0; p < d.length || p === 0 && last; p += 131072) { const e = Math.min(d.length, p + 131072); out.push(encode(d, p, e, last && e === d.length)); } return out; };
+	const compress = d => { const n = d.length, k = n < 256 ? 0 : n < 65792 ? 1 : n < 4294967296 ? 2 : 3; return join([[...le(MAGIC, 4), k << 6 | 32, ...le(k === 1 ? n - 256 : n, [1, 2, 4, 8][k])], ...chunks(d, true)]); };
+	class Deflater {
+		constructor() { this.reset(); }
+		reset() { this.held = []; this.size = 0; this.open = false; this.out = new Uint8Array(0); this.ended = false; }
+		feed(d) { if (d.length) { this.held.push(d.slice()); this.size += d.length; } if (this.size >= 131072) this.flush(false); }
+		flush(last) { if (!this.size && !last) return; const list = [this.out]; if (!this.open) { list.push([...le(MAGIC, 4), 0, 7 << 3]); this.open = true; } list.push(...chunks(join(this.held), last)); this.out = join(list); this.held = []; this.size = 0; }
+		end() { if (!this.ended) { this.flush(true); this.ended = true; } }
+		/** What is ready, into dst: [bytes given, bytes left]. */
+		drain(dst) { const n = Math.min(dst.length, this.out.length); dst.set(this.out.subarray(0, n)); this.out = this.out.subarray(n); const left = this.out.length; if (this.ended && !left) this.reset(); return [n, left]; }
+	}
+	return {ZstdError, header, sizeOf, decompress, compress, Inflater, Deflater, bound: n => n + (n >> 8) + (n < 131072 ? 131072 - n >> 11 : 0)};
+})();
+// Native libraries that this page brings itself. A mod's own Java classes stay; only their native methods are answered here,
+// and System.loadLibrary finds the library. Mods move the packages, so classes are known by the end of their names.
+function installNativeLibraries(ctx){
+	const rt = ctx.rt, libs = [];
+	const u8 = a => { a = unwrapArray(a); return ArrayBuffer.isView(a) ? new Uint8Array(a.buffer, a.byteOffset, a.byteLength) : Uint8Array.from(a, x => x & 255); };
+	const bytes = d => { const a = rt._newPrimitiveArray(8, d.length), o = unwrapArray(a); if (ArrayBuffer.isView(o)) new Uint8Array(o.buffer, o.byteOffset, o.byteLength).set(d); else for (let i = 0; i < d.length; i++) o[i] = d[i] << 24 >> 24; return a; };
+	const enc = new TextEncoder(), dec = new TextDecoder("utf-8");
+	const utf = s => s === null || s === undefined ? null : rt.invokeStatic("java/nio/ByteBuffer", "wrap", "([B)Ljava/nio/ByteBuffer;", [bytes(enc.encode(s))]);
+	rt._jniLibrary = name => libs.some(l => l.file.test(name));
+	rt._jniFunction = (cls, method) => {
+		for (const l of libs) {
+			const m = l.classes.exec(cls.name); if (!m) continue;
+			const all = l.natives[m[1]], f = all && (all[method.name + method.descriptor] || all[method.name]);
+			return f || function () { throw rt.makeException("java/lang/UnsatisfiedLinkError", cls.name.replace(/\//g, ".") + "." + method.name + method.descriptor); };
+		}
+		return null;
+	};
+
+	// ---- sqlite-jdbc
+	const open = new Map(), conns = new WeakMap();
+	const flush = (path, db) => {
+		if (db.timer) { clearTimeout(db.timer); db.timer = 0; }
+		if (!db.dirty) return;
+		const from = Date.now(); db.dirty = false;
+		if (VFS.writeBytes(path, db.bytes(), false) === false) { db.dirty = true; console.warn("[webcraft-sqlite] could not write " + path); }
+		db.cost = Date.now() - from;
+	};
+	const database = (path, flags) => {
+		let db = open.get(path); if (db) return db;
+		db = new SqliteDb.Database();
+		if (path === "" || path === ":memory:") { db.memory = true; return db; }
+		const there = VFS.isFile(path); if (!there && !(flags & 4) || VFS.isDirectory(path)) throw new SqliteDb.SqlError("unable to open database file", SqliteDb.CANTOPEN);
+		if (there) { const b = VFS.readBytes(path); if (b) db.load(b instanceof Uint8Array ? b : Uint8Array.from(b)); }
+		else if (VFS.writeBytes(path, new Uint8Array(0), false) === false) throw new SqliteDb.SqlError("unable to open database file", SqliteDb.CANTOPEN);
+		db.path = path; open.set(path, db);
+		// The whole file is written at once, so a while after the first change, and seldom when it is large.
+		db.onDirty = () => { if (!db.timer && typeof setTimeout === "function") db.timer = setTimeout(() => { db.timer = 0; flush(path, db); }, Math.max(5000, (db.cost || 0) * 100)); };
+		return db;
+	};
+	const state = self => conns.get(self) || (() => { throw rt.makeException("java/sql/SQLException", "The database has been closed"); })();
+	const note = (c, e) => { if (!(e instanceof SqliteDb.SqlError)) { if (e && e.__cls) throw e; console.error("[webcraft-sqlite]", e); } c.code = e.code || 1; c.message = e.message; return c.code; };
+	const throwCode = (self, code) => { rt.invokeVirtual(self, "throwex", "(I)V", [code]); };
+	const stmt = (self, p) => state(self).statements.get(p);
+	const column = (self, p, i) => { const s = stmt(self, p), r = s && s.row; const v = r ? r[i] : null; return v === undefined ? null : v; };
+	const bind = (self, p, i, v) => { const s = stmt(self, p); if (!s) return 21; if (i < 1 || i > s.params.length) return note(state(self), new SqliteDb.SqlError("column index out of range", 25)); s.params[i - 1] = v; return 0; };
+	const colName = (self, p, i, k) => { const s = stmt(self, p), c = s && s.cols[i]; return c ? utf(c[k]) : null; };
+	libs.push({file: /^sqlitejdbc$/, classes: /(?:^|[\/_])sqlite\/core\/(NativeDB)$/, natives: {NativeDB: {
+		_open_utf8(name, flags) {
+			let path = dec.decode(u8(name)); if (/^file:/i.test(path)) path = decodeURIComponent(path.slice(5).replace(/[?#].*$/, "").replace(/^\/\/(localhost)?(?=\/)/, "")); if (path !== "" && path !== ":memory:") path = normalizePath(path, true);
+			const c = {code: 0, message: "not an error", statements: new Map(), next: 1n}; conns.set(this, c);
+			try { const db = database(path, flags); c.conn = new SqliteDb.Connection(db, !!(flags & 1)); } catch (e) { throwCode(this, note(c, e)); }
+			rt.putField(this, this.__cls, "pointer", "J", 1n);
+		},
+		_close() { const c = conns.get(this); if (!c) return; conns.delete(this); if (!c.conn) return; const {db} = c.conn; c.conn.close(); if (db.path && !db.conns) { flush(db.path, db); open.delete(db.path); } },
+		_exec_utf8(sql) { const c = state(this); c.code = 0; c.message = "not an error"; try { c.conn.exec(dec.decode(u8(sql))); return 0; } catch (e) { throwCode(this, note(c, e)); return c.code; } },
+		prepare_utf8(sql) { const c = state(this); c.code = 0; c.message = "not an error"; let s = null; try { s = c.conn.parse(dec.decode(u8(sql))); } catch (e) { throwCode(this, note(c, e)); } if (!s) return 0n; const p = c.next++; c.statements.set(p, s); return p; },
+		step(p) { const c = state(this), s = c.statements.get(p); if (!s) return 21; c.code = 0; c.message = "not an error"; try { return s.step() ? 100 : 101; } catch (e) { s.reset(); return note(c, e); } },
+		reset(p) { const s = stmt(this, p); if (s) s.reset(); return 0; }, finalize(p) { const c = conns.get(this); if (c) c.statements.delete(p); return 0; }, clear_bindings(p) { const s = stmt(this, p); if (s) s.params.fill(null); return 0; },
+		errmsg_utf8() { const c = conns.get(this); return utf(c ? c.message : "not an error"); }, libversion_utf8: () => utf("3.50.0"),
+		changes() { return BigInt(state(this).conn.changed); }, total_changes() { return BigInt(state(this).conn.total); },
+		bind_parameter_count(p) { const s = stmt(this, p); return s ? s.params.length : 0; }, column_count(p) { const s = stmt(this, p); return s ? s.cols.length : 0; },
+		column_type(p, i) { const v = column(this, p, i); return v === null ? 5 : typeof v === "bigint" ? 1 : typeof v === "number" ? 2 : typeof v === "string" ? 3 : 4; },
+		column_decltype_utf8(p, i) { return colName(this, p, i, "type"); }, column_table_name_utf8(p, i) { return colName(this, p, i, "table"); }, column_name_utf8(p, i) { return colName(this, p, i, "name"); },
+		column_text_utf8(p, i) { return utf(SqliteDb.toText(column(this, p, i))); },
+		column_blob(p, i) { const v = column(this, p, i); return v === null ? null : bytes(typeof v === "object" ? v : enc.encode(SqliteDb.toText(v))); },
+		column_double(p, i) { return Number(SqliteDb.toNum(column(this, p, i)) ?? 0); }, column_long(p, i) { return SqliteDb.toInt(column(this, p, i)) ?? 0n; }, column_int(p, i) { return Number(BigInt.asIntN(32, SqliteDb.toInt(column(this, p, i)) ?? 0n)); },
+		bind_null(p, i) { return bind(this, p, i, null); }, bind_int(p, i, v) { return bind(this, p, i, BigInt(v | 0)); }, bind_long(p, i, v) { return bind(this, p, i, BigInt(v)); }, bind_double(p, i, v) { return bind(this, p, i, Number.isNaN(v) ? null : v); },
+		bind_text_utf8(p, i, v) { return bind(this, p, i, v ? dec.decode(u8(v)) : null); }, bind_blob(p, i, v) { return bind(this, p, i, v ? u8(v).slice() : null); },
+		column_metadata(p) { const s = stmt(this, p), l = s ? s.cols : [], o = rt._newObjectArray("[Z", l.length); l.forEach((c, i) => { const t = c.table && state(this).conn.db.table(c.table), k = t ? t.colAt(c.name) : -1, a = rt._newPrimitiveArray(4, 3); if (k >= 0) { a[0] = t.cols[k].notNull ? 1 : 0; a[1] = t.pk && t.pk.includes(t.cols[k].name.toLowerCase()) ? 1 : 0; a[2] = t.auto && a[1] ? 1 : 0; } o[i] = a; }); return o; },
+		busy_timeout(ms) { state(this).conn.timeout = BigInt(ms); }, interrupt() {}, shared_cache: () => 0, enable_load_extension: () => 1, limit: (id, v) => [1000000000, 1000000, 2000, 1000, 500, 250000000, 1000, 10, 50000, 32766, 1000, 0][id] ?? -1,
+		serialize() { return bytes(state(this).conn.db.bytes()); }
+	}}});
+
+	// ---- zstd-jni
+	const CODES = {NoError: 0, Generic: 1, PrefixUnknown: 10, VersionUnsupported: 12, FrameParameterUnsupported: 14, FrameParameterWindowTooLarge: 16, CorruptionDetected: 20, ChecksumWrong: 22, DictionaryCorrupted: 30, DictionaryWrong: 32, DictionaryCreationFailed: 34, ParameterUnsupported: 40, ParameterOutOfBound: 42, TableLogTooLarge: 44, MaxSymbolValueTooLarge: 46, MaxSymbolValueTooSmall: 48, StageWrong: 60, InitMissing: 62, MemoryAllocation: 64, WorkSpaceTooSmall: 66, DstSizeTooSmall: 70, SrcSizeWrong: 72, DstBufferNull: 74};
+	const NAMES = {0: "No error detected", 1: "Error (generic)", 10: "Unknown frame descriptor", 12: "Version not supported", 14: "Unsupported frame parameter", 16: "Frame requires too much memory for decoding", 20: "Data corruption detected", 22: "Restored data doesn't match checksum", 30: "Dictionary is corrupted", 32: "Dictionary mismatch", 34: "Cannot create Dictionary from provided samples", 40: "Unsupported parameter", 42: "Parameter is out of bound", 44: "tableLog requires too much memory : unsupported", 60: "Operation not authorized at current processing stage", 62: "Context should be init first", 64: "Allocation error : not enough memory", 70: "Destination buffer is too small", 72: "Src size is incorrect", 74: "Operation on NULL destination buffer"};
+	const long = f => function (...a) { try { return BigInt(f.apply(this, a)); } catch (e) { if (e instanceof Zstd.ZstdError) return BigInt(-e.code); throw e; } };
+	const isError = v => v < 0n && v > -120n, codeOf = v => isError(v) ? Number(-v) : 0, part = (a, at, n) => { const b = u8(a); if (at < 0 || n < 0 || at + n > b.length) throw new Zstd.ZstdError(72); return b.subarray(at, at + n); };
+	const frame = (a, at, n) => Zstd.header(part(a, at, n), 0, n), content = long((a, at, n) => { try { const h = frame(a, at, n); return !h ? -2 : h.skip ? 0 : h.content; } catch (e) { return -2; } });
+	const pack = long((_, dst, at, room, src, from, n) => { const o = Zstd.compress(part(src, from, n)); if (o.length > room) return -70; part(dst, at, room).set(o); return o.length; });
+	const unpack = long((_, dst, at, room, src, from, n) => { const o = Zstd.decompress(part(src, from, n), room); part(dst, at, room).set(o); return o.length; });
+	const streams = new Map(); let nextStream = 1n; const make = T => () => { const p = nextStream++; streams.set(p, new T()); return p; }, free = p => { streams.delete(p); return 0n; }, again = p => { const s = streams.get(p); if (s) s.reset(); return 0n; };
+	const ctx0 = () => nextStream++, none = () => {}, zero = () => 0, at = (self, k) => Number(rt.getField(self, self.__cls, k, "J")), put = (self, k, v) => rt.putField(self, self.__cls, k, "J", BigInt(v)), ok = () => 0n;
+	const tuned = {}; for (const n of ["Checksums", "Level", "Long", "Workers", "OverlapLog", "JobSize", "TargetLength", "MinMatch", "SearchLog", "ChainLog", "HashLog", "WindowLog", "Strategy"]) tuned["setCompression" + n] = zero;
+	for (const n in CODES) tuned["err" + n] = () => BigInt(CODES[n]);
+	const limits = {magicNumber: -47205080, windowLogMin: 10, windowLogMax: 31, chainLogMin: 6, chainLogMax: 30, hashLogMin: 6, hashLogMax: 30, searchLogMin: 1, searchLogMax: 30, searchLengthMin: 3, searchLengthMax: 7, blockSizeMax: 131072, defaultCompressionLevel: 3, minCompressionLevel: -131072, maxCompressionLevel: 22};
+	for (const n in limits) tuned[n] = () => limits[n];
+	// The level only trades time for size, and a checksum only guards the frame: what is written is the same valid frame.
+	libs.push({file: /^(?:lib)?zstd-jni/, classes: /luben\/zstd\/(\w+)$/, natives: {
+		Zstd: {...tuned, setDecompressionLongMax: zero, isError: v => isError(v) ? 1 : 0, getErrorCode: v => BigInt(codeOf(v)), getErrorName: v => rt.toJavaString ? rt.toJavaString(NAMES[codeOf(v)] || "Unspecified error code") : NAMES[codeOf(v)] || "Unspecified error code", compressBound: long(n => Zstd.bound(Number(n))),
+			findFrameCompressedSize0: long((a, from, n) => Zstd.sizeOf(part(a, from, n), 0, n)), getFrameContentSize0: content, decompressedSize0: (...a) => { const v = content(...a); return v < 0n ? 0n : v; }, getDictIdFromFrame: long(a => { const h = frame(a, 0, unwrapArray(a).length); return h && h.dict || 0; })},
+		ZstdCompressCtx: {init: ctx0, free: none, setLevel0: none, setChecksum0: none, setContentSize0: none, setDictID0: none, reset0: ok, setPledgedSrcSize0: ok, compressByteArray0: pack},
+		ZstdDecompressCtx: {init: ctx0, free: none, reset0: ok, decompressByteArray0: unpack},
+		ZstdInputStreamNoFinalizer: {recommendedDInSize: () => 131075n, recommendedDOutSize: () => 131072n, createDStream: make(Zstd.Inflater), freeDStream: free, initDStream: p => Number(again(p)), resetDStream: again,
+			decompressStream: long(function (p, dst, room, src, n) { const s = at(this, "srcPos"), d = at(this, "dstPos"), [took, gave, more] = streams.get(p).step(part(src, s, n - s), part(dst, d, room - d)); put(this, "srcPos", s + took); put(this, "dstPos", d + gave); return more; })},
+		ZstdOutputStreamNoFinalizer: {recommendedCOutSize: () => 131591n, createCStream: make(Zstd.Deflater), freeCStream: free, resetCStream: again,
+			compressStream: long(function (p, dst, room, src, n) { const z = streams.get(p), s = at(this, "srcPos"); z.feed(part(src, s, n - s)); const [gave] = z.drain(part(dst, 0, room)); put(this, "srcPos", n); put(this, "dstPos", gave); return 1; }),
+			flushStream: long(function (p, dst, room) { const z = streams.get(p); z.flush(false); const [gave, left] = z.drain(part(dst, 0, room)); put(this, "dstPos", gave); return left; }),
+			endStream: long(function (p, dst, room) { const z = streams.get(p); z.end(); const [gave, left] = z.drain(part(dst, 0, room)); put(this, "dstPos", gave); return left; })}
+	}});
+}
 // What the voice mods use to describe PCM (javax.sound.sampled itself has no devices here).
 function installAudioFormat(ctx){
 	const rt = ctx.rt, AF = "javax/sound/sampled/AudioFormat", ENC = AF + "$Encoding";
@@ -7739,7 +8851,9 @@ function installAudioFormat(ctx){
 function installNettyUdp(ctx){
 	const rt = ctx.rt, N = "io/netty/", C = N + "channel/", J = "java/util/concurrent/", U = C + "web/";
 	if (typeof rt.invokeVirtual !== "function") return;
-	const reg = (name, spec) => { if (!rt.nativeClasses.has(name)) rt.registerNativeClass(name, {fallbackOnly: true, ...spec}); };
+	// Interfaces of the engine's Netty keep their own methods: its event loop is known here by them alone.
+	const shipped = name => rt._engine ? rt._engine.hasFile(name) : false;
+	const reg = (name, spec) => { if (!rt.nativeClasses.has(name) && !(spec.isInterface && shipped(name))) rt.registerNativeClass(name, {fallbackOnly: true, ...spec}); };
 	const obj = (cls, fields) => Object.assign({__cls: cls}, fields);
 	const err = (cls, m) => rt.makeException(cls, m);
 	const CTX = C + "ChannelHandlerContext", PIPE = C + "ChannelPipeline", HANDLER = C + "ChannelHandler", BUF = N + "buffer/ByteBuf";
@@ -7793,8 +8907,79 @@ function installNettyUdp(ctx){
 	reg(N + "util/concurrent/EventExecutor", {isInterface: true, interfaces: [N + "util/concurrent/EventExecutorGroup"]});
 	reg(GROUP, {isInterface: true, interfaces: [N + "util/concurrent/EventExecutorGroup"]});
 	reg(LOOP, {isInterface: true, interfaces: [GROUP, N + "util/concurrent/EventExecutor"]});
+	// What they return is Netty's own kind of future: java.util.concurrent's with listeners and a cause to ask for.
+	const SFUT = N + "util/concurrent/ScheduledFuture", LISTEN = N + "util/concurrent/GenericFutureListener", TASK = U + "Task", UNIT = "Ljava/util/concurrent/TimeUnit;", CALLS = J + "Callable";
+	reg(SFUT, {isInterface: true, interfaces: [NFUT, J + "ScheduledFuture"]});
+	const waits = fn => Object.assign(fn, {__waits: true}), call = (f, name, desc, args) => rt.invokeVirtual(f._in, name, desc, args);
+	const tell = (f, l) => {
+		// Netty logs what a listener throws and goes on.
+		try { rt.invokeInterface(l, LISTEN, "operationComplete", "(L" + NFUT + ";)V", [f]); } catch (e) { logHookErrorOnce(ctx, "Netty listener", "", e); }
+	};
+	const settle = (f, v, e) => {
+		if (f._done) return;
+		f._done = true; f._val = v === undefined ? null : v; f._err = e;
+		for (const l of f._ls.splice(0)) tell(f, l);
+	};
+	/** Waits for the end, however it comes. What the wait itself throws (a thread that steps aside, a timeout) goes on. */
+	const wait = (f, desc, args) => { if (!f._done) try { call(f, "get", desc, args); } catch (e) { if (!f._done) throw e; } };
+	const TIMED = "(J" + UNIT + ")Ljava/lang/Object;", PLAIN = "()Ljava/lang/Object;";
+	const awaiting = name => ({
+		[name + "()L" + NFUT + ";"]: waits(function () { wait(this, PLAIN, []); return this; }),
+		[name + "(J" + UNIT + ")Z"]: waits(function (n, u) {
+			try { wait(this, TIMED, [n, u]); } catch (e) { if (rt._getClassName(e) !== J + "TimeoutException") throw e; }
+			return this._done ? 1 : 0;
+		})
+	});
+	const syncing = waits(function () { wait(this, PLAIN, []); if (this._err) throw this._err; return this; });
+	reg(TASK, {interfaces: [SFUT, NFUT, J + "ScheduledFuture"], methods: {
+		...awaiting("await"), ...awaiting("awaitUninterruptibly"), sync: syncing, syncUninterruptibly: syncing,
+		["get" + PLAIN]: waits(function () { return call(this, "get", PLAIN, []); }), ["get" + TIMED]: waits(function (n, u) { return call(this, "get", TIMED, [n, u]); }),
+		isDone() { return this._done ? 1 : 0; }, isCancelled() { return this._gone ? 1 : 0; }, isCancellable() { return this._done ? 0 : 1; },
+		isSuccess() { return this._done && !this._err ? 1 : 0; }, cause() { return this._err; }, getNow() { return this._err ? null : this._val; },
+		cancel(b) {
+			if (this._done) return 0;
+			call(this, "cancel", "(Z)Z", [b]);
+			this._gone = true;
+			settle(this, null, err(J + "CancellationException", null));
+			return 1;
+		},
+		"getDelay(Ljava/util/concurrent/TimeUnit;)J"(u) { return this._in._record ? call(this, "getDelay", "(" + UNIT + ")J", [u]) : 0n; },
+		"compareTo(Ljava/lang/Object;)I"(o) { return this._in._record && o && o._in && o._in._record ? call(this, "compareTo", "(Ljava/lang/Object;)I", [o._in]) : 0; },
+		addListener(l) {
+			if (l == null) throw err("java/lang/NullPointerException", "listener");
+			if (this._done) tell(this, l); else this._ls.push(l);
+			return this;
+		},
+		removeListener(l) { const i = this._ls.indexOf(l); if (i >= 0) this._ls.splice(i, 1); return this; }
+	}});
+	const tasks = {};
+	for (const [name, task, more, netty] of [["submit", "Runnable", "", NFUT], ["submit", "Runnable", "Ljava/lang/Object;", NFUT], ["submit", "concurrent/Callable", "", NFUT], ["schedule", "Runnable", "J" + UNIT, SFUT],
+		["schedule", "concurrent/Callable", "J" + UNIT, SFUT], ["scheduleAtFixedRate", "Runnable", "JJ" + UNIT, SFUT], ["scheduleWithFixedDelay", "Runnable", "JJ" + UNIT, SFUT]]) {
+		const again = more[1] === "J", calls = task !== "Runnable", own = again ? "java/lang/Runnable" : CALLS, now = name === "submit";
+		const desc = "(L" + own + ";" + (now ? "" : more) + ")L" + J + (now ? "" : "Scheduled") + "Future;";
+		const made = function (r, ...a) {
+			if (r == null) throw err("java/lang/NullPointerException", "task");
+			const f = obj(TASK, {_in: null, _done: false, _gone: false, _val: null, _err: null, _ls: []});
+			const job = () => {
+				let v = null;
+				try { if (calls) v = rt.invokeInterface(r, CALLS, "call", PLAIN, []); else rt.invokeInterface(r, "java/lang/Runnable", "run", "()V", []); } catch (e) {
+					if (e && (e.__bgYield || e.__jvmStepLimit)) throw e;
+					const x = rt.wrapException(e);
+					settle(f, null, x);
+					throw x;
+				}
+				if (now && more) v = a[0];
+				if (!again) settle(f, v, null);
+				return v;
+			};
+			const at = again ? "run()V" : "call" + PLAIN;
+			f._in = rt.invokeSpecial(this, POOL, name, desc, [{__cls: own, __interfaces: [own], __jsCallable: job, __samMethodMap: {[at]: job, [at.slice(0, at.indexOf("("))]: job, __samArity: 0}}, ...now ? [] : a]);
+			return f;
+		};
+		for (const ret of [netty, J + (now ? "" : "Scheduled") + "Future"]) tasks[name + "(Ljava/" + (calls ? "util/" : "lang/") + task + ";" + more + ")L" + ret + ";"] = made;
+	}
 	const group = {superName: POOL, interfaces: [LOOP, GROUP, N + "util/concurrent/EventExecutor", N + "util/concurrent/EventExecutorGroup"], methods: {
-		next: self, isShuttingDown() { return this._shut ? 1 : 0; }, inEventLoop: () => 1,
+		...tasks, next: self, isShuttingDown() { return this._shut ? 1 : 0; }, inEventLoop: () => 1,
 		shutdownGracefully() {
 			for (const ch of this._chans || []) shut(ch);
 			rt.invokeVirtual(this, "shutdown", "()V", []);
@@ -7802,10 +8987,14 @@ function installNettyUdp(ctx){
 		}
 	}};
 	for (const d of ["()V", "(I)V", "(ILjava/util/concurrent/ThreadFactory;)V", "(Ljava/util/concurrent/ThreadFactory;)V", "(ILjava/util/concurrent/Executor;)V"]) group.methods["<init>" + d] = function () { this._maxWorkers = 1; this._chans = new Set(); };
+	// Loops without sockets, which mods use as a thread of their own.
+	const idle = {...group, methods: {...group.methods}}, EX = "Ljava/util/concurrent/Executor;", TF = "Ljava/util/concurrent/ThreadFactory;";
+	for (const d of [EX, "L" + GROUP + ";", "L" + GROUP + ";" + TF, "L" + GROUP + ";" + EX]) idle.methods["<init>(" + d + ")V"] = group.methods["<init>()V"];
+	for (const n of [C + "DefaultEventLoop", C + "DefaultEventLoopGroup", N + "util/concurrent/DefaultEventExecutorGroup"]) reg(n, idle);
 	reg(C + "nio/NioEventLoopGroup", group); reg(C + "epoll/EpollEventLoopGroup", {...group});
 	reg(C + "epoll/Epoll", {staticMethods: {isAvailable: () => 0, ensureAvailability() { throw err("java/lang/UnsatisfiedLinkError", "epoll"); }, unavailabilityCause: () => err("java/lang/UnsatisfiedLinkError", "epoll")}});
 	const GLOBAL = N + "util/concurrent/GlobalEventExecutor";
-	reg(GLOBAL, {superName: POOL, interfaces: group.interfaces, staticFields: {INSTANCE: obj(GLOBAL, {_maxWorkers: 1})}, fieldDescriptors: {INSTANCE: "L" + GLOBAL + ";"}, methods: {next: self, inEventLoop: () => 1}});
+	reg(GLOBAL, {superName: POOL, interfaces: group.interfaces, staticFields: {INSTANCE: obj(GLOBAL, {_maxWorkers: 1})}, fieldDescriptors: {INSTANCE: "L" + GLOBAL + ";"}, methods: {...tasks, next: self, inEventLoop: () => 1}});
 	const factory = {interfaces: [J + "ThreadFactory"], methods: {
 		"newThread(Ljava/lang/Runnable;)Ljava/lang/Thread;"(r) {
 			const t = rt.newInstance("java/lang/Thread", "(Ljava/lang/Runnable;Ljava/lang/String;)V", [r, this._name + "-" + (++this._n)]);
@@ -7977,6 +9166,40 @@ function installNettyUdp(ctx){
 	const GRP = C + "group/ChannelGroup";
 	reg(GRP, {isInterface: true, interfaces: ["java/util/Set"]});
 	reg(C + "group/DefaultChannelGroup", {superName: "java/util/HashSet", interfaces: [GRP], methods: {["<init>(L" + N + "util/concurrent/EventExecutor;)V"]() { rt.invokeSpecial(this, "java/util/HashSet", "<init>", "()V", []); }, close: () => null}});
+}
+// What of Netty's transports mods name beside datagrams. Event loops are Netty's own classes from the class pack. A page
+// has no sockets to select on, so a loop made for them waits for tasks alone, as one for local channels does.
+function installNettyTransports(ctx){
+	const rt = ctx.rt, N = "io/netty/", C = N + "channel/", BOOT = N + "bootstrap/AbstractBootstrap", CF = ")L" + C + "ChannelFuture;", AB = ")L" + BOOT + ";";
+	if (typeof rt.invokeVirtual !== "function") return;
+	const reg = (name, spec) => rt.registerNativeClass(name, {fallbackOnly: true, ...spec});
+	const FACTORY = "()L" + C + "IoHandlerFactory;";
+	const tasks = () => rt.invokeStatic(C + "local/LocalIoHandler", "newFactory", FACTORY, []);
+	reg(C + "nio/NioIoHandler", {interfaces: [C + "IoHandler"], staticMethods: {newFactory: tasks}});
+	for (const [dir, name] of [["epoll/", "Epoll"], ["kqueue/", "KQueue"]]) {
+		const cause = () => rt.makeException("java/lang/UnsatisfiedLinkError", "no netty_transport_native_" + name.toLowerCase() + " in java.library.path: ");
+		const fail = () => { throw cause(); };
+		if (!rt.nativeClasses.has(C + dir + name)) reg(C + dir + name, {staticMethods: {isAvailable: () => 0, ensureAvailability: fail, unavailabilityCause: cause}});
+		reg(C + dir + name + "IoHandler", {interfaces: [C + "IoHandler"], staticMethods: {newFactory: fail}});
+	}
+	const self = function () { return this; };
+	// A bootstrap ends in the one connect and the one bind there are.
+	const bind = function () { return rt.invokeVirtual(this, "bind", "(" + CF, []); };
+	reg(BOOT, {methods: {
+		["channelFactory(Lio/netty/channel/ChannelFactory;" + AB](f) { this._factory = f; return this; },
+		["channelFactory(Lio/netty/bootstrap/ChannelFactory;" + AB](f) { this._factory = f; return this; },
+		["bind(I" + CF]: bind, ["bind(Ljava/net/SocketAddress;" + CF]: bind, ["bind(Ljava/lang/String;I" + CF]: bind, ["bind(Ljava/net/InetAddress;I" + CF]: bind
+	}});
+	const BS = N + "bootstrap/Bootstrap", SBS = N + "bootstrap/ServerBootstrap";
+	reg(BS, {superName: BOOT, methods: {
+		["remoteAddress(Ljava/net/SocketAddress;)L" + BS + ";"](a) { this._to = a; return this; },
+		["connect(" + CF]() {
+			if (!this._to) throw rt.makeException("java/lang/IllegalStateException", "remoteAddress not set");
+			return rt.invokeVirtual(this, "connect", "(Ljava/net/SocketAddress;" + CF, [this._to]);
+		},
+		["clone()L" + BS + ";"]() { return Object.assign(rt.newInstance(BS, []), {_grp: this._grp, _handler: this._handler, _kind: this._kind, _factory: this._factory, _to: this._to}); }
+	}});
+	reg(SBS, {superName: BOOT, methods: {"<init>()V"() {}, childHandler: self, childOption: self, childAttr: self, group(g) { this._grp = g; return this; }}});
 }
 // Both engines call the same OpenAL device as the TeaVM channel. Use the
 // translator's NIO copy operations for sliced, non-native order and Wasm buffers.
@@ -8555,6 +9778,7 @@ newInputStream:function(ch){if(!ch){throw rt.makeException(_JL+"NullPointerExcep
 "newInputStream(Ljava/nio/channels/ReadableByteChannel;)Ljava/io/InputStream;":function(ch){if(!ch){throw rt.makeException(_JL+"NullPointerException","channel is null");}return _O(_JN+"channels/Channels$ChannelInputStream",{_ch:ch});}}});
 _R("org/lwjgl/BufferUtils",{
 staticMethods:{
+zeroBuffer(b){rt._buffers.putBytes(b,b._pos,new Uint8Array(rt._buffers.bytesOf(b,b._pos,b._limit-b._pos).length));},
 createByteBuffer(c){return makeTypedBufObj(_JN+"ByteBuffer",new ArrayBuffer(Math.max(0,toInt(c))),0,Math.max(0,toInt(c)),1,HOST_LE,true,null,0,null);},
 createShortBuffer(c){var n=Math.max(0,toInt(c));return makeTypedBufObj(_JN+"ShortBuffer",new ArrayBuffer(n*2),0,n,2,HOST_LE,true,null,0,null);},
 createIntBuffer(c){var n=Math.max(0,toInt(c));return makeTypedBufObj(_JN+"IntBuffer",new ArrayBuffer(n*4),0,n,4,HOST_LE,true,null,0,null);},
@@ -12287,12 +13511,6 @@ newSingleThreadScheduledExecutor(){return _O(_JUC+"ScheduledThreadPoolExecutor",
 newVirtualThreadPerTaskExecutor(){return _O(_JUC+"ThreadPoolExecutor",{_maxWorkers:0});},
 defaultThreadFactory(){return _O(_JUC+"ThreadFactory",{});}}});
 _R(_JUC+"LinkedBlockingQueue",{superName:_JU+"ArrayDeque"});
-_R(_JUC+"CountDownLatch",{
-methods:{
-"<init>"(c){this._count=Math.max(0,toInt(c));},
-countDown(){if(this._count>0){this._count--;}},
-await(){return true;},
-getCount(){return makeLong(ctx,this._count|0);}}});
 _R(_JL+"management/MemoryUsage",{
 methods:{
 getInit(){return makeLong(ctx,64*1024*1024);},
@@ -17159,7 +18377,11 @@ case 4:r=Math.floor(t*255+0.5);g=Math.floor(p*255+0.5);b=Math.floor(v*255+0.5);b
 case 5:r=Math.floor(v*255+0.5);g=Math.floor(p*255+0.5);b=Math.floor(q*255+0.5);break;}}
 return(0xff000000|((r&255)<<16)|((g&255)<<8)|(b&255))|0;}}});
 function makeLoggerMethods(prefixTag){
-function emit(level,self,msg,rest){
+function emit(level,self,msg,rest,marker){
+if(msg&&typeof msg==="object"&&!isJavaString(msg)){
+if(rt.isInstanceOf(msg,_JUF+"Supplier")||rt.isInstanceOf(msg,"org/apache/logging/log4j/util/Supplier")){msg=invokeJavaCallback(rt,msg,["get"],"()Ljava/lang/Object;",[]);}
+if(msg!==null&&!rt.isInstanceOf(msg,"org/apache/logging/log4j/message/Message")){msg=javaToString(rt,msg);}}
+if(rt._logGate&&!rt._logGate(level,self,msg,rest,marker||null)){return;}
 var name=self._logName||"mod";
 var l4Line=(typeof ctx._l4jLine==="function"&&(self._msgFactory||(msg&&typeof msg==="object"&&msg.__cls)))?ctx._l4jLine(self,msg,rest):null;
 var formatted=scrubSecretText(l4Line!=null?l4Line:formatSlf4j(rt,msg,rest));
@@ -17169,15 +18391,15 @@ else if(level==="warn"){console.warn(line);}
 else if(level==="debug"||level==="trace"){console.debug?console.debug(line):console.log(line);}
 else{console.info?console.info(line):console.log(line);}}
 var lm={
-getName(){return this._logName||"mod";}};
+getName(){return this._logFull||this._logName||"mod";}};
 var levels=["info","warn","error","debug","trace","fatal"];
 for(var i=0;i<levels.length;i++){
 (function(lv){
 var fn=function(msg){
-var rest=Array.prototype.slice.call(arguments,1);
+var rest=Array.prototype.slice.call(arguments,1),marker=null;
 if(msg&&typeof msg==="object"&&msg.__cls&&msg.__cls.indexOf("Marker")>=0){
-msg=rest.length>0?rest.shift():"";}
-emit(lv,this,msg,rest);};
+marker=msg;msg=rest.length>0?rest.shift():"";}
+emit(lv,this,msg,rest,marker);};
 addOverloads(lm,fn,[
 lv,
 lv+"(Ljava/lang/String;)V",
@@ -17192,9 +18414,18 @@ lv+"(Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V"
 lv+"(Lorg/slf4j/Marker;Ljava/lang/String;[Ljava/lang/Object;)V",
 lv+"(Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Throwable;)V"]);
 var enName="is"+lv.charAt(0).toUpperCase()+lv.slice(1)+"Enabled";
-addOverloads(lm,function(){return lv!=="trace";},[enName,enName+"()Z"]);})(levels[i]);}
+// The launcher's log configuration starts at INFO. Code behind this is for a developer's start and often wants more.
+addOverloads(lm,function(){return lv!=="trace"&&lv!=="debug";},[enName,enName+"()Z"]);})(levels[i]);}
+lm._emit=emit;
 return lm;}
-_R("org/slf4j/Logger",{isInterface:true,methods:makeLoggerMethods("mod")});
+var slfLoggerMethods=makeLoggerMethods("mod"),logEmit=slfLoggerMethods._emit;
+delete slfLoggerMethods._emit;
+_R("org/slf4j/Logger",{isInterface:true,methods:slfLoggerMethods});
+// A logger of a class has the class's whole name; the line on the console has its last part.
+function classLogger(cls,c){
+var cn=c&&(c._internalName||c._name);
+if(!cn){return _O(cls,{_logName:toJsStr(c)});}
+return _O(cls,{_logName:cn.split("/").pop(),_logFull:cn.replace(/\//g,".").replace(/\$/g,".")});}
 var slf4jLvlS=ctx.regEnum("org/slf4j/event/Level",["ERROR","WARN","INFO","DEBUG","TRACE"],{
 methods:{toInt(){return(40-(this._ordinal|0)*10)|0;}},
 staticMethods:{intToLevel(n){var v=toInt(n);if(v===40){return slf4jLvlS.ERROR;}if(v===30){return slf4jLvlS.WARN;}if(v===20){return slf4jLvlS.INFO;}if(v===10){return slf4jLvlS.DEBUG;}if(v===0){return slf4jLvlS.TRACE;}throw rt.makeException(_JL+"IllegalArgumentException","Level integer ["+v+"] not recognized.");}}});
@@ -17358,7 +18589,7 @@ var cn=arg&&(arg._internalName||arg._name);
 var n=cn?cn.split("/").pop():toJsStr(arg||"mod");
 return _O("org/slf4j/Logger",{_logName:n});},
 "getLogger(Ljava/lang/String;)Lorg/slf4j/Logger;"(s){return _O("org/slf4j/Logger",{_logName:toJsStr(s)});},
-"getLogger(Ljava/lang/Class;)Lorg/slf4j/Logger;"(c){var cn=c&&(c._internalName||c._name);var n=cn?cn.split("/").pop():toJsStr(c);return _O("org/slf4j/Logger",{_logName:n});}}});
+"getLogger(Ljava/lang/Class;)Lorg/slf4j/Logger;"(c){return classLogger("org/slf4j/Logger",c);}}});
 _R("org/apache/commons/lang3/builder/ToStringBuilder",{
 fallbackOnly:true,
 methods:{
@@ -17374,32 +18605,27 @@ toString(){
 var nm=(this._obj&&this._obj.__cls)?String(this._obj.__cls).replace(/\//g,"."):"Object";
 return nm+"["+(this._parts?this._parts.join(","):"")+"]";},
 build(){return this.toString();}}});
-_R("org/apache/logging/log4j/Logger",{isInterface:true,methods:Object.assign(makeLoggerMethods("mod"),{catching:NOOP_FN,
-getMessageFactory(){return this._msgFactory||ctx._l4jParamFactory||null;}})});
-if(rt&&typeof rt.registerNativeClass==="function"){
-var logIfEn=NOOP_FN;
-rt.registerNativeClass("org/apache/logging/log4j/core/Logger",{fallbackOnly:true,methods:{
-catching:NOOP_FN,
-logIfEnabled:logIfEn,
-"logIfEnabled(Ljava/lang/String;Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/Marker;Ljava/lang/CharSequence;Ljava/lang/Throwable;)V":logIfEn,
-"logIfEnabled(Ljava/lang/String;Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/Marker;Ljava/lang/String;Ljava/lang/Throwable;)V":logIfEn,
-"logIfEnabled(Ljava/lang/String;Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/Marker;Ljava/lang/Object;Ljava/lang/Throwable;)V":logIfEn,
-"logIfEnabled(Ljava/lang/String;Lorg/apache/logging/log4j/Level;Lorg/apache/logging/log4j/Marker;Lorg/apache/logging/log4j/message/Message;Ljava/lang/Throwable;)V":logIfEn}});
-rt.registerNativeClass("org/apache/logging/log4j/core/lookup/StrLookup",{fallbackOnly:true,isInterface:true,methods:{lookup:RET_NULL}});
-var l4jLookupObj=_O("org/apache/logging/log4j/core/lookup/StrLookup",{});
-rt.registerNativeClass("org/apache/logging/log4j/core/lookup/StrSubstitutor",{fallbackOnly:true,methods:{
-"<init>":NOOP_FN,
-getVariableResolver(){return this._resolver||l4jLookupObj;},
-setVariableResolver(r){this._resolver=r||l4jLookupObj;},
-replace(a,b){var s=arguments.length>=2?b:a;return s==null?null:toJsStr(s);}}});
-var l4jSubObj=_O("org/apache/logging/log4j/core/lookup/StrSubstitutor",{_resolver:l4jLookupObj});
-rt.registerNativeClass("org/apache/logging/log4j/core/config/Configuration",{fallbackOnly:true,isInterface:true,methods:{
-getStrSubstitutor(){return this._sub||l4jSubObj;},
-getName(){return "Default";},
-getLoggerConfig:RET_NULL,
-getRootLogger:RET_NULL}});
-rt.registerNativeClass("org/apache/logging/log4j/core/config/Configurator",{fallbackOnly:true,staticMethods:{
-setLevel:NOOP_FN,setAllLevels:NOOP_FN,setRootLevel:NOOP_FN,reconfigure:NOOP_FN}});}
+var l4jLevelName=function(l){var n=l&&l._name?String(l._name).toLowerCase():"info";return/^(fatal|error|warn|info|debug|trace)$/.test(n)?n:n==="off"?null:"info";};
+// log(Level, [Marker,] message, arguments...): at level OFF nothing is logged.
+var l4jLog=function(level,msg){
+var rest=Array.prototype.slice.call(arguments,2),marker=null,lv=l4jLevelName(level);
+if(rest.length&&(msg===null||typeof msg==="object"&&msg.__cls&&rt.isInstanceOf(msg,"org/apache/logging/log4j/Marker"))){marker=msg;msg=rest.shift();}
+while(rest.length&&rest[rest.length-1]===null){rest.pop();}
+if(lv&&(lv!=="trace"||rt._logTrace&&rt._logTrace(this))){logEmit(lv,this,msg,rest,marker);}};
+var l4jLogger=Object.assign(makeLoggerMethods("mod"),{
+getMessageFactory(){return this._msgFactory||ctx._l4jParamFactory||null;},
+log:l4jLog,
+logIfEnabled(_fqcn,level){l4jLog.apply(this,Array.prototype.slice.call(arguments,1));},
+logMessage(_fqcn,level,marker,msg,thrown){l4jLog.call(this,level,marker,msg,thrown);},
+printf(level,a,b,c){
+var has=arguments.length>3,args=unwrapArray(has?c:b)||[];
+l4jLog.call(this,level,has?a:null,rt.invokeStatic(_JL+"String","format","(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;",[has?b:a,makeObjectArray(rt,"Ljava/lang/Object;",Array.from(args))]));},
+"catching(Ljava/lang/Throwable;)V"(t){logEmit("error",this,"Catching",[t]);},
+"catching(Lorg/apache/logging/log4j/Level;Ljava/lang/Throwable;)V"(l,t){l4jLog.call(this,l,null,"Catching",t);},
+"throwing(Ljava/lang/Throwable;)Ljava/lang/Throwable;"(t){logEmit("error",this,"Throwing",[t]);return t;},
+"throwing(Lorg/apache/logging/log4j/Level;Ljava/lang/Throwable;)Ljava/lang/Throwable;"(l,t){l4jLog.call(this,l,null,"Throwing",t);return t;}});
+delete l4jLogger._emit;
+_R("org/apache/logging/log4j/Logger",{isInterface:true,methods:l4jLogger});
 _R("org/apache/logging/log4j/LogManager",{
 staticMethods:{
 getLogger(arg,factoryArg){
@@ -17410,7 +18636,7 @@ var n=!arg?"mod":(cn?cn.split("/").pop():toJsStr(arg));
 return _O("org/apache/logging/log4j/Logger",fac?{_logName:n,_msgFactory:fac}:{_logName:n});},
 "getLogger()Lorg/apache/logging/log4j/Logger;"(){return _O("org/apache/logging/log4j/Logger",{_logName:"mod"});},
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/Logger;"(s){return _O("org/apache/logging/log4j/Logger",{_logName:toJsStr(s)});},
-"getLogger(Ljava/lang/Class;)Lorg/apache/logging/log4j/Logger;"(c){var cn=c&&(c._internalName||c._name);var n=cn?cn.split("/").pop():toJsStr(c);return _O("org/apache/logging/log4j/Logger",{_logName:n});}}});
+"getLogger(Ljava/lang/Class;)Lorg/apache/logging/log4j/Logger;"(c){return classLogger("org/apache/logging/log4j/Logger",c);}}});
 /*log4j-messages-v1*/
 // log4j-api 2.26 message classes and factories, matching the real jar line for line (see the
 // log4j half of jdk_parity_selfcheck). Loggers made with LogManager.getLogger(name, factory)
@@ -17659,6 +18885,11 @@ factory(L4M+"ReusableMessageFactory",function(m,a){var o=_O(L4M+"ParameterizedMe
 ctx._l4jParamFactory=paramFactory;
 // A logger's line, built the way log4j builds it: through the logger's factory when it has one,
 // or from a Message passed directly.
+rt._logMessage=function(msg,rest){
+if(msg&&typeof msg==="object"&&msg.__cls&&rt.isInstanceOf(msg,MSG_I)){return msg;}
+var r=rest||[];
+if(r.length===1&&r[0]&&typeof r[0]==="object"&&typeof r[0].__cls==="string"&&r[0].__cls.charAt(0)==="["){r=Array.prototype.slice.call(r[0]);}
+return rt.invokeVirtual(paramFactory,"newMessage",r.length?D_NEWV:"(Ljava/lang/String;)Lorg/apache/logging/log4j/message/Message;",r.length?[msg,objArr(r)]:[msg]);};
 ctx._l4jLine=function(self,msg,rest){
 var mObj=null;
 if(msg&&typeof msg==="object"&&msg.__cls&&typeof rt.isInstanceOf==="function"&&rt.isInstanceOf(msg,MSG_I)){mObj=msg;}
@@ -17710,12 +18941,6 @@ lazy(sup){return makeLog4jLazy(sup,false,null);},
 relaxed(sup){return makeLog4jLazy(sup,false,null);},
 pure(sup){return makeLog4jLazy(sup,false,null);},
 value(v){return makeLog4jLazy(null,true,v);}}});
-_R("org/apache/logging/log4j/core/config/LoggerConfig",{methods:{getLevel(){return _O("org/apache/logging/log4j/Level",{_name:"INFO"});},setLevel:NOOP_FN,addAppender:NOOP_FN,removeAppender:NOOP_FN}});
-_R("org/apache/logging/log4j/core/config/Configuration",{isInterface:true,methods:{getLoggerConfig(){return _O("org/apache/logging/log4j/core/config/LoggerConfig",{});},getRootLogger(){return _O("org/apache/logging/log4j/core/config/LoggerConfig",{});}}});
-_R("org/apache/logging/log4j/core/LoggerContext",{methods:{start:NOOP_FN,stop:NOOP_FN,close:NOOP_FN,reconfigure:NOOP_FN,updateLoggers:NOOP_FN,getConfiguration(){return _O("org/apache/logging/log4j/core/config/Configuration",{});},getLogger(n){return _O("org/apache/logging/log4j/Logger",{_name:toJsStr(n||"")});}}});
-_R("org/apache/logging/log4j/core/config/Configurator",{staticMethods:{
-initialize(){return _O("org/apache/logging/log4j/core/LoggerContext",{});},
-reconfigure:NOOP_FN,setLevel:NOOP_FN,setRootLevel:NOOP_FN,setAllLevels:NOOP_FN,shutdown:NOOP_FN}});
 // log4j-core pieces mods build a log file sink from (JourneyMap's JMLogger): the page keeps logs on the
 // console, so the file appender starts and stops but writes nothing.
 var L4C="org/apache/logging/log4j/core/";
@@ -17766,10 +18991,11 @@ getLevel(){return this._level||null;},
 getMessage(){return this._message||null;},
 getThrown(){return this._thrown||null;},
 getTimeMillis(){return makeLong(ctx,this._timeMillis||0);},
-getThreadName(){return "Render thread";},
+getThreadName(){return this._thread||"Render thread";},
 toImmutable(){return this;},
 getSource(){return null;},
 isEndOfBatch:RET_FALSE,isIncludeLocation:RET_FALSE};
+_R(L4C+"LogEvent",{isInterface:true,interfaces:[_JI+"Serializable"]});
 _R(L4C+"impl/Log4jLogEvent",{
 interfaces:[L4C+"LogEvent"],
 methods:logEventMethods,
@@ -18535,7 +19761,8 @@ isModLoaded:_B(function(id){
 return!!getModContainersCache().byId[toJsStr(id)];}),
 getConfigDir(){VFS.mkdirs("/config");return _O(_JN+"file/Path",{_path:"/config"});},
 getConfigDirectory(){VFS.mkdirs("/config");return _O(_JI+"File",{_path:"/config"});},
-getGameDir(){return _O(_JN+"file/Path",{_path:"/"});},
+// The game's folder is the root here. On a desktop it always lies in another one, and mods ask for that one unchecked.
+getGameDir(){return _O(_JN+"file/Path",{_path:"/",_gameDir:true});},
 getGameDirectory(){return _O(_JI+"File",{_path:"/"});},
 getAllMods(){return _O(_JU+"ArrayList",{_arr:collectAllModContainers()});},
 getModContainer(id){
@@ -70414,7 +71641,9 @@ installJavaIoAndSystem(ctx);
 installJavaNioBuffers(ctx);
 installOpenAL(ctx);
 installOpus(ctx);
+installNativeLibraries(ctx);
 installNettyUdp(ctx);
+installNettyTransports(ctx);
 installAudioFormat(ctx);
 installJavaUtil(ctx);
 installGsonAndLoggers(ctx);

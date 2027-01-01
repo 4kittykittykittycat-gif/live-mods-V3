@@ -39,6 +39,9 @@ public final class WebMixin {
 		/** The methods of such a class that have the port's body in classBytes, as name and descriptor. */
 		String[] changed(String internalName);
 
+		/** Names and descriptors of the methods and lambdas only this port has. */
+		String[] added(String internalName);
+
 		byte[] resource(String path);
 
 		Class<?> load(String name, boolean initialize) throws ClassNotFoundException;
