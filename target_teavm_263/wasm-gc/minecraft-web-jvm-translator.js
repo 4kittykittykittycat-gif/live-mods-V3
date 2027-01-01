@@ -85010,7 +85010,7 @@ const tn=itgts[ti];
 if(!EM.isTable(tn)&&targets.has(tn)&&!rt.isAuthProtectedClass(tn)&&rt._classExists(tn)){
 try{rt._resolveClassNoInit(tn);}catch(_eT){}}}}
 if(_IA(itgts)&&itgts.length>0&&itgts.every(function(tn){return early.has(tn)||failedTargets.has(tn);}))continue;
-if(!cachedMap.has(icn))transform(icn,iraw);}
+if(!cachedMap.has(icn))transform(icn,iraw,true);}
 if(fullCacheable&&liveReady){
 for(const n of targets){
 if(cachedMap.has(n)||EM.isTable(n)||rt.isAuthProtectedClass(n)||early.has(n)||failedTargets.has(n))continue;
@@ -85062,8 +85062,8 @@ function wants(n){
 if(targets.has(n))return true;
 for(let i=0;i<owned.length;i++)if(n.startsWith(owned[i]))return true;
 return false;}
-/** The class file after all mixins, or the same one. */
-function transform(n,raw){
+/** The class file after all mixins, or the same one. ahead: nobody asked for the class yet. */
+function transform(n,raw,ahead){
 if(!ready||!wants(n))return raw;
 if(!targets.has(n)&&!bytesHasAscii(raw,MIXIN_ANNO_BYTES))return raw;
 if(busy.length!==0){
@@ -85097,6 +85097,9 @@ if(!inArm)scheduleSaveCache(false);}
 applied++;
 return outU8;
 }catch(x){
+// Mixin refuses an accessor that it applied to nothing: its target is absent (another mod, a part of the game that is not
+// here) or the mod's plugin turned it down. A JVM sees that only when code runs that names the class.
+if(ahead===true&&x&&x.__cls==="org/spongepowered/asm/mixin/transformer/throwables/IllegalClassLoadError")return raw;
 if(targets.has(n))failedTargets.add(n);
 dropped.push({target:n.replace(/\//g,"."),mixin:null,config:null,modId:null,reason:reasonOf(x)});
 o.say("Mixins of "+n+" failed",x);
