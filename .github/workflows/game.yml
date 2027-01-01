@@ -53,7 +53,7 @@ jobs:
 
   build:
     needs: plan
-    if: ${{ needs.plan.outputs.link == 'true' || (needs.plan.outputs.links == '' && needs.plan.outputs.packs == '' && needs.plan.outputs.voice != 'server' && needs.plan.outputs.quick == '[]') }}
+    if: ${{ needs.plan.outputs.link == 'true' || (needs.plan.outputs.links == '' && needs.plan.outputs.packs == '' && needs.plan.outputs.voice != 'server' && needs.plan.outputs.site == '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
@@ -233,6 +233,11 @@ jobs:
             target_teavm_263/build/mod-engine
             target_teavm_263/build/classes
             target_teavm_263/build/viaversion-assets
+      - name: What belongs to the links comes from their commit
+        if: needs.plan.outputs.links != github.sha
+        run: |
+          git fetch -q --depth 1 origin ${{ needs.plan.outputs.links }}
+          git checkout -q ${{ needs.plan.outputs.links }} -- patches scripts/mod_engine/engine.txt
       - name: Cache of tools and staging results
         uses: actions/cache@v4
         with:
@@ -356,7 +361,7 @@ jobs:
 
   voice:
     needs: [plan, site, corpus]
-    if: ${{ !cancelled() && needs.corpus.result == 'success' && (needs.plan.outputs.voice == 'server' || (needs.plan.outputs.voice == 'true' && needs.site.result == 'success')) }}
+    if: ${{ !cancelled() && needs.corpus.result == 'success' && (needs.plan.outputs.voice == 'server' || (needs.plan.outputs.voice == 'true' && (needs.site.result == 'success' || needs.plan.outputs.site != ''))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -367,7 +372,13 @@ jobs:
         with: { distribution: temurin, java-version: '25' }
       - if: needs.plan.outputs.voice == 'true'
         uses: actions/cache/restore@v4
-        with: { fail-on-cache-miss: true, key: "site-${{ github.run_id }}", path: site }
+        with: { fail-on-cache-miss: true, key: "site-${{ needs.plan.outputs.site || github.run_id }}", path: site }
+      - if: needs.plan.outputs.site != ''
+        run: |
+          for f in site/minecraft-web-*.js; do
+            g=target_teavm_263/wasm-gc/$(basename "$f")
+            [ -f "$g" ] && ! cmp -s "$f" "$g" && { rm -f "$f" "$f".br "$f".gz "$f".zst; cp "$g" "$f"; }
+          done || true
       - uses: actions/cache/restore@v4
         with:
           fail-on-cache-miss: true

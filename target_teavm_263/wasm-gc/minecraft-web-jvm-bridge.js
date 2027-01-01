@@ -7717,8 +7717,7 @@ function installOpus(ctx){
 		"decode([BI)[[S"(v, count) {
 			check(this, "Decoder");
 			const n = Math.max(1, count | 0), size = this._frame * this._ch, out = rt.createArray("[[S", n);
-			const lost = n > 1 ? decode(this, null, Math.min(3, n - 1) * this._frame) : null;
-			for (let i = 0; i < n - 1; i++) { const f = new Int16Array(size); if (lost) f.set(lost.subarray(i * size, (i + 1) * size)); out[i] = shorts(f); }
+			for (let i = 0; i < n - 1; i++) out[i] = shorts(i < 10 ? decode(this, null, this._frame) : new Int16Array(size));
 			out[n - 1] = shorts(decode(this, v, this._frame));
 			return out;
 		}
