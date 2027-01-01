@@ -1045,6 +1045,8 @@ const A = {NONE: 0, INVALID_NAME: 0xa001, INVALID_ENUM: 0xa002, INVALID_VALUE: 0
 // format -> [channels, sample type]
 const FORMATS = {0x1100: [1, "u8"], 0x1101: [1, "s16"], 0x1102: [2, "u8"], 0x1103: [2, "s16"], 0x10010: [1, "f32"], 0x10011: [2, "f32"]};
 const LEAD = 0.02; // seconds between alSourcePlay and the first sample, so the start does not click
+const MAX_SLACK = 0.3; // the most a stream is held back to survive long frames
+let slack = 0.05;
 let nextId = 0x40000000, nextHandle = 0x7c000001;
 const devices = new Set(), contexts = new Map(), captures = new Map();
 let ownCtx = null, labels = [], micState = "idle", alcError = 0;
@@ -1122,7 +1124,7 @@ function createContext() {
 		const b = e.buf;
 		e.pitch = s.pitch;
 		const skip = e.skip / b.rate;
-		e.at = Math.max(s.head, c.currentTime + (s.head ? 0.003 : LEAD));
+		e.at = Math.max(s.head, c.currentTime + (s.head ? 0.003 : LEAD + (s.fed ? slack : 0)));
 		e.end = e.at + Math.max(0, (b.frames - e.skip) / b.rate / s1(s.pitch));
 		s.head = e.end;
 		if (!b.frames || !b.pcm) return;
@@ -1141,7 +1143,15 @@ function createContext() {
 		if (s.state !== A.PLAYING) return;
 		const t = now();
 		while (s.done < s.queue.length && s.queue[s.done].end <= t) s.done++;
-		if (s.done === s.queue.length) { s.state = A.STOPPED; s.head = 0; }
+		if (s.done === s.queue.length) { s.state = A.STOPPED; if (s.fed) s.dry = s.head; s.head = 0; }
+	}
+	/** A stream starts again. Right after it ran dry the page was too slow for it, so it gets more time in hand;
+	    after a real pause a little less, down to none. */
+	function restream(s) {
+		if (!s.dry) return;
+		const gap = now() - s.dry;
+		s.dry = 0;
+		slack = gap < 0.5 ? Math.min(MAX_SLACK, slack + 0.05) : Math.max(0, slack - 0.01);
 	}
 	function silence(s) {
 		for (const e of s.queue) if (e.node) { try { e.node.stop(); } catch (x) {} e.node.disconnect(); e.node = null; }
@@ -1174,6 +1184,7 @@ function createContext() {
 	function play(s, resume) {
 		update(s);
 		const c = graph(s);
+		restream(s);
 		if (s.state === A.PLAYING && !resume) seek(s, 0);
 		if (s.state !== A.PAUSED) { s.done = 0; for (const e of s.queue) e.skip = 0; }
 		silence(s);
@@ -1221,7 +1232,7 @@ function createContext() {
 			if (sources.size >= 256) return fail(A.INVALID_VALUE);
 			const id = nextId++;
 			sources.set(id, {id, state: A.INITIAL, queue: [], done: 0, head: 0, gain: 1, minGain: 0, maxGain: 1, pitch: 1, looping: 0, relative: 0,
-				pos: [0, 0, 0], ref: 1, max: 3.4028235e38, roll: 1, model: 0xd002, dir: [0, 0, 0], inner: 360, outer: 360, outerGain: 0, out: null, pan: null, fixed: 0});
+				pos: [0, 0, 0], ref: 1, max: 3.4028235e38, roll: 1, model: 0xd002, dir: [0, 0, 0], inner: 360, outer: 360, outerGain: 0, out: null, pan: null, fixed: 0, fed: false, dry: 0});
 			return id;
 		},
 		deleteSources(ids) {
@@ -1243,6 +1254,7 @@ function createContext() {
 			if (s.fixed) return fail(A.INVALID_OPERATION);
 			update(s);
 			const c = s.state === A.PLAYING ? graph(s) : null;
+			if (ids.length) s.fed = true;
 			for (const b of ids) {
 				const e = {buf: buffers.get(b), at: 0, end: 0, skip: 0, pitch: 1, node: null};
 				e.buf.used++;
@@ -1385,8 +1397,8 @@ function openCapture(name, rate, format, size) {
 	if (!f || !(rate >= 8000 && rate <= 96000) || !(size > 0)) { alcError = 0xa004; return 0; }
 	const clean = name === DEFAULT_MIC ? "" : String(name || "");
 	if (clean && labels.length && !labels.some((l) => l.label === clean)) { alcError = 0xa004; return 0; }
-	// Keep at least a fifth of a second: a page may not run for that long, where a PC thread always does.
-	const ring = new Float32Array(Math.max(size, Math.ceil(rate / 5))), id = nextHandle++;
+	// Keep at least a second: a page may not run for a few long frames, where a PC thread always does.
+	const ring = new Float32Array(Math.max(size, rate)), id = nextHandle++;
 	const d = {id, name: clean, rate, channels: f[0], type: f[1], ring, at: 0, count: 0, started: false, closed: false, stream: null, ctx: null, node: null,
 		write(x) {
 			for (let i = 0; i < x.length; i++) {
