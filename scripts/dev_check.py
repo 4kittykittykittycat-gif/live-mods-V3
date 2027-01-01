@@ -28,13 +28,13 @@ Task = Callable[[], list[str] | None]
 
 EXCLUDED_MOD_FIXTURES = {"run_packs": "Binds an HTTP server and writes build/."}
 MOD_FIXTURES = """
-access_widener aes animals area_tools armor atomic_fields attachments campaign canopy check_table class_guard
-class_pack compare_terrain compat_120 compatibility compiled_calls compressed_stack computer crafting crops
-crosshair_compat cursor decay display engine_arrays engine_download engine_enum engine_init engine_time entrypoints
-exhibit face_storage factories fancymenu_compat feature_checks field_slots files food fork_join frame_capture gallery
-game_data game_input generated_blocks gson_output habitat handling harvest hidden_class_and_executor
-initializer_readers inspect_actions inspector_pipe jar_inflate jdk_channels jdk_net jdk_rest jdk_security jdk_xml
-key_options key_trials ladder lambda_fast landscape library_few library_logging library_stb
+access_widener aes animals area_tools armor async_spin atomic_fields attachments campaign canopy check_table
+class_guard class_pack compare_terrain compat_120 compatibility compiled_calls compressed_stack computer crafting
+crops crosshair_compat cursor decay display engine_arrays engine_download engine_enum engine_init engine_time
+entrypoints exhibit face_storage factories fancymenu_compat feature_checks field_slots files food fork_join
+frame_capture gallery game_data game_input generated_blocks gson_output habitat handling harvest
+hidden_class_and_executor initializer_readers inspect_actions inspector_pipe jar_inflate jdk_channels jdk_net jdk_rest
+jdk_security jdk_xml key_options key_trials ladder lambda_fast landscape library_few library_logging library_stb
 litematica_schematic_render live_log loader_evidence log_levels loggers login_mixins loop_watchdog market
 market_evidence menus migrations mixin_accessor_ahead mixin_arguments mixin_capture mixin_md_and_unsafe
 mod_compile_speed mod_reload_loop mod_ui_compat modpack_compile_perf movement narrowed_callback native_libraries
