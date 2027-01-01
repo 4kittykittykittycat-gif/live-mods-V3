@@ -13031,6 +13031,18 @@ _reg(_JU+"List",{isInterface:true,interfaces:[_COL,_ITB],methods:listStatics,sta
 _reg(_JU+"Set",{isInterface:true,interfaces:[_COL,_ITB],methods:setStatics,staticMethods:setStatics});};
 rt._installImmutableCollections();
 installReflectionAndCompatClasses(rt,opts);}
+// Mixins into protected auth classes that a mod does without. They stay blocked like any other, but are no error:
+// what they would change is already so, is off in the mod's own settings, or is handed to the mod here instead.
+// Each was read before it was listed. A function runs once the mod's classes are there, before its entrypoints.
+const AUTH_MIXINS_NOT_NEEDED=new Map([
+["de/kb1000/notelemetry/mixin/NewYggdrasilUserApiServiceMixin",null], // this game sends no telemetry
+["de/kb1000/notelemetry/mixin/YggdrasilUserApiServiceMixin",null],
+["org/embeddedt/modernfix/common/mixin/feature/remove_chat_signing/ProfileKeyPairManagerMixin",null], // off by default
+// It only reads the player's name, which any mod may ask for.
+["dev/imb11/sounds/mixin/UserMixin",rt=>{
+const mc=rt.invokeStatic("net/minecraft/client/Minecraft","getInstance","()Lnet/minecraft/client/Minecraft;",_EA);
+const user=rt.invokeVirtual(mc,"getUser","()Lnet/minecraft/client/User;",_EA);
+rt.putStatic("dev/imb11/sounds/SoundsClient","username","Ljava/lang/String;",rt.invokeVirtual(user,"getName","()Ljava/lang/String;",_EA));}]]);
 const AUTH_PROTECTED_CLASSES=Object.freeze(new Set([
 "net/minecraft/client/web/WebProfile",
 "net/minecraft/client/web/ProfileScreen",
@@ -58620,6 +58632,7 @@ if(!data||data.length<10||data[0]!==0xCA||data[1]!==0xFE||data[2]!==0xBA||data[3
 continue;}
 parsed=parseClass(data);}
 parsedClasses.set(parsed.name,parsed);
+if(AUTH_MIXINS_NOT_NEEDED.has(parsed.name))continue;
 const defCls=rt.defineClass(parsed,true);
 if(defCls&&lazySlice.sourceJar)defCls._sourceJar=lazySlice.sourceJar;
 rt._registerClassResource(parsed.name,lazySlice,modId);
@@ -58906,6 +58919,7 @@ if(typeof console!=="undefined"&&console.warn){
 console.warn("[EaglerJvmTranslator] Skipped fabric-api accessor targeting protected auth class: "+full+" -> "+authTgt);}}}}}
 const filteredParsedClasses=new Map();
 const blockedMixinSet=new Set();
+let blockedNotNeeded=0;
 for(const[mClsName,mParsed]of parsedClasses.entries()){
 if(preSkipFabricInjectors.has(mClsName))continue;
 const blockedAuthTarget=findBlockedAuthMixinTarget(mParsed);
@@ -58913,8 +58927,14 @@ if(blockedAuthTarget){
 blockedMixinSet.add(mClsName);
 rt.definedClasses.delete(mClsName);
 reportAuthBlock("mixin",blockedAuthTarget,modId+":"+mClsName);
+if(AUTH_MIXINS_NOT_NEEDED.has(mClsName)){
+blockedNotNeeded++;
+const standIn=AUTH_MIXINS_NOT_NEEDED.get(mClsName);
+if(standIn&&loadSide!=="server"){
+try{standIn(rt);}catch(err){errors.push("Stand-in for "+mClsName+" failed: "+formatErrorShort(err));}}
+}else{
 errors.push("Blocked Mixin "+mClsName+" targeting protected auth class: "+blockedAuthTarget);
-mixinsUnsupported++;
+mixinsUnsupported++;}
 }else{
 filteredParsedClasses.set(mClsName,mParsed);}}
 let effectiveMixinConfigs=mixinConfigs;
@@ -58953,7 +58973,7 @@ if(effectiveMixinConfigs.length===0)return;
 const mRes=bridge.attachMixins(rt,modRecord,effectiveMixinConfigs,filteredParsedClasses);
 if(mRes&&typeof mRes==="object"){
 if(typeof mRes.mixinsAttached==="number")mixinsAttached=mRes.mixinsAttached;
-if(typeof mRes.mixinsUnsupported==="number")mixinsUnsupported=mRes.mixinsUnsupported+blockedMixinSet.size;
+if(typeof mRes.mixinsUnsupported==="number")mixinsUnsupported=mRes.mixinsUnsupported+blockedMixinSet.size-blockedNotNeeded;
 if(mRes.mixinReport)modRecord.mixinReport=mRes.mixinReport;
 else if(_IA(mRes.attached)||_IA(mRes.unsupported))modRecord.mixinReport=mRes;
 if(_IA(mRes.unsupportedTargets)){
@@ -84793,8 +84813,8 @@ const ENGINE_IMPOSSIBLE_MODS=new Map([
 ["no-chat-reports","No Chat Reports hooks Mojang's desktop chat-signing service, which Webcraft's browser runtime does not use"],
 ["simple-voice-chat","Simple Voice Chat needs a voice relay, because browsers cannot open its UDP connection (see scripts/voice_relay.mjs)"],
 ["voicechat","Simple Voice Chat needs a voice relay, because browsers cannot open its UDP connection (see scripts/voice_relay.mjs)"],
-["plasmo-voice","Plasmo Voice needs raw UDP networking and desktop audio libraries that browsers block"],
-["plasmovoice","Plasmo Voice needs raw UDP networking and desktop audio libraries that browsers block"],
+["plasmo-voice","Plasmo Voice needs a voice relay, because browsers cannot open its UDP connection (see scripts/voice_relay.mjs)"],
+["plasmovoice","Plasmo Voice needs a voice relay, because browsers cannot open its UDP connection (see scripts/voice_relay.mjs)"],
 ["essential","Essential downloads a PC-only app inside Minecraft and needs direct P2P networking that browsers block"],
 ["essential-mod","Essential downloads a PC-only app inside Minecraft and needs direct P2P networking that browsers block"],
 ["essential-container","Essential downloads a PC-only app inside Minecraft and needs direct P2P networking that browsers block"],
@@ -84829,12 +84849,12 @@ function getEngineImpossibleModReason(id){
 const raw=String(id||"").trim().toLowerCase();
 if(!raw)return"";
 const dashed=raw.replace(/[\s_]+/g,"-");
-// Simple Voice Chat runs when the page has a voice relay. Its native codec is replaced in the bridge.
-if((dashed==="voicechat"||dashed==="simple-voice-chat")&&globalThis.WebcraftUdp&&globalThis.WebcraftUdp.available())return"";
+// The voice mods run when the page has a voice relay. Their native codec is replaced in the bridge.
+if(/^(voicechat|simple-voice-chat|plasmovoice|plasmo-voice)$/.test(dashed)&&globalThis.WebcraftUdp&&globalThis.WebcraftUdp.available())return"";
 return ENGINE_IMPOSSIBLE_MODS.get(raw)||ENGINE_IMPOSSIBLE_MODS.get(dashed)||"";}
 // Mods with Webcraft blanket patches or verified pure-Java fallbacks that must never be
 // flagged by generic native-library file scanning.
-const ENGINE_NATIVE_SAFE_MODS=new Set(["voicechat","simple-voice-chat",
+const ENGINE_NATIVE_SAFE_MODS=new Set(["voicechat","simple-voice-chat","plasmovoice","plasmo-voice",
 "distanthorizons","distant-horizons","bobby","vivecraft",
 "sound-physics-remastered","sound_physics_remastered","replaymod","flashback",
 "create-fly","create","flywheel","lithium","ferritecore","c2me",

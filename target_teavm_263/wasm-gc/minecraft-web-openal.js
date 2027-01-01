@@ -1072,10 +1072,19 @@ function attenuation(model, d, ref, max, roll) {
 	}
 }
 
+/** The gain of a directional source (specification 1.1, section 4.3.2); v points from the listener to it. */
+function cone(s, v, d) {
+	const n = Math.hypot(s.dir[0], s.dir[1], s.dir[2]);
+	if (n < 1e-6 || d < 1e-4 || s.inner >= 360) return 1;
+	const a = Math.acos(Math.max(-1, Math.min(1, -(v[0] * s.dir[0] + v[1] * s.dir[1] + v[2] * s.dir[2]) / (n * d)))) * 360 / Math.PI;
+	if (a <= s.inner) return 1;
+	return a >= s.outer ? s.outerGain : 1 + (s.outerGain - 1) * (a - s.inner) / (s.outer - s.inner);
+}
+
 function createContext() {
 	const buffers = new Map(), sources = new Map();
 	const listener = {pos: [0, 0, 0], at: [0, 0, -1], up: [0, 1, 0], gain: 1};
-	let error = 0, model = 0xd002;
+	let error = 0, model = 0xd002, perSource = false; // AL_EXT_source_distance_model
 	const fail = (e) => { if (!error) error = e; return 0; };
 	const now = () => { const c = audio(); return c ? c.currentTime : 0; };
 	const src = (id) => sources.get(id) || (fail(A.INVALID_NAME), null);
@@ -1086,7 +1095,7 @@ function createContext() {
 		let g = s.gain, pan = 0;
 		const p = s.pos, l = s.relative ? [0, 0, 0] : listener.pos;
 		const v = [p[0] - l[0], p[1] - l[1], p[2] - l[2]], d = Math.hypot(v[0], v[1], v[2]);
-		g *= attenuation(model, d, s.ref, s.max, s.roll);
+		g *= attenuation(perSource ? s.model : model, d, s.ref, s.max, s.roll) * cone(s, v, d);
 		g = Math.min(s.maxGain, Math.max(s.minGain, g)) * listener.gain;
 		if (d > 1e-4) {
 			const f = s.relative ? [0, 0, -1] : listener.at, u = s.relative ? [0, 1, 0] : listener.up;
@@ -1212,7 +1221,7 @@ function createContext() {
 			if (sources.size >= 256) return fail(A.INVALID_VALUE);
 			const id = nextId++;
 			sources.set(id, {id, state: A.INITIAL, queue: [], done: 0, head: 0, gain: 1, minGain: 0, maxGain: 1, pitch: 1, looping: 0, relative: 0,
-				pos: [0, 0, 0], ref: 1, max: 3.4028235e38, roll: 1, out: null, pan: null, fixed: 0});
+				pos: [0, 0, 0], ref: 1, max: 3.4028235e38, roll: 1, model: 0xd002, dir: [0, 0, 0], inner: 360, outer: 360, outerGain: 0, out: null, pan: null, fixed: 0});
 			return id;
 		},
 		deleteSources(ids) {
@@ -1269,7 +1278,12 @@ function createContext() {
 				case A.REF: s.ref = v[0]; break;
 				case A.MAXDIST: s.max = v[0]; break;
 				case A.ROLLOFF: s.roll = v[0]; break;
-				case A.DIRECTION: case A.VELOCITY: case 0x1001: case 0x1002: case 0x1022: break;
+				case A.MODEL: if (v[0] !== 0 && (v[0] < 0xd001 || v[0] > 0xd006)) return fail(A.INVALID_VALUE); s.model = v[0]; break;
+				case A.DIRECTION: if (v.length < 3) return fail(A.INVALID_ENUM); s.dir = v.slice(0, 3); break;
+				case 0x1001: s.inner = v[0]; break;
+				case 0x1002: s.outer = v[0]; break;
+				case 0x1022: s.outerGain = v[0]; break;
+				case A.VELOCITY: break;
 				case A.SAMPLE: seek(s, v[0] | 0); return;
 				case A.SEC: seek(s, Math.floor(v[0] * (s.queue.length ? s.queue[0].buf.rate : 48000))); return;
 				case A.BUFFER: {
@@ -1296,6 +1310,8 @@ function createContext() {
 				case A.SEC: return [s.queue.length ? offset(s) / s.queue[0].buf.rate : 0];
 				case A.GAIN: return [s.gain]; case A.MIN_GAIN: return [s.minGain]; case A.MAX_GAIN: return [s.maxGain];
 				case A.PITCH: return [s.pitch]; case A.LOOPING: return [s.looping]; case A.RELATIVE: return [s.relative];
+				case A.MODEL: return [s.model]; case A.DIRECTION: return s.dir.slice(); case A.VELOCITY: return [0, 0, 0];
+				case 0x1001: return [s.inner]; case 0x1002: return [s.outer]; case 0x1022: return [s.outerGain];
 				case A.POSITION: return s.pos.slice(); case A.REF: return [s.ref]; case A.MAXDIST: return [s.max]; case A.ROLLOFF: return [s.roll];
 				case A.BUFFER: return [s.fixed || (s.queue[s.done] ? s.queue[s.done].buf.id : 0)];
 				case A.TYPE: return [s.fixed ? 0x1028 : s.queue.length ? 0x1029 : 0x1030];
@@ -1315,6 +1331,8 @@ function createContext() {
 			if (p === A.ORIENTATION) return listener.at.concat(listener.up);
 			return [0, 0, 0];
 		},
+		enable(p, on) { if (p !== 0x200) return fail(A.INVALID_ENUM); perSource = on; for (const s of sources.values()) place(s); },
+		enabled(p) { if (p !== 0x200) fail(A.INVALID_ENUM); return p === 0x200 && perSource; },
 		distanceModel(v) { if (v !== 0 && (v < 0xd001 || v > 0xd006)) return fail(A.INVALID_ENUM); model = v; for (const s of sources.values()) place(s); },
 		number(p) { if (p === A.MODEL) return model; if (p === A.GAIN_LIMIT) return 16; if (p === 0xc003) return 343.3; if (p === 0xc000) return 1; fail(A.INVALID_ENUM); return 0; },
 		dispose() { this.deleteSources([...sources.keys()]); buffers.clear(); error = 0; }
@@ -1361,10 +1379,11 @@ async function listen(d) {
 		if (root.console) root.console.warn("[webcraft-voice] microphone " + micState + ": " + (e && e.message || e));
 	}
 }
+const DEFAULT_MIC = "Default microphone";
 function openCapture(name, rate, format, size) {
 	const f = FORMATS[format];
 	if (!f || !(rate >= 8000 && rate <= 96000) || !(size > 0)) { alcError = 0xa004; return 0; }
-	const clean = String(name || "");
+	const clean = name === DEFAULT_MIC ? "" : String(name || "");
 	if (clean && labels.length && !labels.some((l) => l.label === clean)) { alcError = 0xa004; return 0; }
 	// Keep at least a fifth of a second: a page may not run for that long, where a PC thread always does.
 	const ring = new Float32Array(Math.max(size, Math.ceil(rate / 5))), id = nextHandle++;
@@ -1399,7 +1418,8 @@ root.WebcraftVoiceAudio = {
 	newContext(device) { const id = nextHandle++; contexts.set(id, {id, device, al: createContext()}); return id; },
 	context: (id) => contexts.get(id) || null,
 	destroyContext(id) { const c = contexts.get(id); if (c) { c.al.dispose(); contexts.delete(id); } },
-	captureNames: () => { refreshLabels(); return labels.map((l) => l.label); },
+	// Browsers name the microphones only after permission, so the default one is always listed.
+	captureNames: () => { refreshLabels(); return [DEFAULT_MIC, ...labels.map((l) => l.label)]; },
 	openCapture,
 	hasCapture: (id) => captures.has(id),
 	startCapture(id) { const d = captures.get(id); if (d) { d.started = true; d.count = 0; if (d.ctx && d.ctx.state === "suspended") d.ctx.resume().catch(() => {}); } },

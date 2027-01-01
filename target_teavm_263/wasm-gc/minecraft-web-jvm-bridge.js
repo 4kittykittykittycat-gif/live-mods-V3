@@ -7227,6 +7227,7 @@ function installOpus(ctx){
 		if (!self._codec && o && o.ready) {
 			self._codec = o.create(self._rate, self._ch, self._app);
 			if (self._loss > 0) self._codec.ctl(4014, Math.round(self._loss * 100));
+			if (self._rateBps) self._codec.ctl(4002, self._rateBps);
 		}
 		return self._codec;
 	};
@@ -7255,6 +7256,25 @@ function installOpus(ctx){
 		"isClosed()Z"() { return this._open ? 0 : 1; }
 	};
 	rt.registerNativeClass(P + "NativeInitializer", {engine:true, overrideMod:true, staticMethods:{"load(Ljava/lang/String;)V": load, "isLoaded()Z": () => 1}});
+	// Plasmo Voice: the same codec behind its own JNI wrapper.
+	const Q = "com/plasmoverse/opus/", create = (cls, n) => (rate, stereo, frame, mode) => {
+		const o = {__cls: cls, _frame: frame | 0};
+		open(o, rate, stereo ? 2 : 1, n === 4 && mode ? rt.invokeVirtual(mode, "getApplication", "()I", []) | 0 : 2048);
+		return o;
+	};
+	const jni = {
+		"reset()V"() { reset(this); }, "close()V"() { reset(this); this._open = false; }, "isOpen()Z"() { return this._open ? 1 : 0; }
+	};
+	const need = (self, what) => { if (!self._open) throw rt.makeException(Q + "OpusException", what + " is closed"); };
+	rt.registerNativeClass(Q + "OpusLibrary", {engine:true, overrideMod:true, staticMethods:{"load()V": load}});
+	rt.registerNativeClass(Q + "OpusEncoder", {engine:true, overrideMod:true, staticMethods:{["create(IZIL" + Q + "OpusMode;)L" + Q + "OpusEncoder;"]: create(Q + "OpusEncoder", 4)}, methods:{...jni,
+		"encode([S)[B"(pcm) { need(this, "Encoder"); return encode(this, pcm); },
+		"setBitrate(I)V"(n) { this._rateBps = n | 0; if (this._codec) this._codec.ctl(4002, n | 0); },
+		"getBitrate()I"() { need(this, "Encoder"); return this._rateBps || 64000; }
+	}});
+	rt.registerNativeClass(Q + "OpusDecoder", {engine:true, overrideMod:true, staticMethods:{["create(IZI)L" + Q + "OpusDecoder;"]: create(Q + "OpusDecoder", 3)}, methods:{...jni,
+		"decode([B)[S"(v) { need(this, "Decoder"); return shorts(decode(this, v, this._frame)); }
+	}});
 	rt.registerNativeClass(P + "OpusEncoder", {engine:true, overrideMod:true, interfaces:["java/lang/AutoCloseable"], methods:{...common,
 		"<init>(IILde/maxhenkel/opus4j/OpusEncoder$Application;)V"(rate, ch, app) {
 			const n = app ? rt.invokeVirtual(app, "ordinal", "()I", []) | 0 : 0;
@@ -7285,6 +7305,211 @@ function installOpus(ctx){
 		}
 	}});
 }
+// What the voice mods use to describe PCM (javax.sound.sampled itself has no devices here).
+function installAudioFormat(ctx){
+	const rt = ctx.rt, AF = "javax/sound/sampled/AudioFormat", ENC = AF + "$Encoding";
+	if (rt.nativeClasses.has(AF)) return;
+	const enc = name => ({__cls: ENC, _n: name}), all = {};
+	for (const n of ["PCM_SIGNED", "PCM_UNSIGNED", "PCM_FLOAT", "ULAW", "ALAW"]) all[n] = enc(n);
+	const name = e => toJsStr(e._n), same = (a, b) => b && b.__cls === ENC && name(a) === name(b) ? 1 : 0;
+	rt.registerNativeClass(ENC, {staticFields: all, fieldDescriptors: Object.fromEntries(Object.keys(all).map(k => [k, "L" + ENC + ";"])), methods: {
+		"<init>(Ljava/lang/String;)V"(n) { this._n = toJsStr(n); },
+		"toString()Ljava/lang/String;"() { return name(this); }, "equals(Ljava/lang/Object;)Z"(o) { return same(this, o); },
+		"hashCode()I"() { return rt.invokeVirtual(name(this), "hashCode", "()I", []); }
+	}});
+	const init = (f, e, rate, bits, ch, frame, frameRate, big) => Object.assign(f, {_e: e, _r: Math.fround(rate), _b: bits | 0, _c: ch | 0, _f: frame | 0, _fr: Math.fround(frameRate), _be: big ? 1 : 0});
+	const show = (x, unit) => x === -1 ? "unknown " + unit + " rate" : rt.invokeStatic("java/lang/String", "valueOf", "(F)Ljava/lang/String;", [x]) + " Hz";
+	rt.registerNativeClass(AF, {methods: {
+		"<init>(FIIZZ)V"(rate, bits, ch, signed, big) { init(this, signed ? all.PCM_SIGNED : all.PCM_UNSIGNED, rate, bits, ch, ch === -1 || bits === -1 ? -1 : ((bits + 7) >> 3) * ch, rate, big); },
+		["<init>(L" + ENC + ";FIIIFZ)V"](e, rate, bits, ch, frame, fr, big) { init(this, e, rate, bits, ch, frame, fr, big); },
+		["getEncoding()L" + ENC + ";"]() { return this._e; }, "getSampleRate()F"() { return this._r; }, "getSampleSizeInBits()I"() { return this._b; },
+		"getChannels()I"() { return this._c; }, "getFrameSize()I"() { return this._f; }, "getFrameRate()F"() { return this._fr; }, "isBigEndian()Z"() { return this._be; },
+		["matches(L" + AF + ";)Z"](o) {
+			const fits = k => o[k] === -1 || o[k] === this[k];
+			return same(this._e, o._e) && fits("_c") && fits("_r") && fits("_b") && fits("_fr") && fits("_f") && (this._b <= 8 || this._be === o._be) ? 1 : 0;
+		},
+		"toString()Ljava/lang/String;"() {
+			return name(this._e) + " " + show(this._r, "sample") + ", " + (this._b === -1 ? "unknown bits per sample" : this._b + " bit") + ", " +
+				(this._c === 1 ? "mono" : this._c === 2 ? "stereo" : this._c === -1 ? " unknown number of channels" : this._c + " channels") + ", " +
+				(this._f === -1 ? "unknown frame size" : this._f + " bytes/frame") + ", " + (this._b > 8 ? this._be ? "big-endian" : "little-endian" : "");
+		}
+	}});
+}
+// Netty datagram channels over WebcraftUdp, for mods that open their own UDP connection (Plasmo Voice).
+// The pipeline runs inbound only: each packet passes the handlers in the order they were added.
+function installNettyUdp(ctx){
+	const rt = ctx.rt, N = "io/netty/", C = N + "channel/", J = "java/util/concurrent/";
+	if (typeof rt.invokeVirtual !== "function") return;
+	const reg = (name, spec) => { if (!rt.nativeClasses.has(name)) rt.registerNativeClass(name, {fallbackOnly: true, ...spec}); };
+	const obj = (cls, fields) => Object.assign({__cls: cls}, fields);
+	const err = (cls, m) => rt.makeException(cls, m);
+	const READ = "(L" + C + "ChannelHandlerContext;Ljava/lang/Object;)V";
+	const udp = () => { const u = root.WebcraftUdp; return u && u.available() ? u : null; };
+	// A datagram: the buffer and the two addresses. Reference counts follow the buffer.
+	const DP = C + "socket/DatagramPacket", HOLD = N + "buffer/ByteBufHolder", REF = N + "util/ReferenceCounted";
+	const view = b => { const o = obj(b.__cls, {...b}); return o; };
+	const same = (p, b) => obj(DP, {_b: b, _to: p._to, _from: p._from});
+	const self = function () { return this; };
+	reg(REF, {isInterface: true}); reg(HOLD, {isInterface: true, interfaces: [REF]});
+	reg(DP, {interfaces: [HOLD, REF], methods: {
+		["<init>(L" + N + "buffer/ByteBuf;Ljava/net/InetSocketAddress;)V"](b, to) { this._b = b; this._to = to; this._from = null; },
+		["<init>(L" + N + "buffer/ByteBuf;Ljava/net/InetSocketAddress;Ljava/net/InetSocketAddress;)V"](b, to, from) { this._b = b; this._to = to; this._from = from; },
+		content() { return this._b; }, sender() { return this._from || null; }, recipient() { return this._to || null; },
+		refCnt() { return this._freed ? 0 : 1; }, release() { return 0; }, retain: self, touch: self,
+		copy() { return same(this, rt.invokeVirtual(this._b, "copy", "()L" + N + "buffer/ByteBuf;", [])); },
+		duplicate() { return same(this, view(this._b)); }, retainedDuplicate() { return same(this, view(this._b)); },
+		replace(b) { return same(this, b); }
+	}});
+	// Futures here are always settled when they are returned.
+	const FUT = C + "ChannelFuture", PROM = C + "ChannelPromise";
+	const future = (ch, cause) => obj(PROM, {_ch: ch, _cause: cause || null});
+	const sync = function () { if (this._cause) throw this._cause; return this; };
+	reg(N + "util/concurrent/Future", {isInterface: true, interfaces: [J + "Future"]});
+	reg(FUT, {isInterface: true, interfaces: [N + "util/concurrent/Future"]});
+	reg(PROM, {interfaces: [FUT], methods: {
+		channel() { return this._ch; }, sync, syncUninterruptibly: sync, await: self, awaitUninterruptibly: self, get() { sync.call(this); return null; }, getNow: () => null,
+		isSuccess() { return this._cause ? 0 : 1; }, isDone: () => 1, isCancelled: () => 0, isVoid: () => 0, cancel: () => 0, cause() { return this._cause; },
+		setSuccess: self, trySuccess: () => 0, removeListener: self,
+		addListener(l) { rt.invokeInterface(l, N + "util/concurrent/GenericFutureListener", "operationComplete", "(L" + N + "util/concurrent/Future;)V", [this]); return this; }
+	}});
+	// Event loops are the scheduled executors that exist already.
+	const GROUP = C + "EventLoopGroup", LOOP = C + "EventLoop", POOL = J + "ScheduledThreadPoolExecutor";
+	reg(N + "util/concurrent/EventExecutorGroup", {isInterface: true, interfaces: [J + "ScheduledExecutorService"]});
+	reg(N + "util/concurrent/EventExecutor", {isInterface: true, interfaces: [N + "util/concurrent/EventExecutorGroup"]});
+	reg(GROUP, {isInterface: true, interfaces: [N + "util/concurrent/EventExecutorGroup"]});
+	reg(LOOP, {isInterface: true, interfaces: [GROUP, N + "util/concurrent/EventExecutor"]});
+	const stop = function () {
+		for (const ch of this._chans || []) shut(ch);
+		rt.invokeVirtual(this, "shutdown", "()V", []);
+		return future(null);
+	};
+	const group = {superName: POOL, interfaces: [LOOP], methods: {
+		"<init>": function () { this._maxWorkers = 1; this._chans = new Set(); },
+		next: self, shutdownGracefully: stop, isShuttingDown() { return this._shut ? 1 : 0; }, inEventLoop: () => 1
+	}};
+	for (const d of ["()V", "(I)V", "(ILjava/util/concurrent/ThreadFactory;)V", "(Ljava/util/concurrent/ThreadFactory;)V", "(ILjava/util/concurrent/Executor;)V"]) group.methods["<init>" + d] = group.methods["<init>"];
+	delete group.methods["<init>"];
+	reg(C + "nio/NioEventLoopGroup", group); reg(C + "epoll/EpollEventLoopGroup", {...group});
+	reg(C + "epoll/Epoll", {staticMethods: {isAvailable: () => 0, ensureAvailability() { throw err("java/lang/UnsatisfiedLinkError", "epoll"); }, unavailabilityCause: () => err("java/lang/UnsatisfiedLinkError", "epoll")}});
+	reg(N + "util/concurrent/GlobalEventExecutor", {superName: POOL, interfaces: [LOOP], staticFields: {INSTANCE: obj(N + "util/concurrent/GlobalEventExecutor", {_maxWorkers: 1})}, fieldDescriptors: {INSTANCE: "L" + N + "util/concurrent/GlobalEventExecutor;"}, methods: {next: self, inEventLoop: () => 1}});
+	const factory = {interfaces: [J + "ThreadFactory"], methods: {
+		"newThread(Ljava/lang/Runnable;)Ljava/lang/Thread;"(r) {
+			const t = rt.newInstance("java/lang/Thread", "(Ljava/lang/Runnable;Ljava/lang/String;)V", [r, this._name + "-" + (++this._n)]);
+			rt.invokeVirtual(t, "setDaemon", "(Z)V", [this._daemon]);
+			return t;
+		}
+	}};
+	for (const d of ["(Ljava/lang/String;)V", "(Ljava/lang/String;Z)V", "(Ljava/lang/String;I)V", "(Ljava/lang/String;ZI)V"]) factory.methods["<init>" + d] = function (n, x) { this._name = toJsStr(n); this._daemon = d.includes("Z") && x ? 1 : 0; this._n = 0; };
+	reg(N + "util/concurrent/DefaultThreadFactory", factory);
+	// Handlers
+	const IN = C + "ChannelInboundHandler", ADAPT = C + "ChannelInboundHandlerAdapter", CTX = C + "ChannelHandlerContext";
+	const pass = (c, m) => rt.invokeInterface(c, CTX, "fireChannelRead", "(Ljava/lang/Object;)L" + CTX + ";", [m]);
+	reg(C + "ChannelHandlerAdapter", {interfaces: [C + "ChannelHandler"], methods: {"<init>()V"() {}, isSharable: () => 0, handlerAdded() {}, handlerRemoved() {}, exceptionCaught(c, e) { rt.invokeInterface(c, CTX, "fireExceptionCaught", "(Ljava/lang/Throwable;)L" + CTX + ";", [e]); }}});
+	reg(IN, {isInterface: true, interfaces: [C + "ChannelHandler"]});
+	const quiet = {}; for (const n of ["channelRegistered", "channelUnregistered", "channelActive", "channelInactive", "channelReadComplete", "channelWritabilityChanged", "userEventTriggered"]) quiet[n] = () => {};
+	reg(ADAPT, {superName: C + "ChannelHandlerAdapter", interfaces: [IN], methods: {"<init>()V"() {}, ...quiet, channelRead: pass}});
+	reg(C + "ChannelInitializer", {superName: ADAPT, methods: {"<init>()V"() {}}});
+	reg(C + "ChannelDuplexHandler", {superName: ADAPT, methods: {"<init>()V"() {}}});
+	reg(N + "handler/flush/FlushConsolidationHandler", {superName: ADAPT, methods: {"<init>()V"() {}, "<init>(I)V"() {}, "<init>(IZ)V"() {}}});
+	reg(C + "SimpleChannelInboundHandler", {superName: ADAPT, methods: {
+		"<init>()V"() {}, "<init>(Z)V"() {}, "<init>(Ljava/lang/Class;)V"() {},
+		channelRead(c, m) { rt.invokeVirtual(this, "channelRead0", READ, [c, m]); }
+	}});
+	reg(N + "handler/codec/MessageToMessageDecoder", {superName: ADAPT, methods: {
+		"<init>()V"() {}, "<init>(Ljava/lang/Class;)V"() {},
+		channelRead(c, m) {
+			const out = rt.newInstance("java/util/ArrayList", "()V", []);
+			rt.invokeVirtual(this, "decode", "(L" + CTX + ";Ljava/lang/Object;Ljava/util/List;)V", [c, m, out]);
+			const n = rt.invokeVirtual(out, "size", "()I", []) | 0;
+			for (let i = 0; i < n; i++) pass(c, rt.invokeVirtual(out, "get", "(I)Ljava/lang/Object;", [i]));
+		}
+	}});
+	const step = (ch, at, method, arg) => {
+		const h = (ch._pipeline && ch._pipeline._handlers) || [];
+		if (at >= h.length) { if (method === "exceptionCaught") logHookErrorOnce(ctx, "Netty UDP", ch._mod, arg); return; }
+		const c = obj(CTX, {_ch: ch, _at: at, _nm: h[at][0]});
+		const desc = method === "channelRead" ? READ : "(L" + CTX + ";Ljava/lang/Throwable;)V";
+		try { rt.invokeVirtual(h[at][1], method, desc, [c, arg]); }
+		catch (e) { if (method === "exceptionCaught") logHookErrorOnce(ctx, "Netty UDP", ch._mod, e); else step(ch, at, "exceptionCaught", e); }
+	};
+	const ch = name => function (...a) { return rt.invokeVirtual(this._ch, name[0], name[1], a); };
+	const write = "(Ljava/lang/Object;)L" + FUT + ";", CH = C + "Channel";
+	reg(CTX, {methods: {
+		channel() { return this._ch; }, name() { return this._nm; }, handler() { return this._ch._pipeline._handlers[this._at][1]; }, executor() { return this._ch._group; },
+		pipeline: ch(["pipeline", "()L" + C + "ChannelPipeline;"]), alloc: ch(["alloc", "()L" + N + "buffer/ByteBufAllocator;"]),
+		fireChannelRead(m) { step(this._ch, this._at + 1, "channelRead", m); return this; },
+		fireExceptionCaught(e) { step(this._ch, this._at + 1, "exceptionCaught", e); return this; },
+		write: ch(["writeAndFlush", write]), writeAndFlush: ch(["writeAndFlush", write]), flush: self, close: ch(["close", "()L" + FUT + ";"]),
+		isRemoved: () => 0
+	}});
+	const ALLOC = N + "buffer/ByteBufAllocator", alloc = obj(ALLOC, {});
+	const buf = n => rt.invokeStatic(N + "buffer/Unpooled", "buffer", "(I)L" + N + "buffer/ByteBuf;", [typeof n === "number" ? n : 256]);
+	reg(ALLOC, {staticFields: {DEFAULT: alloc}, fieldDescriptors: {DEFAULT: "L" + ALLOC + ";"}, methods: {buffer: buf, ioBuffer: buf, heapBuffer: buf, directBuffer: buf}});
+	// The channel
+	const NIO = C + "socket/nio/NioDatagramChannel", DG = C + "socket/DatagramChannel";
+	const addr = (host, port) => rt.newInstance("java/net/InetSocketAddress", "(Ljava/lang/String;I)V", [host, port]);
+	const hostOf = a => { const ia = rt.invokeVirtual(a, "getAddress", "()Ljava/net/InetAddress;", []); return String(ia && ia._hostName || toJsStr(rt.invokeVirtual(a, "getHostString", "()Ljava/lang/String;", []))).toLowerCase(); };
+	const portOf = a => rt.invokeVirtual(a, "getPort", "()I", []) | 0;
+	const shut = c => { if (c._closed) return; c._closed = true; if (c._udp) c._udp.close(); if (c._group && c._group._chans) c._group._chans.delete(c); };
+	const drain = c => {
+		const box = c._udp.inbox;
+		while (box.length && !c._closed) {
+			const p = box.shift();
+			if (c._peer && (p.port !== c._peer.port || p.host !== c._peer.host)) continue;
+			const b = rt.invokeStatic(N + "buffer/Unpooled", "wrappedBuffer", "([B)L" + N + "buffer/ByteBuf;", [new Int8Array(p.data.buffer, p.data.byteOffset, p.data.length)]);
+			step(c, 0, "channelRead", obj(DP, {_b: b, _to: c._local, _from: c._remote || addr(p.host, p.port)}));
+		}
+	};
+	const send = function (m) {
+		if (this._closed) return future(this, err("java/nio/channels/ClosedChannelException", null));
+		if (!m || m.__cls !== DP) return future(this, err("java/lang/UnsupportedOperationException", "unsupported message type"));
+		const b = m._b, to = m._to || this._remote;
+		if (!to) return future(this, err("java/nio/channels/NotYetConnectedException", null));
+		this._udp.send(hostOf(to), portOf(to), b._u8.slice(b._rIdx | 0, b._wIdx | 0));
+		return future(this);
+	};
+	reg(DG, {isInterface: true, interfaces: [CH]});
+	const live = function () { return this._closed ? 0 : 1; };
+	reg(NIO, {interfaces: [DG], methods: {
+		"<init>()V"() {},
+		remoteAddress() { return this._remote || null; }, localAddress() { return this._local || null; }, alloc: () => alloc, eventLoop() { return this._group; },
+		voidPromise() { return future(this); }, newPromise() { return future(this); }, newSucceededFuture() { return future(this); }, closeFuture() { return future(this); },
+		write: send, writeAndFlush: send, flush: self, read: self, isOpen: live, isActive: live, isRegistered: live, isWritable: live, isConnected() { return this._remote && !this._closed ? 1 : 0; },
+		close() { shut(this); return future(this); }, disconnect() { shut(this); return future(this); }
+	}});
+	const start = (boot, host, port) => {
+		const c = obj(NIO, {_group: boot._grp, _mod: rt.currentModId || ""});
+		try {
+			if (boot._kind !== NIO) throw err("java/lang/UnsupportedOperationException", "Only datagram channels can be opened in a browser");
+			// Nobody can send a packet to a browser, so it can connect to a voice server but not be one.
+			if (!host) throw err("java/net/BindException", "A browser cannot host a voice server");
+			const u = udp(), s = u && u.open();
+			if (!s) throw err("java/net/SocketException", "No voice relay is configured");
+			c._udp = s; c._local = addr("0.0.0.0", 49152 + Math.floor(Math.random() * 16000));
+			c._remote = addr(host, port); c._peer = {host: hostOf(c._remote), port};
+			const h = boot._handler;
+			if (h && rt.isInstanceOf(h, C + "ChannelInitializer")) rt.invokeVirtual(h, "initChannel", "(L" + CH + ";)V", [c]);
+			else if (h) rt.invokeInterface(rt.invokeVirtual(c, "pipeline", "()L" + C + "ChannelPipeline;", []), C + "ChannelPipeline", "addLast", "(Ljava/lang/String;L" + C + "ChannelHandler;)L" + C + "ChannelPipeline;", ["handler", h]);
+			if (boot._grp && boot._grp._chans) boot._grp._chans.add(c);
+			s.onpacket = () => drain(c);
+			return future(c);
+		} catch (e) { if (c._udp) shut(c); return future(c, e); }
+	};
+	const BOOT = N + "bootstrap/AbstractBootstrap";
+	reg(BOOT, {methods: {
+		"<init>()V"() {}, group(g) { this._grp = g; return this; }, handler(h) { this._handler = h; return this; }, option: self, attr: self, localAddress: self,
+		channel(c) { this._kind = c && (c._internalName || toJsStr(rt.invokeVirtual(c, "getName", "()Ljava/lang/String;", [])).replace(/\./g, "/")); return this; },
+		bind() { return start(this, null, 0); }
+	}});
+	reg(N + "bootstrap/Bootstrap", {superName: BOOT, methods: {
+		"<init>()V"() {},
+		"connect(Ljava/lang/String;I)Lio/netty/channel/ChannelFuture;"(h, p) { return start(this, toJsStr(h), p | 0); },
+		"connect(Ljava/net/SocketAddress;)Lio/netty/channel/ChannelFuture;"(a) { return start(this, hostOf(a), portOf(a)); }
+	}});
+	const GRP = C + "group/ChannelGroup";
+	reg(GRP, {isInterface: true, interfaces: ["java/util/Set"]});
+	reg(C + "group/DefaultChannelGroup", {superName: "java/util/HashSet", interfaces: [GRP], methods: {["<init>(L" + N + "util/concurrent/EventExecutor;)V"]() { rt.invokeSpecial(this, "java/util/HashSet", "<init>", "()V", []); }, close: () => null}});
+}
 // Both engines call the same OpenAL device as the TeaVM channel. Use the
 // translator's NIO copy operations for sliced, non-native order and Wasm buffers.
 function installOpenAL(ctx){
@@ -7293,7 +7518,11 @@ function installOpenAL(ctx){
 	const rt = ctx.rt, prefix = "org/lwjgl/openal/";
 	const api = () => binding.get();
 	const voice = root.WebcraftVoiceAudio || null, threadCtx = new WeakMap(), threadCaps = new WeakMap(), mainThread = {};
-	const thread = () => (rt._bgActiveFiber && rt._bgActiveFiber.threadObj) || rt._mainThreadObj || mainThread;
+	// A pool of one worker is one thread in Java. Here each of its tasks gets its own, so the pool stands for it.
+	const thread = () => {
+		const f = rt._bgActiveFiber, pool = f && f._execObj;
+		return pool && pool._maxWorkers === 1 ? pool : (f && f.threadObj) || rt._mainThreadObj || mainThread;
+	};
 	const threadVoice = () => { const id = voice && threadCtx.get(thread()); return id ? voice.context(id) : null; };
 	const setCaps = caps => { if (caps) threadCaps.set(thread(), caps); else threadCaps.delete(thread()); return caps; };
 	const nio = v => v && v._mem && v._kind != null;
@@ -7426,7 +7655,7 @@ function installOpenAL(ctx){
 	register("AL", {
 		"createCapabilities(Lorg/lwjgl/openal/ALCCapabilities;)Lorg/lwjgl/openal/ALCapabilities;": caps => {
 			if (threadVoice()) return setCaps(ctx.makeObj(prefix + "ALCapabilities", {
-				OpenAL10:1, OpenAL11:1, AL_SOFT_gain_clamp_ex:1, AL_EXT_FLOAT32:1, AL_EXT_LINEAR_DISTANCE:1
+				OpenAL10:1, OpenAL11:1, AL_SOFT_gain_clamp_ex:1, AL_EXT_FLOAT32:1, AL_EXT_LINEAR_DISTANCE:1, AL_EXT_source_distance_model:1
 			}));
 			const device = api();
 			if (!caps || !device.current()) throw rt.makeException("java/lang/IllegalStateException","No current OpenAL context");
@@ -7501,8 +7730,9 @@ function installOpenAL(ctx){
 			voice.destroyContext(id);
 		});
 		over("alcGetError(J)I", isDevice, () => voice.alcError());
-		over("alcGetString(JI)Ljava/lang/String;", isDevice, (d,p) => p === 0x1006 ? "ALC_EXT_CAPTURE ALC_ENUMERATION_EXT ALC_ENUMERATE_ALL_EXT ALC_EXT_thread_local_context" :
-			p === 0x310 || p === 0x311 ? (voice.captureNames()[0] || "") : "WebAudio");
+		const getString = alc["alcGetString(JI)Ljava/lang/String;"];
+		alc["alcGetString(JI)Ljava/lang/String;"] = (d,p) => p === 0x310 || p === 0x311 ? voice.captureNames()[0] :
+			!isDevice(toNum(d)) ? getString(d, p) : p === 0x1006 ? "ALC_EXT_CAPTURE ALC_ENUMERATION_EXT ALC_ENUMERATE_ALL_EXT ALC_EXT_thread_local_context" : "WebAudio";
 		const deviceInt = (d,p) => p === 0x312 ? voice.available(toNum(d)) : p === 0x313 ? 1 : p === 0x1000 || p === 0x1001 ? 1 : p === 0x1007 ? 48000 : 0;
 		over("alcGetInteger(JI)I", isDevice, deviceInt);
 		for (const desc of ints) {
@@ -7521,12 +7751,12 @@ function installOpenAL(ctx){
 
 		const on = (key, fn) => { const old = al[key]; al[key] = (...a) => { const c = threadVoice(); return c ? fn(c.al, ...a) : old ? old(...a) : 0; }; };
 		on("alGetError()I", c => c.error());
-		on("alGetString(I)Ljava/lang/String;", (c,p) => p === 0xb002 ? "1.1 ALSOFT 1.23.1" : p === 0xb001 ? "Webcraft" : p === 0xb003 ? "WebAudio" : "AL_SOFT_gain_clamp_ex AL_EXT_FLOAT32 AL_EXT_LINEAR_DISTANCE");
-		on("alIsExtensionPresent(Ljava/lang/CharSequence;)Z", (c,v) => /^AL_(SOFT_gain_clamp_ex|EXT_FLOAT32|EXT_LINEAR_DISTANCE)$/i.test(text(v)));
+		on("alGetString(I)Ljava/lang/String;", (c,p) => p === 0xb002 ? "1.1 ALSOFT 1.23.1" : p === 0xb001 ? "Webcraft" : p === 0xb003 ? "WebAudio" : "AL_SOFT_gain_clamp_ex AL_EXT_FLOAT32 AL_EXT_LINEAR_DISTANCE AL_EXT_source_distance_model");
+		on("alIsExtensionPresent(Ljava/lang/CharSequence;)Z", (c,v) => /^AL_(SOFT_gain_clamp_ex|EXT_FLOAT32|EXT_LINEAR_DISTANCE|EXT_source_distance_model)$/i.test(text(v)));
 		on("alGetInteger(I)I", (c,p) => Math.trunc(c.number(p)));
 		on("alGetFloat(I)F", (c,p) => c.number(p));
 		on("alDistanceModel(I)V", (c,v) => c.distanceModel(v));
-		on("alEnable(I)V", () => {}); on("alDisable(I)V", () => {}); on("alIsEnabled(I)Z", () => false);
+		on("alEnable(I)V", (c,p) => c.enable(p, true)); on("alDisable(I)V", (c,p) => c.enable(p, false)); on("alIsEnabled(I)Z", (c,p) => c.enabled(p));
 		on("alGenSources()I", c => c.genSource());
 		on("alGenBuffers()I", c => c.genBuffer());
 		on("alDeleteSources(I)V", (c,id) => c.deleteSources([id]));
@@ -20671,6 +20901,7 @@ getLiteral(){return this._literal||"";},
 getName(){return this._nodeKind==="literal"?(this._literal||""):(this._argName||"");},
 getType(){return this._argType||null;},
 getSuggestionsProvider(){return this._suggests||null;},
+getCustomSuggestions(){return this._suggests||null;},
 build(){return toCommandNode(this);}};
 _R(_CM+"brigadier/builder/ArgumentBuilder",{methods:builderMethods});
 _R(_CM+"brigadier/builder/LiteralArgumentBuilder",{
@@ -69746,6 +69977,8 @@ installJavaIoAndSystem(ctx);
 installJavaNioBuffers(ctx);
 installOpenAL(ctx);
 installOpus(ctx);
+installNettyUdp(ctx);
+installAudioFormat(ctx);
 installJavaUtil(ctx);
 installGsonAndLoggers(ctx);
 installFabricAndBrigadier(ctx);
