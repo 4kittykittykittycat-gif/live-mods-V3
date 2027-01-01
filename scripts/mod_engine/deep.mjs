@@ -174,6 +174,12 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         // Whatever went wrong, the next step starts in the world.
         if (!await ev(inWorld).catch(() => false)) {
             const left = await page("screen").catch(() => "?");
+            // Something the step brought killed the player: that is play, not a fault. He respawns.
+            if (left === "DeathScreen" && name !== "death") {
+                notes.push("died during " + name);
+                const again = (await ev(`(${screenProbe})("destinations")`).catch(() => null))?.buttons.find(b => b?.active && /Respawn/.test(b.label));
+                if (again) { await click(...again.point); await waitEv(inWorld, 60000, "respawn").catch(() => {}); await sleep(1500); }
+            }
             await page("close").catch(() => {}); await sleep(1500);
             if (!await ev(inWorld).catch(() => false)) { problems.push(name + ": not back in the world (" + left + ")"); }
         }
@@ -219,6 +225,7 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         if (gone.length) { out.blocks.gone = gone; (gone.length > some.length * 0.6 && some.length > 3 ? problems : notes).push("blocks that did not stay: " + gone.slice(0, 6).join(" ")); }
         await chat("/execute at @s run fill ~-7 ~4 ~4 ~7 ~6 ~12 minecraft:air"); await sleep(500);
     });
+    await chat("/gamemode creative"); await sleep(500);
     await step("creatures", async () => {
         const all = await page("entities"), some = spread(all, 14);
         out.creatures = {all:all.length, summoned:0};
@@ -358,6 +365,8 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
     await step("death", async () => {
         await chat("/gamemode survival"); await chat("/effect clear @s"); await sleep(500);
         await chat("/kill @s");
+        // Hardcore Revival keeps a fallen player waiting for help instead, which is all it is for.
+        if (modIds.includes("hardcorerevival")) { await sleep(4000); await picture("death"); await chat("/effect give @s minecraft:instant_health 1 5"); notes.push("no death screen with Hardcore Revival"); return; }
         const from = Date.now();
         await waitEv(`/Death/.test((${deepPage})("screen"))`, 60000, "the death screen");
         out.deathMs = Date.now() - from;
