@@ -1792,7 +1792,7 @@
         {
           "path": "port263/java/net/minecraft/client/resources/model/ModelManager.java",
           "edits": "port263/net/minecraft/client/resources/model/ModelManager.json",
-          "sha256": "5fc0e0dd2f4d84d2551c338b0f1e548358ed69da607a55881b674cdd063a8f39"
+          "sha256": "6cda252805a346b4f1612402b0d67c82d5181de84d2e64e52b1bb7869af4ab74"
         }
       ]
     },
