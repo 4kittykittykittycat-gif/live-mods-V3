@@ -19539,6 +19539,70 @@ engine.answer(_MC+"Minecraft","getProfileKeyPairManager()Lnet/minecraft/client/m
 engine.answer(_M+"world/entity/player/Player","getGameProfile()Lcom/mojang/authlib/GameProfile;",function(r,self){
 if(!self._profile){self._profile=ctx._engineProfile(r.invokeVirtual(self,"getUUID","()Ljava/util/UUID;",[]),r.asJsString(r.invokeVirtual(self,"getPlainTextName","()Ljava/lang/String;",[])));}
 return self._profile;},"gameProfile");}
+/** authlib's plain data about skins: no account in any of them. */
+function installTextureData(ctx){
+var rt=ctx.rt,A=_CM+"authlib/",PM=A+"properties/PropertyMap",PR=A+"properties/Property",TX=A+"minecraft/MinecraftProfileTexture",TXS=TX+"s",SS=A+"SignatureState",G="com/google/gson/";
+var S="Ljava/lang/String;",JE="L"+G+"JsonElement;",LT="L"+TX+";",LS="L"+SS+";",OBJ="Ljava/lang/Object;",TYPE="Ljava/lang/reflect/Type;";
+function enumeration(cn,names){
+var statics={},list=names.map(function(n,i){return statics[n]=_O(cn,{_enumName:n,_ordinal:i});});
+_R(cn,{engine:true,superName:_JL+"Enum",staticFields:statics,staticMethods:{
+["values()[L"+cn+";"](){return makeObjectArray(rt,"L"+cn+";",list);},
+["valueOf("+S+")L"+cn+";"](n){
+var k=toJsStr(n);
+if(!Object.prototype.hasOwnProperty.call(statics,k)){throw rt.makeException(_JL+"IllegalArgumentException","No enum constant "+cn.replace(/[\/$]/g,".")+"."+k);}
+return statics[k];}}});
+return statics;}
+function _O(c,f){return ctx.makeObj(c,f);}
+function _R(c,d){return ctx.regClass(c,d);}
+enumeration(TX+"$Type",["SKIN","CAPE","ELYTRA"]);
+var states=enumeration(SS,["UNSIGNED","INVALID","SIGNED"]);
+_R(TX,{engine:true,staticFields:{PROFILE_TEXTURE_COUNT:3},fields:{url:null,metadata:null},methods:{
+["<init>("+S+"Ljava/util/Map;)V"](u,m){this.url=u;this.metadata=m;},
+["getUrl()"+S](){return this.url;},
+["getMetadata("+S+")"+S](k){return this.metadata==null?null:rt.invokeInterface(this.metadata,_JU+"Map","get","(Ljava/lang/Object;)Ljava/lang/Object;",[k]);},
+["getHash()"+S](){
+var path;
+try{path=new URL(toJsStr(this.url)).pathname;}catch(e){throw rt.makeException(_JL+"IllegalArgumentException","Invalid profile texture url");}
+return path.slice(path.lastIndexOf("/")+1).replace(/\.[^.]*$/,"");},
+["toString()"+S](){return"MinecraftProfileTexture{url="+(this.url==null?"null":toJsStr(this.url))+", metadata="+(this.metadata==null?"null":javaToString(rt,this.metadata))+"}";}}});
+var parts=["skin","cape","elytra","signatureState"],record={
+["<init>("+LT+LT+LT+LS+")V"](a,b,c,s){this.skin=a;this.cape=b;this.elytra=c;this.signatureState=s;},
+["toString()"+S](){var o=this;return"MinecraftProfileTextures["+parts.map(function(k){return k+"="+(o[k]==null?"null":javaToString(rt,o[k]));}).join(", ")+"]";},
+"hashCode()I"(){var o=this;return parts.reduce(function(h,k){return(Math.imul(h,31)+(o[k]==null?0:rt.invokeVirtual(o[k],"hashCode","()I",[])))|0;},0);},
+["equals("+OBJ+")Z"](x){var o=this;return x&&x.__cls===TXS&&parts.every(function(k){return o[k]===x[k]||o[k]!=null&&x[k]!=null&&rt.invokeVirtual(o[k],"equals","(Ljava/lang/Object;)Z",[x[k]]);})?1:0;}};
+parts.forEach(function(k){record[k+"()"+(k==="signatureState"?LS:LT)]=function(){return this[k];};});
+_R(TXS,{engine:true,superName:_JL+"Record",staticFields:{EMPTY:_O(TXS,{skin:null,cape:null,elytra:null,signatureState:states.SIGNED})},methods:record});
+function each(x,f){for(var it=rt.invokeInterface(x,_JL+"Iterable","iterator","()Ljava/util/Iterator;",[]);rt.invokeInterface(it,_JU+"Iterator","hasNext","()Z",[]);){f(rt.invokeInterface(it,_JU+"Iterator","next","()Ljava/lang/Object;",[]));}}
+function text(o,k){
+var p=rt.invokeVirtual(o,"getAsJsonPrimitive","("+S+")L"+G+"JsonPrimitive;",[k]);
+if(p==null){throw rt.makeException(_JL+"NullPointerException","Cannot invoke \"com.google.gson.JsonPrimitive.getAsString()\" because the return value of \"com.google.gson.JsonObject.getAsJsonPrimitive(String)\" is null");}
+return rt.invokeVirtual(p,"getAsString","()"+S,[]);}
+function read(json){
+var B=_GC+"collect/ImmutableMultimap$Builder",b=rt.invokeStatic(_GC+"collect/ImmutableMultimap","builder","()L"+B+";",[]);
+function put(n,v,s){rt.invokeVirtual(b,"put","("+OBJ+OBJ+")L"+B+";",[n,rt.newInstance(PR,"("+S+S+S+")V",[n,v,s])]);}
+if(rt.isInstanceOf(json,G+"JsonObject")){
+each(rt.invokeVirtual(json,"entrySet","()Ljava/util/Set;",[]),function(e){
+var k=rt.invokeInterface(e,_JU+"Map$Entry","getKey","()"+OBJ,[]),v=rt.invokeInterface(e,_JU+"Map$Entry","getValue","()"+OBJ,[]);
+if(rt.isInstanceOf(v,G+"JsonArray")){each(v,function(x){put(k,rt.invokeVirtual(x,"getAsString","()"+S,[]),null);});}});
+}else if(rt.isInstanceOf(json,G+"JsonArray")){
+each(json,function(x){
+if(rt.isInstanceOf(x,G+"JsonObject")){put(text(x,"name"),text(x,"value"),rt.invokeVirtual(x,"has","("+S+")Z",["signature"])?text(x,"signature"):null);}});}
+return rt.newInstance(PM,"(L"+_GC+"collect/Multimap;)V",[rt.invokeVirtual(b,"build","()L"+_GC+"collect/ImmutableMultimap;",[])]);}
+function write(map){
+var a=rt.newInstance(G+"JsonArray","()V",[]);
+each(rt.invokeVirtual(map,"values","()Ljava/util/Collection;",[]),function(p){
+var o=rt.newInstance(G+"JsonObject","()V",[]);
+function add(k,v){rt.invokeVirtual(o,"addProperty","("+S+S+")V",[k,v]);}
+function of(k){return rt.invokeVirtual(p,k,"()"+S,[]);}
+add("name",of("name"));add("value",of("value"));
+if(of("signature")!=null){add("signature",of("signature"));}
+rt.invokeVirtual(a,"add","("+JE+")V",[o]);});
+return a;}
+var JD="L"+G+"JsonDeserializationContext;",JS="L"+G+"JsonSerializationContext;";
+_R(PM+"$Serializer",{engine:true,interfaces:[G+"JsonSerializer",G+"JsonDeserializer"],methods:{
+"<init>()V"(){},
+["deserialize("+JE+TYPE+JD+")"+OBJ]:read,["deserialize("+JE+TYPE+JD+")L"+PM+";"]:read,
+["serialize("+OBJ+TYPE+JS+")"+JE]:write,["serialize(L"+PM+";"+TYPE+JS+")"+JE]:write}});}
 // Fabric Transfer uses block/fluid identity and amounts in droplets per level.
 function installCauldronFluidContent(ctx){
 var rt=ctx.rt,cn=_FA+"transfer/v1/fluid/CauldronFluidContent";
@@ -72065,6 +72129,7 @@ installJavaIoAndSystem(ctx);
 installJavaNioBuffers(ctx);
 installOpenAL(ctx);
 installForeign(ctx);
+installTextureData(ctx);
 installOpus(ctx);
 installGamepads(ctx);
 installNativeLibraries(ctx);
