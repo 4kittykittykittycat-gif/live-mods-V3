@@ -7901,8 +7901,12 @@ if(!mid)return false;
 const info=rt.mods&&typeof rt.mods.get==="function"?rt.mods.get(mid):null;
 const ld=info?String(info.loader||info._loader||"fabric"):"fabric";
 return ld==="fabric"||ld==="quilt";}
+// On the real game every class a mod can count on is the JDK's, the game's, the loader's or one of their libraries'.
+// One of another mod that is not there has to say so: mods try it and catch the error. A gap in the page's own
+// stand-ins stays soft.
+const PLATFORM_NAMES=/^(?:java|javax|jdk|sun|netscape|com\/(?:sun|mojang|google|ibm\/icu|microsoft|azure|jcraft|llamalad7)|net\/(?:minecraft|fabricmc|java|jpountz)|org\/(?:teavm|threeten|lwjgl|joml|apache|slf4j|jspecify|jcraft|objectweb|spongepowered\/asm|w3c|xml|ietf)|io\/netty|it\/unimi|oshi|joptsimple|dev\/browserport)\/|^[^/]*$/;
 function isForeignLoaderStub(rt,cls){
-return!!(cls&&cls.isStub&&isForeignLoaderName(cls.name)&&currentModIsFabricLike(rt));}
+return!!(cls&&cls.isStub&&(isForeignLoaderName(cls.name)||rt._engine&&!PLATFORM_NAMES.test(cls.name))&&currentModIsFabricLike(rt));}
 function makeTrackedStubFn(rt,sig,retVal){
 return function trackedStubInvoker(){
 if(rt&&rt._recordStubEvent)rt._recordStubEvent("stubMethodCalls",sig);
@@ -14964,7 +14968,7 @@ if(isAuthHardHiddenClassName(internal,rt)){
 reportAuthBlock("reflect",internal,"ClassLoader.loadClass");
 throw _mEx(_JL+"SecurityException","Access blocked for protected auth class: "+dot);}
 if(!rt._classExists(internal)){
-if(this&&this.__cls&&this.__cls!==_JL+"ClassLoader"){
+if(this&&this.__cls&&this.__cls!==_JL+"ClassLoader"&&this!==rt._getSystemClassLoader()){
 return _iv(this,"findClass","(Ljava/lang/String;)Ljava/lang/Class;",[name]);}
 throw _mEx(_JL+"ClassNotFoundException",dot);}
 rt._resolveClassNoInit(internal);
@@ -53203,7 +53207,7 @@ case 6:return function(a0,a1,a2,a3,a4,a5){const s=_CH.sd;try{return dFn(selfRt,t
 default:return null;}},
 _getSystemClassLoader(){
 if(!systemClassLoaderObj){
-systemClassLoaderObj={__cls:_JL+"ClassLoader",_parent:null};}
+systemClassLoaderObj=rt._engine?knotClassLoader(rt):{__cls:_JL+"ClassLoader",_parent:null};}
 return systemClassLoaderObj;},
 // Gson runs from its real classes in the class pack: they replace the Gson facades before any mod
 // code runs, so mods get Gson's own streams, adapters, factories and databinding. The JSON tree
@@ -79587,6 +79591,36 @@ case 70:return"F";
 case 68:return"D";
 case 86:return"V";
 default:return d.startsWith(_DSTR,i)?"S":"L";}}
+/** Fabric Loader's class loader with the two fields through which mods put a transformer of their own around Mixin's:
+    loader.delegate.mixinTransformer. Mixin's part is done when that one is asked, so the object here passes on what it gets. */
+const KNOT="net/fabricmc/loader/impl/launch/knot/Knot",KNOT_MIXIN=KNOT+"MixinTransformer";
+function knotClassLoader(rt){
+const IT="org/spongepowered/asm/mixin/transformer/IMixinTransformer",ENV="(Lorg/spongepowered/asm/mixin/MixinEnvironment;",NODE="Lorg/objectweb/asm/tree/ClassNode;)",EXT="Lorg/spongepowered/asm/mixin/transformer/ext/IExtensionRegistry;";
+rt.registerNativeClass(KNOT+"ClassLoader",{superName:_JL+"ClassLoader",fields:{delegate:null},fieldDescriptors:{delegate:"L"+KNOT+"ClassDelegate;"}});
+rt.registerNativeClass(KNOT+"ClassDelegate",{fields:{mixinTransformer:null},fieldDescriptors:{mixinTransformer:"L"+IT+";"}});
+rt.registerNativeClass(KNOT_MIXIN,{superName:"org/spongepowered/asm/transformers/TreeTransformer",interfaces:[IT],methods:{
+["audit"+ENV+")V"](){},
+["reload(Ljava/lang/String;"+NODE+"Ljava/util/List;"](){return null;},
+["computeFramesForClass"+ENV+"Ljava/lang/String;"+NODE+"Z"](){return 0;},
+"transformClassBytes(Ljava/lang/String;Ljava/lang/String;[B)[B"(n,t,b){return b;},
+["transformClass"+ENV+"Ljava/lang/String;[B)[B"](e,n,b){return b;},
+["transformClass"+ENV+"Ljava/lang/String;"+NODE+"Z"](){return 0;},
+["couldTransformClass"+ENV+"Ljava/lang/String;)Z"](){return 0;},
+["generateClass"+ENV+"Ljava/lang/String;)[B"](){return null;},
+["generateClass"+ENV+"Ljava/lang/String;"+NODE+"Z"](){return 0;},
+"getName()Ljava/lang/String;"(){return "org.spongepowered.asm.mixin.transformer.MixinTransformer";},
+"isDelegationExcluded()Z"(){return 1;},
+["getExtensions()"+EXT](){
+const t=rt.getStatic("net/minecraft/client/web/mixin/WebMixin","transformer","L"+IT+";");
+return t===null?null:rt.invokeInterface(t,IT,"getExtensions","()"+EXT,_EA);}}});
+rt._knotDelegate={__cls:KNOT+"ClassDelegate",mixinTransformer:{__cls:KNOT_MIXIN}};
+return{__cls:KNOT+"ClassLoader",_parent:null,delegate:rt._knotDelegate};}
+/** A class file with nothing in it but the name. */
+function bareClass(name){
+const utf=function(s){const b=encodeUtf8Bytes(s);return[1,b.length>>8,b.length&255,...b];};
+return new Uint8Array([0xCA,0xFE,0xBA,0xBE,0,0,0,52,0,5,...utf(name),7,0,1,...utf(_OBJ),7,0,3,0,0x21,0,2,0,4,0,0,0,0,0,0,0,0]);}
+// net.minecraft.client.main.Main with an empty main(String[]).
+const CLIENT_MAIN=_MC+"client/main/Main",CLIENT_MAIN_CLASS="yv66vgAAAEUADAoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClWBwAIAQAebmV0L21pbmVjcmFmdC9jbGllbnQvbWFpbi9NYWluAQAEQ29kZQEABG1haW4BABYoW0xqYXZhL2xhbmcvU3RyaW5nOylWACEABwACAAAAAAACAAEABQAGAAEACQAAABEAAQABAAAABSq3AAGxAAAAAAAJAAoACwABAAkAAAANAAAAAQAAAAGxAAAAAAAA";
 function createEngineMode(rt,int,table,opts){
 const{nativeClasses,definedClasses,rawMapGet,classObjects}=int;
 const log=opts.log||function(){};
@@ -79668,7 +79702,7 @@ if(ci!==undefined&&!isJdk(ci))return true;
 if(opts.classBytes||opts.officialBytes)return classBytes(name)!==null;
 const pack=getMcClassPack();
 return!!pack&&(pack.dir.entries.has(name+".class")||
-portOf(name)!==null&&pack.dir.entries.has("port/"+name+".class"));}
+portOf(name)!==null&&pack.dir.entries.has("port/"+name+".class")||launcherFile(name)!==null);}
 /** The class of a name nobody brings: Mixin makes some up while it changes others. */
 function generated(name){
 if(!opts.generate||asking.has(name))return null;
@@ -79679,6 +79713,8 @@ return b===null?null:rt.defineClass(parseClass(b),true);
 }finally{asking.delete(name);}}
 const asking=new Set();
 const isJdk=function(ci){return CL[ci][3]===1;};
+/** The names of the game's and its libraries' classes in the table. */
+const tableClasses=function(){const r=[];for(const[n,ci]of classNo)if(!isJdk(ci))r.push(n);return r;};
 /** Whether this is a class of a library the pack brings as it is (Guava, Apache Commons). Its own class file then
     runs here, as on a JVM: a stand-in would only be like it. LIBRARY_KEPT names what stays a stand-in. */
 function ownFile(name){
@@ -79709,8 +79745,14 @@ const pack=getMcClassPack(),meta=pack?pack.dir.entries.get(path):null;
 const res=meta?extractZipEntry(pack.dir,meta,false):null;
 if(res!==null)packFileCache.set(path,res);
 return res;};
+// The page starts the client itself, so the pack has no launcher. Mods that want to be first mix into its main method:
+// they get a class with an empty one, which the loader runs when something was mixed in.
+let clientMain=null;
+const launcherFile=function(name){
+if(name!==CLIENT_MAIN||opts.side!=="client")return null;
+return clientMain||(clientMain=Uint8Array.from(atob(CLIENT_MAIN_CLASS),c=>c.charCodeAt(0)));};
 /** The class file mods were made for, also where the port changed the class. */
-const officialBytes=opts.officialBytes||function(name){return packFile(name+".class");};
+const officialBytes=opts.officialBytes||function(name){return packFile(name+".class")||launcherFile(name);};
 /** What the port changed, by class: the methods with its body, the methods only it has, its own names of lambdas, and 0
     for the official class with those put in, 1 for a class of the port in its place, 2 for one only the port has. */
 let ported=null;
@@ -84523,7 +84565,7 @@ return{
 lacking,lacks,
 initialize:makeReady,
 options:opts,classBytes,madeClassBytes,officialBytes,portOf,mixins,hasFile,generated,clearPackCache:function(){packFileCache.clear();},
-isTable,owns,resolve,compile,compileSplit,given,allocFor,sampleIs,arraySet,arrayPut,redirect,restoreCallers,replace,relayout,answer,watchCall,preWatch,postWatch,wakeDormant,drain,imports,
+isTable,tableClasses,owns,resolve,compile,compileSplit,given,allocFor,sampleIs,arraySet,arrayPut,redirect,restoreCallers,replace,relayout,answer,watchCall,preWatch,postWatch,wakeDormant,drain,imports,
 /** The engine's own body of a method, to call as (rt, [self,] ...arguments), or null if it has none for calls from here. */
 own(name,key){
 const ci=classNo.get(name),id=ci===undefined?undefined:keysOf(ci).get(key),s=id===undefined?null:stub(id);
@@ -86948,6 +86990,7 @@ for(let i=0;i<list.length;i++)targets.add(list[i].replace(/\./g,"/"));
 owned=Array.from(own,function(p){return p.replace(/\./g,"/");});
 const t2=clock();
 times.prepare=t2-t1;
+wrapperTargets();
 ready=true;
 EM.options.transform=transform;
 EM.options.edits=getEdits;
@@ -87016,8 +87059,51 @@ function wants(n){
 if(targets.has(n))return true;
 for(let i=0;i<owned.length;i++)if(n.startsWith(owned[i]))return true;
 return false;}
-/** The class file after all mixins, or the same one. ahead: nobody asked for the class yet. */
+/** The transformer a mod put around Mixin's, see knotClassLoader, or null. */
+function wrapper(){
+const d=rt._knotDelegate,t=d&&d.mixinTransformer;
+return t&&t.__cls!==KNOT_MIXIN?t:null;}
+function askWrapper(t,n,bytes){
+const dot=n.replace(/\//g,"."),input=signed(bytes),mod=rt.currentModId;
+rt.currentModId=null;
+try{
+const out=rt.invokeInterface(t,"org/spongepowered/asm/mixin/transformer/IMixinTransformer","transformClassBytes","(Ljava/lang/String;Ljava/lang/String;[B)[B",[dot,dot,input]);
+if(out===null||out===input)return null;
+const b=new Uint8Array(out.buffer,out.byteOffset,out.byteLength);
+return b.length===bytes.length&&b.every(function(v,i){return v===bytes[i];})?null:b;
+}finally{rt.currentModId=mod;}}
+/** The engine's own classes that a mod's transformer changes: it is asked with an empty class for each. */
+function wrapperTargets(){
+const t=wrapper();
+if(t===null)return;
+for(const n of EM.tableClasses()){
+if(targets.has(n)||rt.isAuthProtectedClass(n))continue;
+// One that cannot do without its methods wants this class.
+let hit=true;
+try{hit=askWrapper(t,n,bareClass(n))!==null;}catch(_e){/* wanted */}
+if(hit)targets.add(n);}}
 function transform(n,raw,ahead){
+const t=ready&&busy.length===0&&raw&&!rt.isAuthProtectedClass(n)?wrapper():null;
+const mixed=mixInto(n,raw,ahead);
+if(t===null)return mixed;
+const before=mixed===raw?null:{edits:getEdits(),base:getBase(),restored:getRestored()};
+let out=null;
+busy.push(n);
+try{out=askWrapper(t,n,mixed);}catch(x){o.say("A mod's class transformer failed for "+n,x);}finally{busy.pop();}
+if(out===null)return mixed;
+// What it did to the bodies is not known, so a changed one counts as new.
+const had=new Map(),rows=before&&before.edits?Array.from(before.edits):[];
+for(const m of parseClass(mixed).methods)had.set(m.name+m.descriptor,m.code);
+for(const m of parseClass(out).methods){
+const k=m.name+m.descriptor,c=had.get(k);
+if(had.has(k)&&(c===m.code||c&&m.code&&c.bytes.length===m.code.bytes.length&&c.bytes.every(function(v,i){return v===m.code.bytes[i];})))continue;
+let at=0;
+while(at<rows.length&&rows[at]!==k)at+=3;
+if(at<rows.length)rows[at+2]=null;else rows.push(k,had.has(k)?k:null,null);}
+lastCacheRec={bytes:out,edits:rows,base:before&&before.base,restored:before&&before.restored};
+return out;}
+/** The class file after all mixins, or the same one. ahead: nobody asked for the class yet. */
+function mixInto(n,raw,ahead){
 if(!ready||!wants(n))return raw;
 if(!targets.has(n)&&!bytesHasAscii(raw,MIXIN_ANNO_BYTES))return raw;
 if(busy.length!==0){
@@ -88653,7 +88739,40 @@ own(FLA+"FabricLoader",loaderMethods);
 own("net/fabricmc/loader/impl/FabricLoaderImpl",loaderMethods);
 own("net/fabricmc/loader/impl/entrypoint/EntrypointStorage",{...queries,
 "hasEntrypoints(Ljava/lang/String;)Z"(key){return entries(String(key)).length?1:0;}});
-own("net/fabricmc/loader/FabricLoader",loaderMethods);}
+own("net/fabricmc/loader/FabricLoader",loaderMethods);
+// The launcher, for mods that carry a jar of their own and put it on the class path before the game starts.
+const LB="net/fabricmc/loader/impl/launch/FabricLauncher",launcher={__cls:LB+"Base"};
+const loaderGet=function(name,desc){return rt.invokeInterface(rt.__bridgeCtx.fabricLoaderSingleton,FLA+"FabricLoader",name,desc,_EA);};
+const mixed=function(){const l=rt._modLoader;return !!(l&&l.mixins);};
+const appLoader=function(){return rt.invokeStatic(_JL+"ClassLoader","getSystemClassLoader","()Ljava/lang/ClassLoader;",_EA);};
+rt.registerNativeClass(LB,{isInterface:true});
+rt.registerNativeClass(LB+"Base",{interfaces:[LB],staticMethods:{
+["getLauncher()L"+LB+";"](){return launcher;},
+"isMixinReady()Z"(){return mixed()?1:0;},
+"getClass(Ljava/lang/String;)Ljava/lang/Class;"(n){return rt.invokeStatic(_JL+"Class","forName","(Ljava/lang/String;)Ljava/lang/Class;",[n]);}},methods:{
+"addToClassPath(Ljava/nio/file/Path;[Ljava/lang/String;)V"(p,prefixes){addToClassPath(p,prefixes?Array.from(prefixes,String):_EA);},
+"getEnvironmentType()Lnet/fabricmc/api/EnvType;"(){return loaderGet("getEnvironmentType","()Lnet/fabricmc/api/EnvType;");},
+"isDevelopment()Z"(){return loaderGet("isDevelopmentEnvironment","()Z");},
+"getTargetClassLoader()Ljava/lang/ClassLoader;"(){return appLoader();},
+"loadIntoTarget(Ljava/lang/String;)Ljava/lang/Class;"(n){return rt.invokeStatic(_JL+"Class","forName","(Ljava/lang/String;)Ljava/lang/Class;",[n]);},
+"getResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;"(n){return rt.invokeVirtual(appLoader(),"getResourceAsStream","(Ljava/lang/String;)Ljava/io/InputStream;",[n]);}}});
+// Other languages' adapters leave what is plain Java to this one.
+own("net/fabricmc/loader/impl/util/DefaultLanguageAdapter",{
+"create(Lnet/fabricmc/loader/api/ModContainer;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;"(mod,spec,type){
+return create({modId:idOf(mod),spec:rt.asJsString(spec)},type?type._internalName:null);}});}
+/** Classes and files of a jar that a mod unpacked. What is there already comes first, as on a class path. */
+function addToClassPath(p,prefixes){
+const _F=_JNF+"Files",name=rt.asJsString(rt.invokeVirtual(p,"toString",_DS,_EA)),m=byId.get(rt.currentModId);
+if(rt.invokeStatic(_F,"isDirectory","(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z",[p,rt._newObjectArray(_JNF+"LinkOption",0)])){say("A folder cannot be added to the class path: "+name);return;}
+const bytes=rt.invokeStatic(_F,"readAllBytes","(Ljava/nio/file/Path;)[B",[p]);
+const source={id:m?m.id:rt.currentModId,dir:engineZipDir(toUint8Array(bytes).slice())};
+for(const[path,meta]of source.dir.entries){
+if(path.endsWith("/"))continue;
+const c=path.endsWith(".class")?parseClassEntryPath(path):null;
+if(c&&(classOwner.has(c.internalName)||prefixes.length&&!prefixes.some(function(x){return c.internalName.replace(/\//g,".").startsWith(x);})))continue;
+const f=engineModFile(source,meta,name);
+if(c){if(m)classOwner.set(c.internalName,m);rt._registerLazyClass(c.internalName,f,source.id);}
+else if(!path.endsWith(".class"))rt._registerResource(path,f,source.id);}}
 function create(e,type){
 const adapter=String(e.adapter||"default");
 let a=e.stored&&e.stored._adapter;
@@ -88930,6 +89049,10 @@ const cf=function(){return defVal;};cf.__isCompiled=true;cf.__direct=function(){
 tc.methods[mk]=cf;}}}}
 }}catch(_eDm){}}}}}
 invoke("preLaunch","net/fabricmc/loader/api/entrypoint/PreLaunchEntrypoint","onPreLaunch");
+const mx=rt._modLoader&&rt._modLoader.mixins;
+if(side==="client"&&mx&&mx.targets.has(CLIENT_MAIN)){
+try{rt.invokeStatic(CLIENT_MAIN,"main","([Ljava/lang/String;)V",[rt._newObjectArray(_STR,0)]);}
+catch(x){say("A mod's code at the start of the client's main method failed",x);}}
 const list=[];
 for(let i=0;i<jars.length;i++){if(jars[i]){const r=record(of.get(i),jars[i],i);byFile.set(r.filename,r);list.push(r);}}
 return list;}
@@ -89646,7 +89769,7 @@ const det=formatErrorShort(x);
 const idc=identifyModFailureCulprit(engineSiteNow(),x,det,isSecondaryInitError(det));
 if(idc&&idc.id)return idc.id;
 return fallback;};
-globalScope.__minecraftEngineMode={table:parts.table,log:parts.log||_NOOP,count:parts.count===true,
+globalScope.__minecraftEngineMode={side,table:parts.table,log:parts.log||_NOOP,count:parts.count===true,
 profile:function(id,name){return rt.__bridgeCtx._engineProfile(id,name);},
 onStart:function(kind){
 try{started();}catch(x){if(parts.onError)parts.onError(ownerIdFor(x,"Mod loader"),"Starting mod callbacks",x);throw x;}
