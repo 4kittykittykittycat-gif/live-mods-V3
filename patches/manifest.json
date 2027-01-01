@@ -595,7 +595,7 @@
         {
           "path": "port263/java/net/minecraft/client/Minecraft.java",
           "edits": "port263/net/minecraft/client/Minecraft.json",
-          "sha256": "6373e9c820590b972271641f79abb3bf20ff6d4fa8a2a11e23399bd6f9059849"
+          "sha256": "ffdd406061d11099b8aa2cf6564d17013de1774f60992c5862f9c292385666dc"
         }
       ]
     },
@@ -1529,7 +1529,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/renderer/chunk/SectionCompiler.java",
           "edits": "twins/net/minecraft/client/renderer/chunk/SectionCompiler.json",
-          "sha256": "f1e5b1bdd92b233b9919b48ffb828234985263f817af1b089b5de7465efaeb68"
+          "sha256": "6c1f13836265347d9c86ca1645d04ec50c6387fac8c93b4cec17f020dbd2eb43"
         }
       ]
     },
@@ -1792,7 +1792,7 @@
         {
           "path": "port263/java/net/minecraft/client/resources/model/ModelManager.java",
           "edits": "port263/net/minecraft/client/resources/model/ModelManager.json",
-          "sha256": "709f6986564b0bad71f32c52436045de0500273871556e675bf330f4931c624d"
+          "sha256": "5fc0e0dd2f4d84d2551c338b0f1e548358ed69da607a55881b674cdd063a8f39"
         }
       ]
     },
