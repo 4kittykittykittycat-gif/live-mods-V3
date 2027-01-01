@@ -7012,6 +7012,7 @@ if(typeof setTimeout==="function"){
 const h=setTimeout(function(){try{runTimer(t);}catch(e){if(typeof console!=="undefined")console.warn("[EaglerJvmTranslator] timed task:",formatErrorShort(e));}},ms);
 if(h&&typeof h.unref==="function")h.unref();}
 return t;};
+rt._later=later;
 /** Lets everything else go on until cond holds; false when nothing is left that could make it true. */
 const blockUntil=function(cond,limitMs){
 const end=bgNowMs()+limitMs;
@@ -7061,7 +7062,9 @@ b.wakeAtMs=b._waitsUntil;
 b._retryInvoke=true;
 throw BG_YIELD_SIGNAL;}
 if(rt._engine!==null&&rt._engine.drain(f))return true;
-if(ms<0)return blockUntil(function(){return isDone(f);},20000);
+// Chunks made by threads of a mod take their time. The page gives up early, as it stands still meanwhile; the server's
+// worker may take as long as that needs.
+if(ms<0)return blockUntil(function(){return isDone(f);},typeof document==="undefined"?300000:20000);
 const until=clock()+ms;
 blockUntil(function(){return isDone(f)||clock()>=until;},Math.min(ms,20000));
 return isDone(f);};
@@ -7111,7 +7114,13 @@ const frame=rt._resolveBgEntryFrame(fn);
 if(!frame)return false;
 rt._runBgRunnable(fn,frame,exec,function(v,e){if(!isDone(d))put(d,v===undefined?null:v,e?encode(e):null);post(d);});
 return true;};
+/** Whether a task's code is in a class whose initializer is still running: on another thread it would wait for the end. */
+const inInitializer=function(fn){
+const plan=fn&&fn.__lambdaSite&&fn.__lambdaSite._lambdaPlan,mh=fn&&fn.__lambdaTarget?fn.__lambdaTarget.mh:plan?plan.implMh:null;
+const c=mh&&mh.referenceKind===6?rt._resolveClassNoInit(mh.owner):null;
+return!!c&&c.initState===1;};
 const supply=function(d,make,exec,fn){
+if(inInitializer(fn)){later(0,function(){supply(d,make,exec,fn);});return d;}
 const task=function(){
 if(!isDone(d))try{put(d,make(),null);}catch(x){put(d,null,encode(caught(x)));}
 post(d);};
@@ -7609,10 +7618,15 @@ if(f)return f.__waits===true;
 }else if(!c.isInterface&&c.methodDefs&&c.methodDefs[k]&&c.methodDefs[k].code)return false;
 if(c.interfaces)for(const i of c.interfaces){const t=rt._resolveClassNoInit(i);if(t&&t.isNative&&mayWait(rt,t,k))return true;}}
 return c&&c.name===_OBJ?/^wait\(/.test(k):false;}
+const loadedInt=function(x){return x.op===0x15?x.idx:x.op>=0x1A&&x.op<=0x1D?x.op-0x1A:-1;};
 /** A jump back from one instruction to another: does the loop count, or go through an iterator? */
 function comesToAnEnd(insns,cp,from,to){
 let counts=false;
 for(let i=from;i<=to;i++)if(insns[i].op===0x84)counts=true;
+// An array is walked with a counter: past its last element there is an exception.
+if(counts)for(let i=from;i<to;i++){
+const v=loadedInt(insns[i]),op=insns[i+1].op;
+if(v>=0&&op>=0x2E&&op<=0x35&&insns.slice(from,to+1).some(x=>x.op===0x84&&x.idx===v&&x.delta!==0))return true;}
 for(let i=from;i<=to&&i<from+9;i++){
 const op=insns[i].op;
 if(op===0xB9&&i<from+3&&cp[insns[i].idx].name==="hasNext"&&cp[insns[i].idx].owner.startsWith("java/util/"))return true;
@@ -7672,6 +7686,13 @@ const m=f._monitors;
 if(!(m.obj===obj&&m.count>0||(m.more.get(obj)|0)>0))break;
 idle=f.state==="RUNNABLE"&&stepBgFiber(rt,f,25000,end)>0?0:idle+1;}}
 rt._monWanted=null;}
+/** Another thread is still in the initializer of this class: its static methods wait for the end of it. A thread started
+    there would otherwise run at once and find the fields below that line empty. */
+function initializing(fiber,cls){
+if(cls._initFiber===fiber)return false;
+const now=bgNowMs();
+if(fiber._initSince===undefined||fiber._initOf!==cls){fiber._initSince=now;fiber._initOf=cls;}
+return now-fiber._initSince<MONITOR_PATIENCE_MS;}
 function runBgFiber(rt,fiber,maxOps,deadlineMs){
 const prevFiber=rt._bgActiveFiber;
 const prevDepth=rt._bgNativeDepth;
@@ -7697,6 +7718,7 @@ if(frame.idx<0||frame.idx>=frame.insns.length){
 fiber.frames.pop();
 if(fiber.frames.length===0){bgFinishFiber(rt,fiber);return ops;}
 continue;}
+if(frame.idx===0&&frame.isStatic&&frame.cls.initState===1&&initializing(fiber,frame.cls))return ops;
 const insn=frame.insns[frame.idx];
 const op=insn.op;
 const S=frame.stack;
@@ -23520,7 +23542,7 @@ const bytes=_rbLoadResBytes(cands[i]+".properties",loader);
 if(bytes){_parsePropsInto(decodeUtf8Bytes(bytes),merged);foundAny=true;}}
 if(foundAny)return{__cls:_JU+"PropertyResourceBundle",_baseName:bn,_locale:loc,_map:merged,_parent:null};
 for(let i=cands.length-1;i>=0;i--){
-if(rt.definedClasses.has(cands[i])||(rt.lazyClassBytes&&rt.lazyClassBytes.has(cands[i]))){
+if((rt.definedClasses.has(cands[i])||(rt.lazyClassBytes&&rt.lazyClassBytes.has(cands[i])))&&rt._isAssignableFrom(cands[i],_JU+"ResourceBundle")){
 const inst=_ni(cands[i],_EA);inst._baseName=bn;inst._locale=loc;return inst;}}
 throw _mkMre("Can't find bundle for base name "+bn+", locale "+(lp.lang+(lp.country?"_"+lp.country:"")),bn,"");};
 const _rbAllKeys=function(rb){
@@ -56793,6 +56815,7 @@ const ncdf=this.makeException(_JL+"NoClassDefFoundError","Could not initialize c
 ncdf.cause=cls.initError||null;
 throw ncdf;}
 cls.initState=1;
+cls._initFiber=this._bgActiveFiber||null;
 const savedSd=_CH.sd;
 try{
 if(!cls.isInterface&&cls.superName){
@@ -82514,12 +82537,18 @@ function enumOut(v){
 // A JDK enum has no number; the engine's methods that take one get it by name where that matters.
 return peerRef(v);}
 // ---- Futures: each side waits for the other's.
+// What the game hangs on a future runs as soon as that is complete, and the game takes every call for one of its own
+// thread's. So a mod's thread does not complete it: the game's thread does, at its next turn.
 function futureOut(v){
 const e=E.x_future();
 keep(v,e);
+let before=true;
 rt.invokeVirtual(v,"whenComplete","(Ljava/util/function/BiConsumer;)Ljava/util/concurrent/CompletableFuture;",[lambda(_JUF+"BiConsumer","accept","(Ljava/lang/Object;Ljava/lang/Object;)V",2,function(value,error){
+const tell=function(){
 if(error!=null)E.x_fail(e,ref(error));
-else E.x_complete(e,ref(value));})]);
+else E.x_complete(e,ref(value));};
+if(before||!rt._bgActiveFiber||!rt._later)tell();else rt._later(0,tell);})]);
+before=false;
 return e;}
 /** Lets the engine work off what it has queued until the future is done; false when that was not enough. */
 function drain(f){return E!==null&&E.x_drain(ref(f))!==0;}
@@ -88035,12 +88064,6 @@ if(at.indexOf(p+s2At(b,p+1))-u[0]!==to.indexOf(q+s2At(c,q+1))-v[0])return false;
 continue;}
 for(let i=1;i<s;i++)if(b[p+i]!==c[q+i])return false;}
 return true;}
-/** Whether both only return the same field: a mod that opened such a method to others changed nothing of what it does. */
-function sameGetter(cp,old,to,md){
-const b=old.code&&old.code.bytes,c=md.code&&md.code.bytes;
-if(!b||!c||b.length!==5||c.length!==5||b[0]!==0x2A||c[0]!==0x2A||b[1]!==0xB4||c[1]!==0xB4||b[4]!==c[4])return false;
-const x=cp[u2At(b,2)],y=to[u2At(c,2)];
-return x.owner===y.owner&&x.name===y.name&&x.descriptor===y.descriptor;}
 /** Whether both are the same bridge: load the arguments, one virtual call, return. An @Overwrite brings javac's own along. */
 function sameBridge(cp,old,to,md){
 if((old.accessFlags&md.accessFlags&0x40)===0||!old.code||!md.code)return false;
@@ -88077,7 +88100,7 @@ const tries=[];
 for(let i=0;i<edits.length;i+=3){
 const k=edits[i],from=edits[i+1],md=now.get(k);
 if(md===undefined)continue;
-if(had.has(k)&&(sameBridge(before.cp,had.get(k),after.cp,md)||sameGetter(before.cp,had.get(k),after.cp,md)))continue;
+if(had.has(k)&&sameBridge(before.cp,had.get(k),after.cp,md))continue;
 const info=about(from===null?k:from);
 if(info.blocked){left.push([k,"not for mods"]);continue;}
 if(had.has(k)){

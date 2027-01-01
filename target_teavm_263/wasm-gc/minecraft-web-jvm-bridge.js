@@ -7226,7 +7226,20 @@ filesStatics.getFileAttributeView=function(p,cls){if(attrCls(cls)==="FileOwnerAt
 // Files have an owner on every desktop, so mods ask without a check: it is the player.
 var OWNER=_O(_JN+ATTR+"FileOwner",{});
 filesStatics.getOwner=function(p){pNeed(p);return OWNER;};
-["getPosixFilePermissions","setPosixFilePermissions","setOwner","createSymbolicLink","createLink"].forEach(function(n){filesStatics[n]=function(){throw unsup();};});
+// Rights: the system calls itself Linux, where every file has them, so programs such as JGit ask without a check. They
+// get what a file has there by default, and what they set is remembered until the page is closed.
+var rights=new Map(),PERM=_JN+ATTR+"PosixFilePermission";
+filesStatics.getPosixFilePermissions=function(p){
+var k=pNeed(p),own=rights.get(pStr(p)),l=ctx.nativeDefs[PERM]._enumList,set=rt.newInstance(_JU+"HashSet","()V",[]);
+(own||(k===2?[0,1,2,3,5,6,8]:[0,1,3,6])).forEach(function(i){rt.invokeVirtual(set,"add","(Ljava/lang/Object;)Z",[l[i]]);});
+return set;};
+filesStatics.setPosixFilePermissions=function(p,set){
+pNeed(p);
+if(set===null||set===undefined){throw ioNpe();}
+var l=ctx.nativeDefs[PERM]._enumList;
+rights.set(pStr(p),collectIterable(set,rt).map(function(x){return l.indexOf(x);}).filter(function(i){return i>=0;}));
+return p;};
+["setOwner","createSymbolicLink","createLink"].forEach(function(n){filesStatics[n]=function(){throw unsup();};});
 filesStatics.readSymbolicLink=function(p){pNeed(p);throw fsEx("NotLinkException",p);};
 filesStatics.getFileStore=function(p){pNeed(p);return fileStore;};
 var fileStore=_O(_JN+"file/FileStore",{});ctx._fileStore=fileStore;
