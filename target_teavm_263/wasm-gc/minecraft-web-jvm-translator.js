@@ -56060,6 +56060,10 @@ return wrapped;}
 return fn;},
 _getCompiledOrNativeMethod(cls,name,desc,canonDesc,preKey,skipAbstract){
 if(!cls)return null;
+// Interfaces may have a method of their own called wait (PreparationBarrier.wait(Object)). Object answers only with its own.
+if(cls.name===_OBJ&&OBJECT_METHOD_NAMES.has(name)){
+const ps=desc.slice(0,desc.indexOf(")")+1);
+if(name==="equals"?ps!=="(Ljava/lang/Object;)":ps!=="()"&&!(name==="wait"&&(ps==="(J)"||ps==="(JI)")))return null;}
 const rName=this.resolveMemberAliasInHierarchy(cls.name,name,desc);
 const methods=cls.methods;
 const methodDefs=cls.methodDefs;
@@ -82291,6 +82295,11 @@ function classDef(ci){
 const c=defs[ci];
 return c!==undefined?c:rt._resolveClassNoInit(ST[CL[ci][0]]);}
 const changed=new Map(),made=[];
+/** The port's own superclasses are not in the class pack. The table has their interfaces on the class below them. */
+function sharedItfs(ci,parsed){
+const row=CL[ci];
+if(row[1]<0||ST[row[1]]===parsed.superName)return;
+for(const i of row[4])if(parsed.interfaces.indexOf(ST[i])<0)parsed.interfaces.push(ST[i]);}
 /** What a class name stands for while the engine is in charge, or null for classes the table does not have. */
 function resolve(name){
 const ci=classNo.get(name);
@@ -82323,6 +82332,7 @@ backOf.set(ci,new Map(back.map(function(k){const i=k.indexOf(" ");return i<0?[k,
 if(mine!==null&&typeof console!=="undefined"&&console.warn)console.warn("[mods] Mixins into "+name+" fit Mojang's bodies, not the port's, for "+back.map(function(k){const i=k.indexOf(" ");return i<0?k:k.slice(0,i);}).join(", "));}}
 const plan=edits!==null?planClass(before,parsed,edits,function(k){return aboutMethod(ci,k);}):null;
 if(!authNarrow&&opts.tweak)opts.tweak(parsed);
+if(raw)sharedItfs(ci,parsed);
 if(!raw&&!authNarrow)made.push(name);
 const modId=rt.currentModId;
 rt.currentModId=null;
@@ -83888,7 +83898,7 @@ let out=raw;
 try{
 const parsed=JSON.parse(raw);
 const res=r._compatNormDataObj(kind,parsed);
-if(res&&res.ch){out=JSON.stringify(res.val);}
+if(res&&res.ch){out=JSON.stringify(res.val);r._regLoadRewritten=true;}
 }catch(_eSjp){out=raw;}
 return r.invokeStatic(c.name,"parse","(Ljava/lang/String;)Lcom/google/gson/JsonElement;",[out]);}));}}
 if(c.name==="net/minecraft/server/ReloadableServerResources"){
@@ -86056,8 +86066,10 @@ const wrapPw=function(fn){
 if((!pws&&!pews)||!fn)return fn;
 const runPw=function(r,a){
 if(pws)for(let pi=0;pi<pws.length;pi++)pws[pi](r,a);
-const res=fn(r,a);
-if(pews)for(let pi=0;pi<pews.length;pi++)pews[pi](r,a,res);
+let res=fn(r,a);
+if(pews)for(let pi=0;pi<pews.length;pi++){
+const other=pews[pi](r,a,res);
+if(other!==undefined)res=other;}
 return res;};
 const out=function(r,a){return runPw(r,a||_EA);};
 out.__isCompiled=true;
@@ -90097,7 +90109,8 @@ if(t!==undefined)for(let i=0;i<t.length;i++)if(parsed.interfaces.indexOf(t[i])<0
 if(!classOwner.has(parsed.name))return;
 const a=parsed.annotations;
 if(a)for(let i=0;i<a.length;i++){
-if(otherSide(a[i]))throw rt.makeException(_JL+"RuntimeException","Cannot load class "+parsed.name.replace(/\//g,".")+" in environment type "+side.toUpperCase());
+// The server here is the one inside a player's game. Mods ask it about that player and use client classes then.
+if(side==="client"&&otherSide(a[i]))throw rt.makeException(_JL+"RuntimeException","Cannot load class "+parsed.name.replace(/\//g,".")+" in environment type "+side.toUpperCase());
 const many=a[i].type===API+"EnvironmentInterfaces;"?a[i].values&&a[i].values.value:a[i].type===API+"EnvironmentInterface;"?[a[i]]:null;
 if(_IA(many))for(const one of many){
 const v=one.values||one,n=v.itf&&v.itf.className?String(v.itf.className).replace(/\./g,"/"):null;
@@ -93073,7 +93086,7 @@ try{
 const prCls="net/minecraft/resources/RegistryLoadTask$PendingRegistration";
 const prKey="loadFromResource(Lcom/mojang/serialization/Decoder;Lnet/minecraft/resources/RegistryOps;Lnet/minecraft/resources/ResourceKey;Lnet/minecraft/server/packs/resources/Resource;)Lcom/mojang/datafixers/util/Either;";
 const regLoadKindOfKey=function(r,key){
-if(key==null)return null;
+if(key==null||r._regLoadAsIs===true)return null;
 let regS="",nsS="";
 try{
 const regObj=r.invokeVirtual(key,"registry","()Lnet/minecraft/resources/Identifier;",_EA);
@@ -93092,12 +93105,23 @@ if(regS==="minecraft:predicate")return"loot_cond";
 if(regS==="minecraft:recipe")return"recipe";
 if(regS==="minecraft:worldgen/placed_feature")return"placed_feature";
 return null;};
+const rejected=function(r,res){return!!r.invokeVirtual(r.invokeVirtual(res,"right","()Ljava/util/Optional;",_EA),"isPresent","()Z",_EA);};
+// The game ignores keys it no longer knows. Read as they once were, they can name a tag nobody has; such a file counts as it is.
+const asIs=function(r,load){
+const was=r._regLoadAsIs;
+r._regLoadAsIs=true;
+try{return load();}finally{r._regLoadAsIs=was;}};
 const prHasMixin=!!(rt._modLoader.mixins&&rt._modLoader.mixins.targets&&rt._modLoader.mixins.targets.has(prCls));
 if(typeof rt._compatNormDataObj==="function"){
 if(typeof rt._engine.preWatch==="function"&&typeof rt._engine.postWatch==="function"){
 rt._engine.preWatch(prCls,prKey,function(r,args){
 r._regLoadKind=args&&args.length>=3?regLoadKindOfKey(r,args[2]):null;});
-rt._engine.postWatch(prCls,prKey,function(r){r._regLoadKind=null;});}
+rt._engine.postWatch(prCls,prKey,function(r,args,res){
+const changed=r._regLoadRewritten===true;
+r._regLoadKind=null;r._regLoadRewritten=false;
+if(!changed||!rejected(r,res))return undefined;
+const plain=asIs(r,function(){return r.invokeStatic(prCls,prKey.slice(0,prKey.indexOf("(")),prKey.slice(prKey.indexOf("(")),args);});
+return rejected(r,plain)?undefined:plain;});}
 if(!prHasMixin){
 const prOwn=rt._engine.own(prCls,prKey);
 if(prOwn!==null){
@@ -93116,6 +93140,8 @@ const dr=r.invokeInterface(decoder,"com/mojang/serialization/Decoder","parse","(
 const val=r.invokeInterface(dr,"com/mojang/serialization/DataResult","getOrThrow","()Ljava/lang/Object;",_EA);
 return r.invokeStatic("com/mojang/datafixers/util/Either","left","(Ljava/lang/Object;)Lcom/mojang/datafixers/util/Either;",[val]);
 }catch(_eLd){
+const plain=prOwn(r,decoder,ops,key,resource);
+if(!rejected(r,plain))return plain;
 const ex=(_eLd&&_eLd.__cls&&r.isInstanceOf(_eLd,"java/lang/Exception"))?_eLd:r.makeException("java/lang/IllegalStateException","Failed to parse legacy data: "+formatErrorShort(_eLd));
 return r.invokeStatic("com/mojang/datafixers/util/Either","right","(Ljava/lang/Object;)Lcom/mojang/datafixers/util/Either;",[ex]);}});}}}
 }catch(_ePr){warn("Legacy data registry loader hook failed",_ePr);}
