@@ -53867,6 +53867,20 @@ _bgRoundRobinIdx:0,
 _bgLoggedErrors:new Set(),
 _bgPendingExecs:new Set(),
 hasBackgroundWork(){return this._bgThreads.length>0||this._bgPendingExecs.size>0;},
+/** Threads and scheduled tasks of mods in the linked game. Its loop runs in Wasm and calls nothing here by itself, so a
+    timer gives them their turns between the frames. They go on on loading screens and when frames are slow. */
+_keepThreadsGoing(){
+if(this._bgTurns||typeof setInterval!=="function")return;
+const rt=this;
+let said=false;
+this._bgTurns=setInterval(function(){
+if(rt._bgActiveFiber||rt._bgSteppingFromMain)return;
+try{
+if(rt._runDueTasks)rt._runDueTasks();
+if(rt.hasBackgroundWork())rt.stepBackgroundThreads(3);
+}catch(e){
+if(!said&&typeof console!=="undefined"){said=true;console.warn("[mods] background work:",formatErrorShort(e));}}},8);
+if(typeof this._bgTurns.unref==="function")this._bgTurns.unref();},
 _enqueueExecTask(exec,r){enqueueExecTask(this,exec,r);},
 _execAwaitTermination:waiting(function(exec,t,u){return execAwaitTermination(this,exec,t,u);}),
 _getUnnamedModule(){
@@ -92931,17 +92945,7 @@ if(typeof console!=="undefined"&&console.error)console.error("[mods] "+summary);
 throw r.makeException(_JL+"IllegalStateException",summary);}
 return rdlOwn(r,errMap);});
 }catch(_eRdlW){warn("RegistryDataLoader.logErrors hook failed",_eRdlW);}}
-if(rt._engine){
-const pumpBg=function(r){if(r&&r.hasBackgroundWork()&&!r._bgSteppingFromMain&&typeof r.stepBackgroundThreads==="function"){try{r.stepBackgroundThreads(2.0);}catch(_eBg){}}};
-if(typeof rt._engine.preWatch==="function"){
-if(side==="client"){
-rt._engine.preWatch("net/minecraft/client/Minecraft","runTick(Z)V",pumpBg);
-rt._engine.preWatch("net/minecraft/client/Minecraft","tick()V",pumpBg);}
-else{
-rt._engine.preWatch("net/minecraft/server/MinecraftServer","tickServer(Ljava/util/function/BooleanSupplier;)V",pumpBg);}}
-if(typeof rt._engine.watchCall==="function"){
-if(side==="client")rt._engine.watchCall("net/minecraft/client/Minecraft","runTick(Z)V",pumpBg,false);
-else rt._engine.watchCall("net/minecraft/server/MinecraftServer","tickServer(Ljava/util/function/BooleanSupplier;)V",pumpBg,false);}}
+if(rt._engine)rt._keepThreadsGoing();
 // Client KeyboardHandler.keyPress & MouseHandler.onButton compat bridge for dropped 1.20/1.21 input mixins
 // (26.3 wrapped (key, scancode, modifiers) into KeyEvent and (button, modifiers) into MouseButtonInfo).
 if(side==="client"&&rt._engine&&typeof rt._engine.replace==="function"&&rt._modLoader&&rt._modLoader.mixins){
