@@ -7415,6 +7415,24 @@ const fn=found&&found.fn,md=fn&&fn.__isCompiled?fn.__methodDef:null;
 return md&&md.code&&!(md._weaves&&md._weaves.length)?makeBgFrame(fn.__clsObj,md,all):null;}
 /** Marks natives that hand the thread over when they are called in a background thread. */
 function waiting(fn){fn.__waits=true;return fn;}
+const CALCULATES=/^java\/(?:lang\/(?:Math|StrictMath|Short|Byte|Integer|Long|Float|Double|Character|Boolean)|nio\/\w*Buffer)$/;
+/** Whether a static method only calculates with its arguments: no fields that could change, no locks, no calls but to
+    others like it. It can never have to hand the thread over, so a background thread runs it compiled. Audio mods spend
+    nearly all their time in such loops over samples. */
+function onlyCalculates(cls,md){
+if(md._calculates!==undefined)return md._calculates;
+md._calculates=false; // for one that calls itself
+if((md.accessFlags&ACC_STATIC)===0||(md.accessFlags&0x0020)!==0||!md.code||md._weaves&&md._weaves.length)return false;
+const cp=cls.cp;
+for(const insn of decodeCodeForBg(md.code,cp).insns){
+const op=insn.op;
+if(op>=0xB2&&op<=0xB5||op===0xBA||op===0xC2||op===0xC3)return false;
+if(op<0xB6||op>0xB9)continue;
+const ref=cp[insn.idx];
+if(CALCULATES.test(ref.owner)||op===0xB7&&/^java\/lang\/\w*(?:Exception|Error)$/.test(ref.owner))continue;
+const own=op===0xB8&&ref.owner===cls.name&&cls.methodDefs&&cls.methodDefs[ref.name+ref.descriptor];
+if(!own||!onlyCalculates(cls,own))return false;}
+return md._calculates=true;}
 function stepBgFiber(rt,fiber,maxOps,deadlineMs){
 if(fiber.done||fiber.frames.length===0){
 bgFinishFiber(rt,fiber);
@@ -7791,7 +7809,7 @@ if(frame.idx===preIdx)frame.idx++;
 bgPushRet(S,pd.ret,directResult);
 break;}
 const targetFn=found.fn;
-if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
+if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!(isStatic&&onlyCalculates(targetFn.__clsObj,targetFn.__methodDef))&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
 frame.idx++;
 const callA=isStatic?args:(args.length===0?[recv]:[recv].concat(args));
 fiber.frames.push(makeBgFrame(targetFn.__clsObj,targetFn.__methodDef,callA));
@@ -31067,6 +31085,74 @@ regStruct(STB+"STBRPContext",[["width","i"],["height","i"],["align","i"],["init_
 const packers=new WeakMap();
 const packer=function(c){const p=packers.get(given(c));if(p===undefined)throw _mEx(_ISE,"stbrp_init_target was not called");return p;};
 const tell=function(c,n,v){_iv(c,n,"(I)V",[v]);};
+// stb_image_resize2 with its defaults: Catmull-Rom up, Mitchell down, edges repeated, colors weighted by their alpha.
+{const alphaAt={4:3,6:3,7:0,8:0,9:1,10:0},channels=function(l){return l===1?1:l===0||l===3?3:l===2||l===9||l===10||l===15||l===16?2:4;};
+const up=function(x){x=Math.abs(x);return x<1?1-x*x*(2.5-1.5*x):x<2?2-x*(4+x*(0.5*x-2.5)):0;};
+const down=function(x){x=Math.abs(x);return x<1?(16+x*x*(21*x-36))/18:x<2?(32+x*(-60+x*(36-7*x)))/18:0;};
+/** For each place of the result the first source place and the weights from there on. */
+const spans=function(from,to){
+const k=to/from,out=[];
+for(let i=0;i<to;i++){
+const c=(i+0.5)/k,r=k>=1?2:2/k,lo=Math.ceil(c-r-0.5),hi=Math.floor(c+r-0.5),w=[];
+let sum=0;
+for(let j=lo;j<=hi;j++){const v=k>=1?up(j+0.5-c):down((j+0.5-c)*k);w.push(v);sum+=v;}
+out.push([lo,w.map(function(v){return v/sum;})]);}
+return out;};
+const toLinear=new Float64Array(256);
+for(let i=0;i<256;i++){const v=i/255;toLinear[i]=v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);}
+const fromLinear=function(v){return v<=0.0031308?v*12.92:1.055*Math.pow(v,1/2.4)-0.055;};
+const resize=function(src,w,h,stride,dst,ow,oh,ostride,layout,srgb){
+const n=channels(layout),al=alphaAt[layout]===undefined?-1:alphaAt[layout],m=al<0?n:2*n,linear=al>=0?al:layout===11||layout===12?3:layout===13||layout===14?0:layout===15?1:layout===16?0:-1;
+stride=stride||w*n;ostride=ostride||ow*n;
+const at=function(j,size){return j<0?0:j>=size?size-1:j;},xs=spans(w,ow),ys=spans(h,oh),rows=new Map();
+// One source row, as wide as the result: with an alpha channel the weighted colors first, then the plain ones.
+const row=function(y){
+let r=rows.get(y);
+if(r!==undefined)return r;
+r=new Float64Array(ow*m);
+const line=new Float64Array(w*m);
+for(let x=0;x<w;x++){
+const p=y*stride+x*n,a=al<0?1:src[p+al]/255;
+for(let c=0;c<n;c++){
+const v=srgb&&c!==linear?toLinear[src[p+c]]:src[p+c]/255;
+line[x*m+c]=al>=0&&c!==al?v*a:v;
+if(al>=0)line[x*m+n+c]=v;}}
+for(let x=0;x<ow;x++){const lo=xs[x][0],ws=xs[x][1];for(let j=0;j<ws.length;j++){const p=at(lo+j,w)*m;for(let c=0;c<m;c++)r[x*m+c]+=ws[j]*line[p+c];}}
+rows.set(y,r);
+return r;};
+const sum=new Float64Array(ow*m);
+for(let y=0;y<oh;y++){
+const lo=ys[y][0],ws=ys[y][1];
+sum.fill(0);
+for(let j=0;j<ws.length;j++){const r=row(at(lo+j,h));for(let i=0;i<r.length;i++)sum[i]+=ws[j]*r[i];}
+for(const k of rows.keys())if(k<at(lo,h))rows.delete(k);
+for(let x=0;x<ow;x++)for(let c=0;c<n;c++){
+const p=x*m;
+let v=sum[p+c];
+if(al>=0&&c!==al)v=sum[p+al]<1e-9?sum[p+n+c]:v/sum[p+al];
+if(srgb&&c!==linear)v=fromLinear(Math.max(0,v));
+dst[y*ostride+x*n+c]=Math.min(255,Math.max(0,Math.floor(v*255+0.5)));}}};
+const size=function(w,h,stride,l){const line=w*channels(l);return(stride||line)*(h-1)+line;};
+const go=function(from,w,h,s,to,ow,oh,os,l,srgb){
+const n=size(ow,oh,os,l),out=rt._buffers.bytesOf(to,to._pos,n).slice();
+resize(rt._buffers.bytesOf(from,from._pos,size(w,h,s,l)),w,h,s,out,ow,oh,os,l,srgb);
+rt._buffers.putBytes(to,to._pos,out);},good=function(w,h,ow,oh){return w>0&&h>0&&ow>0&&oh>0;};
+const sm={},BB="Ljava/nio/ByteBuffer;",view=function(a,n){return _is(MEM,"memByteBuffer","(JI)"+BB,[a,n]);};
+for(const kind of["linear","srgb"]){
+sm["nstbir_resize_uint8_"+kind+"(JIIIJIIII)J"]=function(a,w,h,s,b,ow,oh,os,l){
+if(!good(w,h,ow,oh))return 0n;
+const own=Number(b)===0,to=own?_is(MEM,"nmemAlloc","(J)J",[BigInt(size(ow,oh,os,l))]):b;
+go(view(a,size(w,h,s,l)),w,h,s,view(to,size(ow,oh,os,l)),ow,oh,os,l,kind==="srgb");
+return to;};
+sm["stbir_resize_uint8_"+kind+"("+BB+"III"+BB+"IIII)"+BB]=function(from,w,h,s,to,ow,oh,os,l){
+if(!good(w,h,ow,oh))return null;
+const n=size(ow,oh,os,l);
+if(from._limit-from._pos<size(w,h,s,l)||to!==null&&to._limit-to._pos<n)throw _mEx(_IAE,"Number of remaining elements is too small");
+if(to===null)to=_is(MEM,"memAlloc","(I)"+BB,[n]);
+go(from,w,h,s,to,ow,oh,os,l,kind==="srgb");
+return to;};}
+regNew(STB+"STBImageResize",{staticMethods:sm,staticFields:{STBIR_1CHANNEL:1,STBIR_2CHANNEL:2,STBIR_RGB:3,STBIR_BGR:0,STBIR_4CHANNEL:5,STBIR_RGBA:4,STBIR_BGRA:6,STBIR_ARGB:7,STBIR_ABGR:8,STBIR_RA:9,STBIR_AR:10,
+STBIR_RGBA_PM:11,STBIR_BGRA_PM:12,STBIR_ARGB_PM:13,STBIR_ABGR_PM:14,STBIR_RA_PM:15,STBIR_AR_PM:16}});}
 regNew(STB+"STBRectPack",{staticMethods:{
 stbrp_init_target(c,w,h,nodes){
 const n=nodes._l-nodes._p,p=T.packer(w,h,n);
@@ -49445,6 +49531,18 @@ _reg(UM,{superName:_AM,interfaces:[_MAP,_SER],methods:{
 "compute(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;"(){throw ro();},
 "merge(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;"(){throw ro();}}});
 const imList=(items)=>({__cls:_JU+"ImmutableCollections$ListN",_items:items,_unmodifiable:true});
+// Collections.emptyList() and singletonList() are not List.of(): what changes nothing in them is allowed.
+const quietList=function(name,more){
+const own={};
+for(const k in more)own[k]=own[k.slice(0,k.indexOf("("))]=more[k];
+// remove(int) and remove(Object) share a name.
+delete own.remove;
+_reg(COLS+"$"+name,{superName:_JU+"AbstractList",interfaces:NC(_JU+"ImmutableCollections$ListN").interfaces.concat(_JU+"RandomAccess"),methods:_OA({},NC(_JU+"ImmutableCollections$ListN").methods,own)});
+return(items)=>({__cls:COLS+"$"+name,_items:items,_unmodifiable:true});};
+const noAdd=function(c){if(itemsOf(req(c)).length)throw ro();return 0;},none=function(c){req(c);return 0;};
+const emptyOf=quietList("EmptyList",{"sort(Ljava/util/Comparator;)V"(){},"replaceAll(Ljava/util/function/UnaryOperator;)V"(f){req(f);},"removeIf(Ljava/util/function/Predicate;)Z":none,"clear()V"(){},
+"remove(Ljava/lang/Object;)Z"(){return 0;},"removeAll(Ljava/util/Collection;)Z":none,"retainAll(Ljava/util/Collection;)Z":none,"addAll(Ljava/util/Collection;)Z":noAdd});
+const singleOf=quietList("SingletonList",{"sort(Ljava/util/Comparator;)V"(){}});
 const isStorageList=(l)=>l&&!userOwned(l)&&_IA(l._items||l._arr);
 let shuffleRnd=null;
 const setAt=(l,i,v)=>_ii(l,_LST,"set",_DIOO,[i,v]);
@@ -49454,8 +49552,8 @@ regStatics(COLS,{
 "unmodifiableSet(Ljava/util/Set;)Ljava/util/Set;"(s){return mkUV(US,s);},
 "unmodifiableList(Ljava/util/List;)Ljava/util/List;"(l){return mkUV(UL,l);},
 "unmodifiableMap(Ljava/util/Map;)Ljava/util/Map;"(m){return mkUV(UM,m);},
-"emptyList()Ljava/util/List;"(){return imList([]);},
-"singletonList(Ljava/lang/Object;)Ljava/util/List;"(v){return imList([v]);},
+"emptyList()Ljava/util/List;"(){return emptyOf([]);},
+"singletonList(Ljava/lang/Object;)Ljava/util/List;"(v){return singleOf([v]);},
 "nCopies(ILjava/lang/Object;)Ljava/util/List;"(n,v){n|=0;if(n<0)throw _mEx(_IAE,"List length = "+n);return imList(new Array(n).fill(v));},
 "frequency(Ljava/util/Collection;Ljava/lang/Object;)I"(c,o){const a=itemsOf(c);let n=0;for(let i=0;i<a.length;i++){if(jEqN(o,a[i]))n++;}return n;},
 "swap(Ljava/util/List;II)V"(l,i,j){req(l);setAt(l,i,setAt(l,j,_ii(l,_LST,"get",_DIO,[i])));},
@@ -53946,18 +54044,21 @@ _bgLoggedErrors:new Set(),
 _bgPendingExecs:new Set(),
 hasBackgroundWork(){return this._bgThreads.length>0||this._bgPendingExecs.size>0;},
 /** Threads and scheduled tasks of mods in the linked game. Its loop runs in Wasm and calls nothing here by itself, so a
-    timer gives them their turns between the frames. They go on on loading screens and when frames are slow. */
+    timer gives them their turns between the frames. They go on on loading screens and when frames are slow. After a
+    long frame they may catch up, for up to a quarter of the time they missed: voice and network cannot wait longer. */
 _keepThreadsGoing(){
 if(this._bgTurns||typeof setInterval!=="function")return;
 const rt=this;
-let said=false;
+let said=false,last=bgNowMs();
 this._bgTurns=setInterval(function(){
 if(rt._bgActiveFiber||rt._bgSteppingFromMain)return;
+const now=bgNowMs(),end=now+Math.min(40,Math.max(3,(now-last)/4));
 try{
 if(rt._runDueTasks)rt._runDueTasks();
-if(rt.hasBackgroundWork())rt.stepBackgroundThreads(3);
+for(let left=end-now;left>0&&rt.hasBackgroundWork()&&rt.stepBackgroundThreads(left)>0;)left=end-bgNowMs();
 }catch(e){
-if(!said&&typeof console!=="undefined"){said=true;console.warn("[mods] background work:",formatErrorShort(e));}}},8);
+if(!said&&typeof console!=="undefined"){said=true;console.warn("[mods] background work:",formatErrorShort(e));}}
+last=bgNowMs();},8);
 if(typeof this._bgTurns.unref==="function")this._bgTurns.unref();},
 _enqueueExecTask(exec,r){enqueueExecTask(this,exec,r);},
 _execAwaitTermination:waiting(function(exec,t,u){return execAwaitTermination(this,exec,t,u);}),
@@ -79452,10 +79553,7 @@ own(SPR,{interfaces:nat(JU+"random/RandomGenerator")?[JU+"random/RandomGenerator
 "nextLong(J)J"(n){bound(n>0n);let r=long(this);const m=n-1n;if((n&m)===0n)return r&m;for(let u=BigInt.asUintN(64,r)>>1n;u+m-(r=u%n)>=1n<<63n;u=BigInt.asUintN(64,long(this))>>1n);return r;},"nextLong(JJ)J"(a,b){range(a<b);const n=b-a;if(n<1n<<63n)return iv(this,"nextLong","(J)J",[n])+a;let r;do r=long(this);while(r<a||r>=b);return r;},
 "nextDouble()D"(){return Number(BigInt.asUintN(64,long(this))>>11n)*2**-53;},"nextDouble(D)D"(n){if(!(n>0&&n<Infinity))throw iae("bound must be finite and positive");return iv(this,"nextDouble","()D")*n;},"nextDouble(DD)D"(a,b){if(!(a<b&&b-a<Infinity))throw iae("bound must be greater than origin");return iv(this,"nextDouble","()D")*(b-a)+a;},
 "nextFloat()F"(){return(mix32(nextSeed(this))>>>8)*2**-24;},"nextBytes([B)V"(b){let i=0;for(let w=b.length>>3;w--;)for(let r=long(this),n=8;n--;r>>=8n)b[i++]=Number(BigInt.asIntN(8,r));if(i<b.length)for(let r=long(this);i<b.length;r>>=8n)b[i++]=Number(BigInt.asIntN(8,r));}}});
-const firstEntry=(m,last)=>{const e=all(ii(m,JU+"Map","entrySet","()Ljava/util/Set;")),x=last?e[e.length-1]:e[0];return x?make(JU+"AbstractMap$SimpleImmutableEntry","("+LO+LO+")V",[ii(x,JU+"Map$Entry","getKey","()"+LO),ii(x,JU+"Map$Entry","getValue","()"+LO)]):null;},ENT="Ljava/util/Map$Entry;";
-const gone=(m,e)=>{if(e)ii(m,JU+"Map","remove","("+LO+")"+LO,[iv(e,"getKey","()"+LO)]);return e;},seqMap={["firstEntry()"+ENT](){return firstEntry(this,false);},["lastEntry()"+ENT](){return firstEntry(this,true);},["pollFirstEntry()"+ENT](){return gone(this,firstEntry(this,false));},["pollLastEntry()"+ENT](){return gone(this,firstEntry(this,true));}};
 const lacking=(c,ms)=>{const h=nat(c);if(h)more(c,{methods:Object.fromEntries(Object.entries(ms).filter(([k])=>!h.methods||typeof h.methods[k]!=="function"))});};
-lacking(JU+"SequencedMap",seqMap);lacking(JU+"LinkedHashMap",seqMap);
 const seqC={["getFirst()"+LO](){const i=ii(this,JL+"Iterable","iterator","()Ljava/util/Iterator;");return ii(i,JU+"Iterator","next","()"+LO);},["getLast()"+LO](){const l=all(this);if(!l.length)throw ex(JU+"NoSuchElementException",null);return l[l.length-1];},["addFirst("+LO+")V"](){throw uoe();},["addLast("+LO+")V"](){throw uoe();},["removeFirst()"+LO](){const v=iv(this,"getFirst","()"+LO);ii(this,JU+"Collection","remove","("+LO+")Z",[v]);return v;},["removeLast()"+LO](){const v=iv(this,"getLast","()"+LO);ii(this,JU+"Collection","remove","("+LO+")Z",[v]);return v;}};
 lacking(JU+"SequencedCollection",seqC);
 const dropOne=(d,o,last)=>{const l=all(d),at=last?l.findLastIndex(x=>same(o,x)):l.findIndex(x=>same(o,x));if(at<0)return 0;l.splice(at,1);ii(d,JU+"Collection","clear","()V");for(const x of l)ii(d,JU+"Deque","addLast","("+LO+")V",[x]);return 1;};
@@ -79559,43 +79657,6 @@ lacking(JUC+"atomic/AtomicLongArray",{"decrementAndGet(I)J"(i){return iv(this,"a
 const hasOwn=(h,k)=>h&&((h.staticMethods||{})[k]||(h.methods||{})[k]);
 // adds what a class does not have yet
 const fill=(c,ms,st)=>{const h=nat(c);if(h)more(c,{methods:Object.fromEntries(Object.entries(ms).filter(([k])=>!h.methods||typeof h.methods[k]!=="function")),staticMethods:Object.fromEntries(Object.entries(st||{}).filter(([k])=>!hasOwn(h,k)))});};
-// ---- java.util.concurrent: fork and join. Forked work is done at once, on the thread that forks it.
-{
-const FJT=JUC+"ForkJoinTask",LT="L"+FJT+";",FJP=JUC+"ForkJoinPool",LP="L"+FJP+";",FJW=JUC+"ForkJoinWorkerThread",FJF=FJP+"$ForkJoinWorkerThreadFactory",COLL="Ljava/util/Collection;";
-let pool=null;
-const within=(p,f)=>{const was=pool;pool=p;try{return f();}finally{pool=was;}};
-const run=t=>{if(t._done)return t;try{iv(t,"exec","()Z");}catch(e){if(!e||!e.__cls)throw e;t._err=e;}t._done=true;return t;};
-const result=t=>{if(run(t)._cancelled)throw ex(JUC+"CancellationException");if(t._err)throw t._err;return iv(t,"getRawResult","()"+LO);};
-const got=function(){run(this);if(this._cancelled)throw ex(JUC+"CancellationException");if(this._err)throw make(JUC+"ExecutionException","(Ljava/lang/Throwable;)V",[this._err]);return iv(this,"getRawResult","()"+LO);};
-const allOf=l=>{for(const t of l)run(need(t));for(const t of l)result(t);};
-more(FJT,{methods:{"<init>()V"(){},["fork()"+LT](){return run(this);},["join()"+LO](){return result(this);},["invoke()"+LO](){return result(this);},["get()"+LO]:got,["get(JLjava/util/concurrent/TimeUnit;)"+LO]:got,"quietlyInvoke()V"(){run(this);},"quietlyJoin()V"(){run(this);},"tryUnfork()Z"(){return 0;},
-"isDone()Z"(){return B(this._done);},"isCancelled()Z"(){return B(this._cancelled);},"cancel(Z)Z"(){if(!this._done){this._cancelled=this._done=true;}return B(this._cancelled);},"isCompletedAbnormally()Z"(){return B(this._err||this._cancelled);},"isCompletedNormally()Z"(){return B(this._done&&!this._err&&!this._cancelled);},
-"getException()Ljava/lang/Throwable;"(){return this._cancelled?ex(JUC+"CancellationException"):this._err||null;},["complete("+LO+")V"](v){iv(this,"setRawResult","("+LO+")V",[v]);this._done=true;},"completeExceptionally(Ljava/lang/Throwable;)V"(e){this._err=e;this._done=true;},"reinitialize()V"(){this._done=this._cancelled=false;this._err=null;},["setRawResult("+LO+")V"](v){this._val=v;},"exec()Z"(){return 1;}},
-staticMethods:{["getPool()"+LP](){return pool;},"inForkJoinPool()Z"(){return B(pool);},"getQueuedTaskCount()I"(){return 0;},"getSurplusQueuedTaskCount()I"(){return 0;},"helpQuiesce()V"(){},
-["invokeAll("+LT+LT+")V"](a,b){allOf([a,b]);},["invokeAll(["+LT+")V"](l){allOf(Array.from(l));},["invokeAll("+COLL+")"+COLL](c){allOf(all(c));return c;},
-["adapt(Ljava/lang/Runnable;)"+LT](r){need(r);return{__cls:FJT+"$Adapted",_f:()=>{ii(r,JL+"Runnable","run","()V");return null;}};},["adapt(Ljava/lang/Runnable;"+LO+")"+LT](r,v){need(r);return{__cls:FJT+"$Adapted",_f:()=>{ii(r,JL+"Runnable","run","()V");return v;}};},
-["adapt(L"+JUC+"Callable;)"+LT](c){need(c);return{__cls:FJT+"$Adapted",_f:()=>ii(c,JUC+"Callable","call","()"+LO)};}}});
-own(FJT+"$Adapted",{superName:FJT,interfaces:[JL+"Runnable"],methods:{"exec()Z"(){try{this._val=this._f();}catch(e){if(!e||!e.__cls||isA(e,JL+"RuntimeException")||isA(e,JL+"Error"))throw e;throw make(JL+"RuntimeException","(Ljava/lang/Throwable;)V",[e]);}return 1;},"run()V"(){result(this);}}});
-own(JUC+"RecursiveTask",{superName:FJT,methods:{"<init>()V"(){},["compute()"+LO]:null,"exec()Z"(){this._val=iv(this,"compute","()"+LO);return 1;}}});
-own(JUC+"RecursiveAction",{superName:FJT,methods:{"<init>()V"(){},"compute()V":null,["getRawResult()"+LO](){return null;},"exec()Z"(){iv(this,"compute","()V");return 1;}}});
-const H=nat(FJP),PF="L"+FJF+";",UEH="Ljava/lang/Thread$UncaughtExceptionHandler;",init=(k,f)=>{const was=H.methods[k];return function(...a){was.apply(this,a);f.apply(this,a);};},size=(p,n)=>{if(n<1||n>32767)throw iae();p._par=n;p._pool=++pools;};
-const procs=()=>iv(is(JL+"Runtime","getRuntime","()Ljava/lang/Runtime;"),"availableProcessors","()I");
-let pools=0,threads=0;
-const common=()=>is(FJP,"commonPool","()"+LP),I1="<init>(I"+PF+UEH+"Z)V",I2="<init>(I"+PF+UEH+"ZIIILjava/util/function/Predicate;JLjava/util/concurrent/TimeUnit;)V";
-more(FJP,{fieldDescriptors:{defaultForkJoinWorkerThreadFactory:PF},staticFields:{defaultForkJoinWorkerThreadFactory:{__cls:FJP+"$DefaultForkJoinWorkerThreadFactory"}},staticMethods:{"getCommonPoolParallelism()I"(){return iv(common(),"getParallelism","()I");}},methods:{
-"<init>()V":init("<init>()V",function(){size(this,procs());}),"<init>(I)V":init("<init>(I)V",function(n){size(this,n);}),[I1]:init(I1,function(n,f,h,a){this._fact=need(f);this._async=!!a;size(this,n);}),[I2]:init(I2,function(n,f,h,a){this._fact=need(f);this._async=!!a;size(this,n);}),
-"getParallelism()I"(){return this._par||1;},"getPoolSize()I"(){return 0;},"getAsyncMode()Z"(){return B(this._async);},["getFactory()"+PF](){return this._fact||H.staticFields.defaultForkJoinWorkerThreadFactory;},
-"getActiveThreadCount()I"(){return(this._bgFibers||[]).length;},"getRunningThreadCount()I"(){return(this._bgFibers||[]).length;},"getQueuedTaskCount()J"(){return 0n;},"getQueuedSubmissionCount()I"(){return(this._pendingQueue||[]).length;},"hasQueuedSubmissions()Z"(){return B((this._pendingQueue||[]).length);},"getStealCount()J"(){return 0n;},"isQuiescent()Z"(){return B(!(this._bgFibers||[]).length);},
-"awaitQuiescence(JLjava/util/concurrent/TimeUnit;)Z"(n,u){if(!(this._bgFibers||[]).length)return 1;const was=this._shutdown;this._shutdown=true;try{return iv(this,"awaitTermination","(JLjava/util/concurrent/TimeUnit;)Z",[n,u]);}finally{this._shutdown=was;}},
-["invoke("+LT+")"+LO](t){return within(this,()=>result(need(t)));},["submit("+LT+")"+LT](t){return within(this,()=>run(need(t)));},["execute("+LT+")V"](t){within(this,()=>run(need(t)));}}});
-iface(FJF,{["newThread("+LP+")L"+FJW+";"]:null});
-own(FJP+"$DefaultForkJoinWorkerThreadFactory",{interfaces:[FJF],methods:{["newThread("+LP+")L"+FJW+";"](p){return make(FJW,"("+LP+")V",[p]);}}});
-iface(FJP+"$ManagedBlocker",{"block()Z":null,"isReleasable()Z":null});
-more(FJP,{staticMethods:{["managedBlock(L"+FJP+"$ManagedBlocker;)V"](b){while(!ii(need(b),FJP+"$ManagedBlocker","isReleasable","()Z")&&!ii(b,FJP+"$ManagedBlocker","block","()Z"));}}});
-const worker=(t,g,p)=>{need(p);rt.invokeSpecial(t,JL+"Thread","<init>","(Ljava/lang/ThreadGroup;Ljava/lang/String;)V",[g,(p._pool?"ForkJoinPool-"+p._pool:"ForkJoinPool.commonPool")+"-worker-"+ ++threads]);iv(t,"setDaemon","(Z)V",[1]);t._fjp=p;};
-own(FJW,{superName:JL+"Thread",methods:{["<init>("+LP+")V"](p){worker(this,null,p);},["<init>(Ljava/lang/ThreadGroup;"+LP+"Z)V"](g,p){worker(this,g,p);},["getPool()"+LP](){return this._fjp;},"getPoolIndex()I"(){return 0;},"getQueuedTaskCount()I"(){return 0;},"onStart()V"(){},"onTermination(Ljava/lang/Throwable;)V"(){},
-"run()V"(){let e=null;try{iv(this,"onStart","()V");}catch(x){e=x;throw x;}finally{iv(this,"onTermination","(Ljava/lang/Throwable;)V",[e]);}}}});
-}
 // ---- java.util.concurrent.locks: a lock made of somebody's tryAcquire
 lazy([JUC+"locks/AbstractOwnableSynchronizer",JUC+"locks/AbstractQueuedSynchronizer"],()=>{
 const AOS=JUC+"locks/AbstractOwnableSynchronizer",AQS=JUC+"locks/AbstractQueuedSynchronizer",TH="Ljava/lang/Thread;";
@@ -79664,9 +79725,6 @@ const sig="firePropertyChange("+LS,box={I:"Integer",Z:"Boolean"},pcs={["<init>("
 for(const d in box)pcs[sig+d+d+")V"]=function(n,a,b){const c=v=>is(JL+box[d],"valueOf","("+d+")Ljava/lang/"+box[d]+";",[v]);iv(this,"firePropertyChange","("+LS+LO+LO+")V",[n,c(a),c(b)]);};
 own(PCS,{interfaces:[JI+"Serializable"],methods:pcs});
 });
-for(const[c,d]of[["Long","J"],["Double","D"]]){const N=JUC+"atomic/"+c+"Accumulator",OP=JU+"function/"+c+"BinaryOperator",to={intValue:"I",longValue:"J",floatValue:"F",doubleValue:"D"},val=function(){return this._v;},own1=()=>c.toLowerCase()+"Value()"+d;
-lazy([N],()=>own(N,{superName:JL+"Number",methods:{["<init>(L"+OP+";"+d+")V"](f,v){this._f=need(f);this._v=this._id=v;},["accumulate("+d+")V"](x){this._v=ii(this._f,OP,"applyAs"+c,"("+d+d+")"+d,[this._v,x]);},["get()"+d]:val,"reset()V"(){this._v=this._id;},["getThenReset()"+d](){const v=this._v;this._v=this._id;return v;},
-["toString()"+LS](){return is(JL+c,"toString","("+d+")"+LS,[this._v]);},...Object.fromEntries(Object.entries(to).map(([n,r])=>[n+"()"+r,function(){return n+"()"+r===own1()?this._v:iv(is(JL+c,"valueOf","("+d+")L"+JL+c+";",[this._v]),n,"()"+r);}]))}}));}
 // ---- java.util.stream: numbers in order, their mean, and collecting them
 for(const[c,d,w,cmp]of[["Long","J","ObjLongConsumer",(a,b)=>a<b?-1:a>b?1:0],["Double","D","ObjDoubleConsumer",null]]){const S=JU+"stream/"+c+"Stream",L="L"+S+";",arr=s=>iv(s,"toArray","()["+d);
 more(S,{methods:{["sorted()"+L](){const a=arr(this);is(JU+"Arrays","sort","(["+d+")V",[a]);return is(S,"of","(["+d+")"+L,[a]);},
@@ -87981,6 +88039,8 @@ const ats=_IA(a.values.at)?a.values.at:(a.values.at?[a.values.at]:[]);
 const targetsDesktopMenu=ms.some(function(s){const st=String(s||"");return st==="init"||st.startsWith("init(")||st==="createPauseMenu"||st.startsWith("createPauseMenu(")||st==="createNormalMenuOptions"||st.startsWith("createNormalMenuOptions(");});
 const targetsRemovedRealms=ats.some(function(at){const tg=String(at&&at.values&&at.values.target||"");return tg.indexOf("RealmsNotificationsScreen")>=0||tg.indexOf("RealmsMainScreen")>=0;});
 if(targetsRemovedRealms&&(tn.indexOf("org/spongepowered/asm/mixin/injection/Inject")>=0||tn.indexOf("org/spongepowered/asm/mixin/injection/ModifyArg")>=0||tn.indexOf("org/spongepowered/asm/mixin/injection/Redirect")>=0))return true;
+// The title screen here has no row of icon buttons for a mod's own to join; its settings stay in the mod list.
+if(targetsDesktopMenu&&ats.some(function(at){return String(at&&at.values&&at.values.target||"").indexOf("SpriteIconButton;setPosition(")>=0;}))return true;
 if(tn.indexOf("org/spongepowered/asm/mixin/injection/Redirect")>=0&&ms.some(function(s){const st=String(s||"");return st==="createPauseMenu"||st.startsWith("createPauseMenu(")||st==="createNormalMenuOptions"||st.startsWith("createNormalMenuOptions(");}))return true;
 if(tn.indexOf("org/spongepowered/asm/mixin/injection/Inject")>=0&&targetsDesktopMenu){
 if(String(md.descriptor||"").indexOf("net/minecraft/client/gui/layouts/LinearLayout;")>=0)return true;
@@ -91623,7 +91683,9 @@ clsObj.methods[oldNm+desc]=_mkCompiledFn(function(r,scr){return r.invokeStatic(c
 // 1.20/1.21 AbstractWidget/AbstractButton/Button subclasses: bridge renderWidget -> extractContents/extractWidgetRenderState and 0-arg onPress -> onPress(InputWithModifiers).
 const _WGT_D="(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V";
 if(_isSubclassOfAny(clsObj,["net/minecraft/client/gui/components/AbstractButton","net/minecraft/client/gui/components/Button"])){
-if(!mDefs["extractContents"+_WGT_D]){
+// A button that inherits its contents from another one of its mod, or from the game's own, keeps them.
+const drawn=clsObj.superName&&rt._lookupMethodHierarchy(rt._resolveClassNoInit(clsObj.superName),"extractContents",_WGT_D,true);
+if(!mDefs["extractContents"+_WGT_D]&&(mDefs["renderWidget"+_WGT_D]||!drawn||!drawn.fn||drawn.isAbstract)){
 const hasRw=!!rt._lookupMethodHierarchy(clsObj,"renderWidget",_WGT_D,false);
 clsObj.methodDefs["extractContents"+_WGT_D]={name:"extractContents",descriptor:_WGT_D,accessFlags:ACC_PUBLIC,code:null};
 clsObj.methods["extractContents"+_WGT_D]=_mkCompiledFn(function(r,self,gg,mx,my,pt){

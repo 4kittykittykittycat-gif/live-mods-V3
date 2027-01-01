@@ -147,6 +147,7 @@ var MAX = 2880;
 /** One libopus encoder and decoder. Samples are Int16 arrays (interleaved), packets Uint8Arrays. */
 function Codec(rate, channels, application) {
 	this.ch = channels;
+	this.toc = -1; this.size = rate / 50 * channels;
 	this.h = new M.OpusScriptHandler(rate, channels, application);
 	this.in = M._malloc(MAX * channels * 4);
 	this.out = M._malloc(MAX * channels * 4);
@@ -159,18 +160,29 @@ Codec.prototype.encode = function (pcm) {
 	if (len < 0) { throw new Error("Opus encode error " + len); }
 	return M.HEAPU8.slice(this.out, this.out + len);
 };
-/** packet null: what was probably said in a lost packet. */
-Codec.prototype.decode = function (packet) {
-	var len;
-	if (packet && packet.length) {
-		if (packet.length > MAX * this.ch * 4) { throw new Error("Opus packet too large"); }
-		M.HEAPU8.set(packet, this.in);
-		len = this.h._decode(this.in, packet.length, this.out);
-	} else { len = this.h._decode(0, 0, this.out); }
+Codec.prototype.decodeOne = function (packet) {
+	if (packet.length > MAX * this.ch * 4) { throw new Error("Opus packet too large"); }
+	M.HEAPU8.set(packet, this.in);
+	var len = this.h._decode(this.in, packet.length, this.out);
 	if (len < 0) { throw new Error("Opus decode error " + len); }
 	var n = len * this.ch, o = new Int16Array(n), heap = M.HEAPU16, at = this.out >> 1;
 	for (var i = 0; i < n; i++) { o[i] = heap[at + 2 * i] & 255 | heap[at + 2 * i + 1] << 8; }
 	return o;
+};
+/** packet null: what was probably said in a lost packet, as long as the last one. The module has its own way to ask for
+    that, without a packet, which destroys its memory. To libopus a packet that is nothing but its first byte is the same. */
+Codec.prototype.decode = function (packet) {
+	if (packet && packet.length) {
+		var o = this.decodeOne(packet);
+		this.toc = packet[0] & 252; this.size = o.length;
+		return o;
+	}
+	var all = new Int16Array(this.size);
+	for (var at = 0; at < all.length && this.toc >= 0;) {
+		var part = this.decodeOne(Uint8Array.of(this.toc));
+		all.set(part.subarray(0, all.length - at), at); at += part.length;
+	}
+	return all;
 };
 Codec.prototype.ctl = function (request, value) { return this.h._encoder_ctl(request, value); };
 Codec.prototype.close = function () {

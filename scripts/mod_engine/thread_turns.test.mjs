@@ -14,7 +14,7 @@ const wait=ms=>new Promise(ok=>setTimeout(ok,ms));
 test("mod threads and scheduled tasks get turns without the game's help",async()=>{
     const r=context.EaglerJvmTranslator.createRuntime();
     let steps=0,tasks=0,work=true;
-    r.stepBackgroundThreads=()=>{if(++steps===1)throw new Error("one bad turn");return 1;};
+    r.stepBackgroundThreads=()=>{if(++steps===1)throw new Error("one bad turn");return 0;};
     r.hasBackgroundWork=()=>work;
     r._runDueTasks=()=>{tasks++;};
     r._keepThreadsGoing();
