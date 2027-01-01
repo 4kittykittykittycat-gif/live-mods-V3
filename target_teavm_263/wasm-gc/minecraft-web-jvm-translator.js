@@ -87879,6 +87879,7 @@ if(tn.indexOf("org/spongepowered/asm/mixin/injection/Inject")>=0&&targetsDesktop
 if(String(md.descriptor||"").indexOf("net/minecraft/client/gui/layouts/LinearLayout;")>=0)return true;
 if(a.values.cancellable&&ats.some(function(at){const v=at&&at.values&&at.values.value;return String(v||"").toUpperCase()==="HEAD";}))return true;}}}
 return false;}
+const guarded=new Set();
 function filterMixinConfigJson(cfgName,rawBytes,modObj){
 try{
 const cfg=JSON.parse(decodeUtf8Bytes(rawBytes));
@@ -87894,6 +87895,15 @@ const mxClass=(pkg?(pkg.endsWith("/")?pkg:pkg+"/"):"")+String(mxName).replace(/\
 if(AUTH_MIXINS_NOT_NEEDED.has(mxClass)){
 changed=true;
 if(typeof console!=="undefined"&&console.info)console.info("[mods] Login mixin "+cfgName+":"+mxName+" stays blocked; the mod does without it");
+continue;}
+// The guard gives Mixin no bytes of this class, and one class it cannot read costs a required configuration all others.
+if(rt.isAuthProtectedClass(mxClass)){
+changed=true;
+if(!guarded.has(mxClass)){
+guarded.add(mxClass);
+const e={target:null,mixin:mxClass.replace(/\//g,"."),config:cfgName,modId:modObj?modObj.id:null,reason:"It reaches for the player's account, which is closed to mods"};
+dropped.push(e);
+o.say("Mixin "+cfgName+":"+e.mixin+" is left out: "+e.reason);}
 continue;}
 const rel=mxClass+".class";
 const mbRaw=rt.getResourceBytes(rel)||(modObj&&modObj.dir&&modObj.dir.entries.has(rel)?extractZipEntry(modObj.dir,modObj.dir.entries.get(rel),false):null);

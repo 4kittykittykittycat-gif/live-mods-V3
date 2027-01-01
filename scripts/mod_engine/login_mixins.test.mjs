@@ -14,16 +14,20 @@ const here = (b) => { ctx.b = [...b]; return vm.runInContext("Uint8Array.from(b)
 
 test("Mixin does not see the login mixins that are listed as no loss", () => {
 	ctx.__minecraftMixinPack = here([87, 67, 80, 1, 0, 0, 0, 0, 0, 0, 0, 0]); // empty WCP
-	const config = { package: "dev.imb11.sounds.mixin", mixins: ["GuiMixin"], client: ["UserMixin", "sub.UserMixin"], server: ["UserMixin"] };
+	const config = { package: "dev.imb11.sounds.mixin", mixins: ["GuiMixin"], client: ["UserMixin", "sub.UserMixin", "Guarded"], server: ["UserMixin"] };
 	const files = { "a.json": here(Buffer.from(JSON.stringify(config))) }, host = {};
 	const rt = {
 		_engine: { options: {}, isTable: () => false, restoreCallers() {}, classBytes: () => Uint8Array.of(1), answer() {} }, nativeClasses: new Map(), _registerServiceProvider() {},
-		addMethod(c, name, d, f) { host[name] = f; }, _invalidateCaches() {}, _resolveClassNoInit() {}, _classExists: () => false, newInstance: () => ({}), isAuthProtectedClass: () => false,
+		addMethod(c, name, d, f) { host[name] = f; }, _invalidateCaches() {}, _resolveClassNoInit() {}, _classExists: () => false, newInstance: () => ({}), isAuthProtectedClass: (n) => n.endsWith("/Guarded"),
 		getResourceBytes: (p) => files[p] || null, asJsString: String, wrapException: (x) => x, invokeStatic: (o, m, d, a) => m === "packages" || m === "targets" ? [] : m === "transform" ? a[1] : null,
 	};
-	ctx.createEngineMixins(rt, { side: "client", configs: [{ name: "a.json", mod: { id: "sounds", errors: [] }, level: 0 }], say() {} }).arm();
+	const mixins = ctx.createEngineMixins(rt, { side: "client", configs: [{ name: "a.json", mod: { id: "sounds", errors: [] }, level: 0 }], say() {} });
+	mixins.arm();
 	const seen = JSON.parse(Buffer.from(host.resource("a.json")).toString());
 	assert.deepEqual([seen.mixins, seen.client, seen.server], [["GuiMixin"], ["sub.UserMixin"], []]);
+	// One the guard hides is missed by the mod, so it is told, and once; the others still apply.
+	host.resource("a.json");
+	assert.deepEqual(Array.from(mixins.dropped, (d) => d.mixin), ["dev.imb11.sounds.mixin.Guarded"]);
 });
 
 /** A zip with stored files. */
