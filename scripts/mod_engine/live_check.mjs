@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, copyFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
-import {eventEvidence, isDataOnly, loaderEvidence, logEvidence, stoppedSession, workerReady} from "./loader_evidence.mjs";
+import {dataPack, eventEvidence, isDataOnly, loaderEvidence, logEvidence, stoppedSession, workerReady} from "./loader_evidence.mjs";
 import {observeRuntime,runtimeMessage} from "./runtime_events.mjs";
 import {testPlacement} from "./placement.mjs";
 import {generatedWorld} from "./world_evidence.mjs";
@@ -59,6 +59,7 @@ import {readPortal,testPortal} from "./portal.mjs";
 import {readInputs,checkInputs} from "./key_trials.mjs";
 import {checkSignals,readSignals} from "./signals.mjs";
 import {checkCanopy} from "./canopy.mjs";
+import {readCommands,runCommands} from "./commands.mjs";
 import {handlingCases,readHandling} from "./handling.mjs";
 
 const args = process.argv.slice(2);
@@ -116,6 +117,8 @@ const recipesFile = opt("recipes", "");
 const recipes = recipesFile ? readRecipes(JSON.parse(readFileSync(recipesFile,"utf8"))) : [];
 const usesFile = opt("uses", "");
 const canopy = args.includes("--canopy");
+const commandsFile = opt("commands", "");
+const commands = commandsFile ? readCommands(JSON.parse(readFileSync(commandsFile,"utf8"))) : [];
 const pairsFile = opt("pairs","");
 const pairs = pairsFile ? readPairs(JSON.parse(readFileSync(pairsFile,"utf8"))) : [];
 const slabFile=opt("slabs","");
@@ -235,7 +238,7 @@ const sharedSave=args.includes("--share-save") ? saveMembers({faceStorage:faceBl
 const faceItem=faceBlock ? drawerItem(sharedSave?.includes("market") ? market : null) : undefined;
 if (waitTicking && (!worldProbe || (!play && !entities.length && !harvesting && !market)))
     throw Error("--wait-ticking needs --world-probe and --play, --entities, --market or --harvest");
-const features = !!(play || visits.length || generatedBlocks.length || recipes.length || uses.length || crops.length || entities.length ||
+const features = !!(play || commands.length || visits.length || generatedBlocks.length || recipes.length || uses.length || crops.length || entities.length ||
     armor.length || toolCases.length || harvesting || display || pairs.length || slabs.length || signals || canopy || handling || stations.length || route || scenario || menus ||
     migrations || market || landscape || placedTemplate || faceBlock || terminal || portal || keyTrials || xpOrbs || vein || movement || pasture || statue || gallery || smithing || habitat || recovery || workshop);
 const interact = features || args.includes("--interact");
@@ -784,6 +787,7 @@ try {
 			const driver = {ev,chat,ask,query,prepareRecipe,sendCommands,waitReply:replies.waitReply,count,key,chord,click,move,typeText,shot,canvasShot,waitEv,sleep,press,reloadProfile,screen:SCREEN,log,waitLog,phase,
 				inWorld,worldMs:worldTimeout,scroll,wheel:wheel ? scroll : null,workbenchConversion};
 			const checks={
+				commands:commands.length && (()=>runCommands(driver,commands,steps.commands=[])),
 				scenario:scenario && (()=>runScenario(driver,scenario,steps.scenario={})),
 				menus:menus && (()=>runMenus(driver,menus,steps.menus={})),
 				recipes:recipes.length && (()=>craftRecipes(driver,recipes,steps.recipes=[])),
@@ -945,7 +949,7 @@ try {
 			return !(result.server && Array.isArray(result.server.runs) && result.server.runs.includes(name));
 		}
 		if (report && (!report[0] || report[1] !== "active")) return true;
-		if (result.dataOnly[name]) return !result.serverPacks.includes(result.dataOnly[name]);
+		if (result.dataOnly[name]) return !result.serverPacks.some(p => p === result.dataOnly[name] || p === dataPack(name));
 		return !report;
 	});
 	Object.assign(result,logEvidence(log));

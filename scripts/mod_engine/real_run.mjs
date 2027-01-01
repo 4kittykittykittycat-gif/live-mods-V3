@@ -63,6 +63,9 @@ function one() {
 	ctx.__minecraftMcClassPack = local(readFileSync(join(packs, "engine-classes.zip")));
 	ctx.__minecraftMixinPack = local(readFileSync(join(packs, "mixin-classes.zip")));
 	const jars = [...items.values()].map((it) => ({ filename: it.filename, bytes: local(readFileSync(join(corpus, "jars", it.sha1 + ".jar"))) }));
+	// The page brings Fabric API itself when a mod counts on it without saying so.
+	const api = targets.find((t) => t.slug === "fabric-api");
+	if (api && ctx.EaglerJvmTranslator.engineLacksFabric(jars, { side })) for (const it of api.items) if (!items.has(it.sha1)) jars.push({ filename: it.filename, bytes: local(readFileSync(join(corpus, "jars", it.sha1 + ".jar"))) });
 	const refused = ctx.EaglerJvmTranslator.planEngineMods(jars, { side }).filter((x) => x.status !== "active" && x.status !== "elsewhere").map((x) => ({ id: x.id, reason: x.reason, needs: x.needs }));
 	// An empty call table: no game class is the linked game's, all of them come from the pack.
 	const engine = ctx.EaglerJvmTranslator.engineMods({ side, jars, table: { chunk: 256, strings: [], allocs: [], sites: {}, captures: {}, constants: {}, classes: [] } });
