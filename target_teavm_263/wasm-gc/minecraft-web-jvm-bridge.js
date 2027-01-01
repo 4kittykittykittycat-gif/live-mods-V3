@@ -9182,6 +9182,9 @@ function installNettyTransports(ctx){
 	const reg = (name, spec) => rt.registerNativeClass(name, {fallbackOnly: true, ...spec});
 	const FACTORY = "()L" + C + "IoHandlerFactory;";
 	const tasks = () => rt.invokeStatic(C + "local/LocalIoHandler", "newFactory", FACTORY, []);
+	// Without Netty's own classes in the pack the group that takes such a handler runs its tasks as the other groups here do.
+	const group = rt.nativeClasses.get(C + "DefaultEventLoopGroup");
+	if (group) reg(C + "MultiThreadIoEventLoopGroup", {superName: C + "DefaultEventLoopGroup", interfaces: [C + "IoEventLoopGroup"], methods: {"<init>"() { rt.invokeSpecial(this, C + "DefaultEventLoopGroup", "<init>", "()V", []); }}});
 	reg(C + "nio/NioIoHandler", {interfaces: [C + "IoHandler"], staticMethods: {newFactory: tasks}});
 	for (const [dir, name] of [["epoll/", "Epoll"], ["kqueue/", "KQueue"]]) {
 		const cause = () => rt.makeException("java/lang/UnsatisfiedLinkError", "no netty_transport_native_" + name.toLowerCase() + " in java.library.path: ");
