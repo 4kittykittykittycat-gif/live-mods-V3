@@ -2092,7 +2092,7 @@ public final class WeaveCorpus {
 		byte[] text = path == null || !path.isJsonPrimitive() ? null : mod.archive.read(path.getAsString());
 		if (text != null) {
 			for (String line : new String(text, StandardCharsets.UTF_8).split("\\R")) {
-				String[] part = line.split("#")[0].trim().split("\\s+");
+				String[] part = line.split("#", 2)[0].trim().split("\\s+");
 				if (part[0].replaceFirst("^transitive-", "").equals("inject-interface") && part.length > 2) {
 					result.computeIfAbsent(part[1], key -> new LinkedHashSet<>()).add(part[2].replaceFirst("<.*$", ""));
 				}
