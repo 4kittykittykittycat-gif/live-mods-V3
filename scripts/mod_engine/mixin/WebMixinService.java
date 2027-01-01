@@ -4,20 +4,25 @@ package net.minecraft.client.web.mixin;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.launch.platform.container.ContainerHandleVirtual;
 import org.spongepowered.asm.launch.platform.container.IContainerHandle;
 import org.spongepowered.asm.logging.ILogger;
 import org.spongepowered.asm.logging.Level;
 import org.spongepowered.asm.logging.LoggerAdapterAbstract;
+import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.MixinEnvironment.CompatibilityLevel;
 import org.spongepowered.asm.mixin.MixinEnvironment.Phase;
+import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.transformer.IMixinTransformerFactory;
 import org.spongepowered.asm.service.IAdviceProvider;
 import org.spongepowered.asm.service.IClassBytecodeProvider;
@@ -32,6 +37,7 @@ import org.spongepowered.asm.service.IMixinServiceBootstrap;
 import org.spongepowered.asm.service.IPropertyKey;
 import org.spongepowered.asm.service.ITransformer;
 import org.spongepowered.asm.service.ITransformerProvider;
+import org.spongepowered.asm.util.Annotations;
 import org.spongepowered.asm.util.ReEntranceLock;
 
 /** The service Mixin asks for class files, the same answers Fabric Loader gives it. */
@@ -56,7 +62,32 @@ public final class WebMixinService implements IMixinService, IClassProvider, ICl
 		}
 		ClassNode node = new ClassNode();
 		new ClassReader(bytes).accept(node, readerFlags);
+		skipMissing(node);
 		return node;
+	}
+
+	/**
+	 * From level 17004 on a single target that is not there costs a required configuration every mixin it has. The page
+	 * keeps some classes from mods on purpose, and has no use for others, such as the launcher's main class. A mixin that
+	 * names one counts as @Pseudo, as Mixin treated it before: that target is passed over and the rest applies.
+	 */
+	private static void skipMissing(ClassNode node) {
+		AnnotationNode mixin = Annotations.getInvisible(node, Mixin.class);
+		if (mixin == null || Annotations.getInvisible(node, Pseudo.class) != null) {
+			return;
+		}
+		List<String> targets = new ArrayList<>(Annotations.getValue(mixin, "targets", true));
+		for (Type type : Annotations.<Type>getValue(mixin, "value", true)) {
+			targets.add(type.getInternalName());
+		}
+		for (String target : targets) {
+			String name = target.replace('.', '/');
+			if (WebMixin.host.classBytes(name) == null) {
+				WebMixin.host.log(Level.WARN.ordinal(), "There is no " + name + " here for " + node.name, null);
+				node.invisibleAnnotations.add(new AnnotationNode(Type.getDescriptor(Pseudo.class)));
+				return;
+			}
+		}
 	}
 
 	@Override
@@ -154,7 +185,7 @@ public final class WebMixinService implements IMixinService, IClassProvider, ICl
 
 	@Override
 	public IAdviceProvider getAdviceProvider() {
-		return null;
+		return IAdviceProvider.GENERIC;
 	}
 
 	@Override
