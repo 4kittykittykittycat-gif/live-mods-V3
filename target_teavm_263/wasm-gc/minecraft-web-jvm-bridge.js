@@ -7337,62 +7337,79 @@ function installAudioFormat(ctx){
 	}});
 }
 // Netty datagram channels over WebcraftUdp, for mods that open their own UDP connection (Plasmo Voice).
-// The pipeline runs inbound only: each packet passes the handlers in the order they were added.
+// The pipeline runs inbound only: each packet passes the handlers in the order they were added. With the mod engine some
+// of Netty is the port's own compiled code (Channel, ChannelPipeline, the handler base classes, ByteBuf) and the rest is
+// not there, so the objects made here have classes of their own, and handlers are called where a mod's code overrides them.
 function installNettyUdp(ctx){
-	const rt = ctx.rt, N = "io/netty/", C = N + "channel/", J = "java/util/concurrent/";
+	const rt = ctx.rt, N = "io/netty/", C = N + "channel/", J = "java/util/concurrent/", U = C + "web/";
 	if (typeof rt.invokeVirtual !== "function") return;
 	const reg = (name, spec) => { if (!rt.nativeClasses.has(name)) rt.registerNativeClass(name, {fallbackOnly: true, ...spec}); };
 	const obj = (cls, fields) => Object.assign({__cls: cls}, fields);
 	const err = (cls, m) => rt.makeException(cls, m);
-	const READ = "(L" + C + "ChannelHandlerContext;Ljava/lang/Object;)V";
-	const udp = () => { const u = root.WebcraftUdp; return u && u.available() ? u : null; };
-	// A datagram: the buffer and the two addresses. Reference counts follow the buffer.
-	const DP = C + "socket/DatagramPacket", HOLD = N + "buffer/ByteBufHolder", REF = N + "util/ReferenceCounted";
-	const view = b => { const o = obj(b.__cls, {...b}); return o; };
-	const same = (p, b) => obj(DP, {_b: b, _to: p._to, _from: p._from});
+	const CTX = C + "ChannelHandlerContext", PIPE = C + "ChannelPipeline", HANDLER = C + "ChannelHandler", BUF = N + "buffer/ByteBuf";
+	const READ = "(L" + CTX + ";Ljava/lang/Object;)V";
 	const self = function () { return this; };
+	const udp = () => { const u = root.WebcraftUdp; return u && u.available() ? u : null; };
+	// ---- buffers
+	const buf = n => rt.invokeStatic(N + "buffer/Unpooled", "buffer", "(I)L" + BUF + ";", [typeof n === "number" ? n : 256]);
+	const wrap = b => rt.invokeStatic(N + "buffer/Unpooled", "wrappedBuffer", "([B)L" + BUF + ";", [b]);
+	const view = b => b._u8 ? obj(b.__cls, {...b}) : rt.invokeVirtual(b, "duplicate", "()L" + BUF + ";", []);
+	const bytesOf = b => {
+		if (b._u8) return b._u8.slice(b._rIdx | 0, b._wIdx | 0);
+		const a = rt.createArray("[B", rt.invokeVirtual(b, "readableBytes", "()I", []) | 0);
+		rt.invokeVirtual(b, "getBytes", "(I[B)L" + BUF + ";", [rt.invokeVirtual(b, "readerIndex", "()I", []) | 0, a]);
+		return Uint8Array.from(a, x => x & 255);
+	};
+	const ALLOC = N + "buffer/ByteBufAllocator";
+	reg(ALLOC, {isInterface: true});
+	reg(U + "Allocator", {interfaces: [ALLOC], methods: {buffer: buf, ioBuffer: buf, heapBuffer: buf, directBuffer: buf, isDirectBufferPooled: () => 0}});
+	const alloc = obj(U + "Allocator", {});
+	// A datagram: the buffer and the two addresses.
+	const DP = C + "socket/DatagramPacket", HOLD = N + "buffer/ByteBufHolder", REF = N + "util/ReferenceCounted";
+	const same = (p, b) => obj(DP, {_b: b, _to: p._to, _from: p._from});
 	reg(REF, {isInterface: true}); reg(HOLD, {isInterface: true, interfaces: [REF]});
-	reg(DP, {interfaces: [HOLD, REF], methods: {
-		["<init>(L" + N + "buffer/ByteBuf;Ljava/net/InetSocketAddress;)V"](b, to) { this._b = b; this._to = to; this._from = null; },
-		["<init>(L" + N + "buffer/ByteBuf;Ljava/net/InetSocketAddress;Ljava/net/InetSocketAddress;)V"](b, to, from) { this._b = b; this._to = to; this._from = from; },
+	reg(C + "AddressedEnvelope", {isInterface: true, interfaces: [REF]});
+	reg(DP, {interfaces: [HOLD, C + "AddressedEnvelope", REF], methods: {
+		["<init>(L" + BUF + ";Ljava/net/InetSocketAddress;)V"](b, to) { this._b = b; this._to = to; this._from = null; },
+		["<init>(L" + BUF + ";Ljava/net/InetSocketAddress;Ljava/net/InetSocketAddress;)V"](b, to, from) { this._b = b; this._to = to; this._from = from; },
 		content() { return this._b; }, sender() { return this._from || null; }, recipient() { return this._to || null; },
-		refCnt() { return this._freed ? 0 : 1; }, release() { return 0; }, retain: self, touch: self,
-		copy() { return same(this, rt.invokeVirtual(this._b, "copy", "()L" + N + "buffer/ByteBuf;", [])); },
+		refCnt: () => 1, release: () => 0, retain: self, touch: self,
+		copy() { return same(this, rt.invokeVirtual(this._b, "copy", "()L" + BUF + ";", [])); },
 		duplicate() { return same(this, view(this._b)); }, retainedDuplicate() { return same(this, view(this._b)); },
 		replace(b) { return same(this, b); }
 	}});
-	// Futures here are always settled when they are returned.
-	const FUT = C + "ChannelFuture", PROM = C + "ChannelPromise";
-	const future = (ch, cause) => obj(PROM, {_ch: ch, _cause: cause || null});
+	// ---- futures: always settled when they are returned
+	const FUT = C + "ChannelFuture", PROM = C + "ChannelPromise", NFUT = N + "util/concurrent/Future";
+	const future = (ch, cause) => obj(U + "Settled", {_ch: ch, _cause: cause || null});
 	const sync = function () { if (this._cause) throw this._cause; return this; };
-	reg(N + "util/concurrent/Future", {isInterface: true, interfaces: [J + "Future"]});
-	reg(FUT, {isInterface: true, interfaces: [N + "util/concurrent/Future"]});
-	reg(PROM, {interfaces: [FUT], methods: {
+	reg(NFUT, {isInterface: true, interfaces: [J + "Future"]});
+	reg(FUT, {isInterface: true, interfaces: [NFUT]});
+	reg(PROM, {isInterface: true, interfaces: [FUT]});
+	reg(U + "Settled", {interfaces: [PROM, FUT, NFUT, J + "Future"], methods: {
 		channel() { return this._ch; }, sync, syncUninterruptibly: sync, await: self, awaitUninterruptibly: self, get() { sync.call(this); return null; }, getNow: () => null,
-		isSuccess() { return this._cause ? 0 : 1; }, isDone: () => 1, isCancelled: () => 0, isVoid: () => 0, cancel: () => 0, cause() { return this._cause; },
-		setSuccess: self, trySuccess: () => 0, removeListener: self,
-		addListener(l) { rt.invokeInterface(l, N + "util/concurrent/GenericFutureListener", "operationComplete", "(L" + N + "util/concurrent/Future;)V", [this]); return this; }
+		isSuccess() { return this._cause ? 0 : 1; }, isDone: () => 1, isCancelled: () => 0, isVoid: () => 0, isCancellable: () => 0, cancel: () => 0, cause() { return this._cause; },
+		setSuccess: self, setFailure: self, trySuccess: () => 0, tryFailure: () => 0, setUncancellable: () => 0, removeListener: self,
+		addListener(l) { rt.invokeInterface(l, N + "util/concurrent/GenericFutureListener", "operationComplete", "(L" + NFUT + ";)V", [this]); return this; }
 	}});
-	// Event loops are the scheduled executors that exist already.
+	// ---- event loops are the scheduled executors that exist already
 	const GROUP = C + "EventLoopGroup", LOOP = C + "EventLoop", POOL = J + "ScheduledThreadPoolExecutor";
 	reg(N + "util/concurrent/EventExecutorGroup", {isInterface: true, interfaces: [J + "ScheduledExecutorService"]});
 	reg(N + "util/concurrent/EventExecutor", {isInterface: true, interfaces: [N + "util/concurrent/EventExecutorGroup"]});
 	reg(GROUP, {isInterface: true, interfaces: [N + "util/concurrent/EventExecutorGroup"]});
 	reg(LOOP, {isInterface: true, interfaces: [GROUP, N + "util/concurrent/EventExecutor"]});
-	const stop = function () {
-		for (const ch of this._chans || []) shut(ch);
-		rt.invokeVirtual(this, "shutdown", "()V", []);
-		return future(null);
-	};
-	const group = {superName: POOL, interfaces: [LOOP], methods: {
-		"<init>": function () { this._maxWorkers = 1; this._chans = new Set(); },
-		next: self, shutdownGracefully: stop, isShuttingDown() { return this._shut ? 1 : 0; }, inEventLoop: () => 1
+	const group = {superName: POOL, interfaces: [LOOP, GROUP, N + "util/concurrent/EventExecutor", N + "util/concurrent/EventExecutorGroup"], methods: {
+		next: self, isShuttingDown() { return this._shut ? 1 : 0; }, inEventLoop: () => 1,
+		shutdownGracefully() {
+			for (const ch of this._chans || []) shut(ch);
+			rt.invokeVirtual(this, "shutdown", "()V", []);
+			return future(null);
+		}
 	}};
-	for (const d of ["()V", "(I)V", "(ILjava/util/concurrent/ThreadFactory;)V", "(Ljava/util/concurrent/ThreadFactory;)V", "(ILjava/util/concurrent/Executor;)V"]) group.methods["<init>" + d] = group.methods["<init>"];
-	delete group.methods["<init>"];
+	for (const d of ["()V", "(I)V", "(ILjava/util/concurrent/ThreadFactory;)V", "(Ljava/util/concurrent/ThreadFactory;)V", "(ILjava/util/concurrent/Executor;)V"]) group.methods["<init>" + d] = function () { this._maxWorkers = 1; this._chans = new Set(); };
 	reg(C + "nio/NioEventLoopGroup", group); reg(C + "epoll/EpollEventLoopGroup", {...group});
 	reg(C + "epoll/Epoll", {staticMethods: {isAvailable: () => 0, ensureAvailability() { throw err("java/lang/UnsatisfiedLinkError", "epoll"); }, unavailabilityCause: () => err("java/lang/UnsatisfiedLinkError", "epoll")}});
-	reg(N + "util/concurrent/GlobalEventExecutor", {superName: POOL, interfaces: [LOOP], staticFields: {INSTANCE: obj(N + "util/concurrent/GlobalEventExecutor", {_maxWorkers: 1})}, fieldDescriptors: {INSTANCE: "L" + N + "util/concurrent/GlobalEventExecutor;"}, methods: {next: self, inEventLoop: () => 1}});
+	const GLOBAL = N + "util/concurrent/GlobalEventExecutor";
+	reg(GLOBAL, {superName: POOL, interfaces: group.interfaces, staticFields: {INSTANCE: obj(GLOBAL, {_maxWorkers: 1})}, fieldDescriptors: {INSTANCE: "L" + GLOBAL + ";"}, methods: {next: self, inEventLoop: () => 1}});
 	const factory = {interfaces: [J + "ThreadFactory"], methods: {
 		"newThread(Ljava/lang/Runnable;)Ljava/lang/Thread;"(r) {
 			const t = rt.newInstance("java/lang/Thread", "(Ljava/lang/Runnable;Ljava/lang/String;)V", [r, this._name + "-" + (++this._n)]);
@@ -7402,84 +7419,136 @@ function installNettyUdp(ctx){
 	}};
 	for (const d of ["(Ljava/lang/String;)V", "(Ljava/lang/String;Z)V", "(Ljava/lang/String;I)V", "(Ljava/lang/String;ZI)V"]) factory.methods["<init>" + d] = function (n, x) { this._name = toJsStr(n); this._daemon = d.includes("Z") && x ? 1 : 0; this._n = 0; };
 	reg(N + "util/concurrent/DefaultThreadFactory", factory);
-	// Handlers
-	const IN = C + "ChannelInboundHandler", ADAPT = C + "ChannelInboundHandlerAdapter", CTX = C + "ChannelHandlerContext";
-	const pass = (c, m) => rt.invokeInterface(c, CTX, "fireChannelRead", "(Ljava/lang/Object;)L" + CTX + ";", [m]);
-	reg(C + "ChannelHandlerAdapter", {interfaces: [C + "ChannelHandler"], methods: {"<init>()V"() {}, isSharable: () => 0, handlerAdded() {}, handlerRemoved() {}, exceptionCaught(c, e) { rt.invokeInterface(c, CTX, "fireExceptionCaught", "(Ljava/lang/Throwable;)L" + CTX + ";", [e]); }}});
-	reg(IN, {isInterface: true, interfaces: [C + "ChannelHandler"]});
-	const quiet = {}; for (const n of ["channelRegistered", "channelUnregistered", "channelActive", "channelInactive", "channelReadComplete", "channelWritabilityChanged", "userEventTriggered"]) quiet[n] = () => {};
-	reg(ADAPT, {superName: C + "ChannelHandlerAdapter", interfaces: [IN], methods: {"<init>()V"() {}, ...quiet, channelRead: pass}});
+	// ---- handlers: base classes for when the game brings none
+	const IN = C + "ChannelInboundHandler", ADAPT = C + "ChannelInboundHandlerAdapter", SIMPLE = C + "SimpleChannelInboundHandler", DECODE = N + "handler/codec/MessageToMessageDecoder";
+	reg(C + "ChannelHandlerAdapter", {interfaces: [HANDLER], methods: {"<init>()V"() {}, isSharable: () => 0, handlerAdded() {}, handlerRemoved() {}}});
+	reg(IN, {isInterface: true, interfaces: [HANDLER]});
+	reg(C + "ChannelOutboundHandler", {isInterface: true, interfaces: [HANDLER]});
+	reg(ADAPT, {superName: C + "ChannelHandlerAdapter", interfaces: [IN], methods: {"<init>()V"() {}}});
 	reg(C + "ChannelInitializer", {superName: ADAPT, methods: {"<init>()V"() {}}});
-	reg(C + "ChannelDuplexHandler", {superName: ADAPT, methods: {"<init>()V"() {}}});
+	reg(C + "ChannelDuplexHandler", {superName: ADAPT, interfaces: [C + "ChannelOutboundHandler"], methods: {"<init>()V"() {}}});
 	reg(N + "handler/flush/FlushConsolidationHandler", {superName: ADAPT, methods: {"<init>()V"() {}, "<init>(I)V"() {}, "<init>(IZ)V"() {}}});
-	reg(C + "SimpleChannelInboundHandler", {superName: ADAPT, methods: {
-		"<init>()V"() {}, "<init>(Z)V"() {}, "<init>(Ljava/lang/Class;)V"() {},
-		channelRead(c, m) { rt.invokeVirtual(this, "channelRead0", READ, [c, m]); }
-	}});
-	reg(N + "handler/codec/MessageToMessageDecoder", {superName: ADAPT, methods: {
-		"<init>()V"() {}, "<init>(Ljava/lang/Class;)V"() {},
-		channelRead(c, m) {
-			const out = rt.newInstance("java/util/ArrayList", "()V", []);
-			rt.invokeVirtual(this, "decode", "(L" + CTX + ";Ljava/lang/Object;Ljava/util/List;)V", [c, m, out]);
-			const n = rt.invokeVirtual(out, "size", "()I", []) | 0;
-			for (let i = 0; i < n; i++) pass(c, rt.invokeVirtual(out, "get", "(I)Ljava/lang/Object;", [i]));
-		}
-	}});
-	const step = (ch, at, method, arg) => {
-		const h = (ch._pipeline && ch._pipeline._handlers) || [];
-		if (at >= h.length) { if (method === "exceptionCaught") logHookErrorOnce(ctx, "Netty UDP", ch._mod, arg); return; }
-		const c = obj(CTX, {_ch: ch, _at: at, _nm: h[at][0]});
-		const desc = method === "channelRead" ? READ : "(L" + CTX + ";Ljava/lang/Throwable;)V";
-		try { rt.invokeVirtual(h[at][1], method, desc, [c, arg]); }
-		catch (e) { if (method === "exceptionCaught") logHookErrorOnce(ctx, "Netty UDP", ch._mod, e); else step(ch, at, "exceptionCaught", e); }
+	reg(SIMPLE, {superName: ADAPT, methods: {"<init>()V"() {}, "<init>(Z)V"() {}, "<init>(Ljava/lang/Class;)V"() {}}});
+	reg(DECODE, {superName: ADAPT, methods: {"<init>()V"() {}, "<init>(Ljava/lang/Class;)V"() {}}});
+	/** The class of a mod that overrides this method of Netty's, or null. */
+	const overridden = (h, name, desc) => {
+		const m = rt._lookupMethodHierarchy(rt._resolveClassNoInit(rt._getClassName(h)), name, desc, true), o = m && m.owner;
+		return o && !o.isNative && o._eng === undefined ? o : null;
 	};
-	const ch = name => function (...a) { return rt.invokeVirtual(this._ch, name[0], name[1], a); };
-	const write = "(Ljava/lang/Object;)L" + FUT + ";", CH = C + "Channel";
-	reg(CTX, {methods: {
-		channel() { return this._ch; }, name() { return this._nm; }, handler() { return this._ch._pipeline._handlers[this._at][1]; }, executor() { return this._ch._group; },
-		pipeline: ch(["pipeline", "()L" + C + "ChannelPipeline;"]), alloc: ch(["alloc", "()L" + N + "buffer/ByteBufAllocator;"]),
-		fireChannelRead(m) { step(this._ch, this._at + 1, "channelRead", m); return this; },
-		fireExceptionCaught(e) { step(this._ch, this._at + 1, "exceptionCaught", e); return this; },
-		write: ch(["writeAndFlush", write]), writeAndFlush: ch(["writeAndFlush", write]), flush: self, close: ch(["close", "()L" + FUT + ";"]),
-		isRemoved: () => 0
+	// Typed handlers see only messages of their type: the parameter of the method the compiler's bridge calls.
+	const wants = (owner, name, m) => {
+		const typed = ((owner.parsed && owner.parsed.methods) || []).filter(x => x.name === name && !(x.accessFlags & 0x1040)).map(x => /^\(Lio\/netty\/channel\/ChannelHandlerContext;L([^;]+);/.exec(x.descriptor));
+		return !typed.some(Boolean) || typed.some(t => t && rt.isInstanceOf(m, t[1]));
+	};
+	const read = (h, c, m) => {
+		if (overridden(h, "channelRead", READ)) return rt.invokeVirtual(h, "channelRead", READ, [c, m]);
+		if (rt.isInstanceOf(h, SIMPLE)) {
+			const o = overridden(h, "channelRead0", READ);
+			if (o && wants(o, "channelRead0", m)) return rt.invokeVirtual(h, "channelRead0", READ, [c, m]);
+		} else if (rt.isInstanceOf(h, DECODE)) {
+			const desc = "(L" + CTX + ";Ljava/lang/Object;Ljava/util/List;)V", o = overridden(h, "decode", desc);
+			if (o && wants(o, "decode", m)) {
+				const out = rt.newInstance("java/util/ArrayList", "()V", []);
+				rt.invokeVirtual(h, "decode", desc, [c, m, out]);
+				const n = rt.invokeVirtual(out, "size", "()I", []) | 0;
+				for (let i = 0; i < n; i++) step(c._ch, c._at + 1, "channelRead", rt.invokeVirtual(out, "get", "(I)Ljava/lang/Object;", [i]));
+				return;
+			}
+		}
+		step(c._ch, c._at + 1, "channelRead", m);
+	};
+	const CAUGHT = "(L" + CTX + ";Ljava/lang/Throwable;)V", EVENT = "(L" + CTX + ";)V";
+	const context = (ch, at) => obj(U + "Context", {_ch: ch, _at: at, _nm: ch._handlers[at][0]});
+	function step(ch, at, method, arg) {
+		if (at >= ch._handlers.length) { if (method === "exceptionCaught") logHookErrorOnce(ctx, "Netty UDP", ch._mod, arg); return; }
+		const c = context(ch, at), h = ch._handlers[at][1];
+		try {
+			if (method === "channelRead") read(h, c, arg);
+			else if (method !== "exceptionCaught") { if (overridden(h, method, EVENT)) rt.invokeVirtual(h, method, EVENT, [c]); else step(ch, at + 1, method); }
+			else if (overridden(h, method, CAUGHT)) rt.invokeVirtual(h, method, CAUGHT, [c, arg]);
+			else step(ch, at + 1, method, arg);
+		} catch (e) { if (method === "exceptionCaught") logHookErrorOnce(ctx, "Netty UDP", ch._mod, e); else step(ch, at, "exceptionCaught", e); }
+	}
+	const CHAN = C + "Channel", FUTD = ")L" + FUT + ";";
+	const ofChannel = (name, desc) => function (...a) { return rt.invokeVirtual(this._ch, name, desc, a); };
+	const fire = (method, next) => function (a) { step(this._ch, next(this), method, a); return this; };
+	const fires = next => Object.fromEntries(["ChannelRead", "ExceptionCaught", "ChannelRegistered", "ChannelActive", "ChannelInactive", "ChannelUnregistered", "ChannelReadComplete"].map(n => ["fire" + n, fire(n === "ExceptionCaught" ? "exceptionCaught" : n.charAt(0).toLowerCase() + n.slice(1), next)]));
+	const shared = {
+		channel() { return this._ch; }, alloc: () => alloc, flush: self, read: self, isRemoved: () => 0,
+		write: ofChannel("writeAndFlush", "(Ljava/lang/Object;" + FUTD), writeAndFlush: ofChannel("writeAndFlush", "(Ljava/lang/Object;" + FUTD), close: ofChannel("close", "(" + FUTD),
+		newPromise() { return future(this._ch); }, voidPromise() { return future(this._ch); }, newSucceededFuture() { return future(this._ch); }, newFailedFuture(e) { return future(this._ch, e); }
+	};
+	reg(CTX, {isInterface: true});
+	reg(U + "Context", {interfaces: [CTX], methods: {...shared, ...fires(c => c._at + 1),
+		name() { return this._nm; }, handler() { return this._ch._handlers[this._at][1]; }, executor() { return this._ch._group; }, pipeline() { return this._ch._pipe; },
+		attr(k) { return rt.invokeVirtual(this._ch, "attr", "(L" + N + "util/AttributeKey;)L" + N + "util/Attribute;", [k]); }
 	}});
-	const ALLOC = N + "buffer/ByteBufAllocator", alloc = obj(ALLOC, {});
-	const buf = n => rt.invokeStatic(N + "buffer/Unpooled", "buffer", "(I)L" + N + "buffer/ByteBuf;", [typeof n === "number" ? n : 256]);
-	reg(ALLOC, {staticFields: {DEFAULT: alloc}, fieldDescriptors: {DEFAULT: "L" + ALLOC + ";"}, methods: {buffer: buf, ioBuffer: buf, heapBuffer: buf, directBuffer: buf}});
-	// The channel
+	const at = (p, k) => p._ch._handlers.findIndex(h => typeof k === "string" ? h[0] === k : k && k.__cls === "java/lang/Class" ? rt.isInstanceOf(h[1], k._internalName) : h[1] === k);
+	const found = (p, k) => { const i = at(p, k); if (i < 0) throw err("java/util/NoSuchElementException", typeof k === "string" ? k : null); return i; };
+	const key = k => k && (typeof k === "string" || k.__cls === "java/lang/String") ? toJsStr(k) : k;
+	const put = (p, i, name, h) => {
+		const list = p._ch._handlers;
+		list.splice(i, 0, [name == null ? "handler#" + p._ch._made++ : toJsStr(name), h]);
+		const d = EVENT, o = overridden(h, "handlerAdded", d);
+		if (o && !rt.isInstanceOf(h, C + "ChannelInitializer")) rt.invokeVirtual(h, "handlerAdded", d, [context(p._ch, list.findIndex(x => x[1] === h))]);
+		return p;
+	};
+	const LN = "(Ljava/lang/String;L" + HANDLER + ";)L" + PIPE + ";", LV = "([L" + HANDLER + ";)L" + PIPE + ";";
+	reg(PIPE, {isInterface: true});
+	reg(U + "Pipeline", {interfaces: [PIPE], methods: {...shared, ...fires(() => 0),
+		["addLast" + LN](n, h) { return put(this, this._ch._handlers.length, n, h); }, ["addLast" + LV](hs) { for (const h of unwrapArray(hs)) put(this, this._ch._handlers.length, null, h); return this; },
+		["addFirst" + LN](n, h) { return put(this, 0, n, h); }, ["addFirst" + LV](hs) { unwrapArray(hs).slice().reverse().forEach(h => put(this, 0, null, h)); return this; },
+		addBefore(b, n, h) { return put(this, found(this, toJsStr(b)), n, h); }, addAfter(b, n, h) { return put(this, found(this, toJsStr(b)) + 1, n, h); },
+		["remove(L" + HANDLER + ";)L" + PIPE + ";"](h) { this._ch._handlers.splice(found(this, h), 1); return this; },
+		remove(k) { return this._ch._handlers.splice(found(this, key(k)), 1)[0][1]; },
+		get(k) { const i = at(this, key(k)); return i < 0 ? null : this._ch._handlers[i][1]; },
+		context(k) { const i = at(this, key(k)); return i < 0 ? null : context(this._ch, i); },
+		names() { const l = rt.newInstance("java/util/ArrayList", "()V", []); for (const h of this._ch._handlers) rt.invokeVirtual(l, "add", "(Ljava/lang/Object;)Z", [h[0]]); return l; }
+	}});
+	// ---- the channel
 	const NIO = C + "socket/nio/NioDatagramChannel", DG = C + "socket/DatagramChannel";
 	const addr = (host, port) => rt.newInstance("java/net/InetSocketAddress", "(Ljava/lang/String;I)V", [host, port]);
 	const hostOf = a => { const ia = rt.invokeVirtual(a, "getAddress", "()Ljava/net/InetAddress;", []); return String(ia && ia._hostName || toJsStr(rt.invokeVirtual(a, "getHostString", "()Ljava/lang/String;", []))).toLowerCase(); };
 	const portOf = a => rt.invokeVirtual(a, "getPort", "()I", []) | 0;
-	const shut = c => { if (c._closed) return; c._closed = true; if (c._udp) c._udp.close(); if (c._group && c._group._chans) c._group._chans.delete(c); };
+	const shut = c => { if (c._closed) return; c._closed = true; if (c._udp) c._udp.close(); if (c._group && c._group._chans) c._group._chans.delete(c); step(c, 0, "channelInactive"); };
 	const drain = c => {
 		const box = c._udp.inbox;
 		while (box.length && !c._closed) {
 			const p = box.shift();
 			if (c._peer && (p.port !== c._peer.port || p.host !== c._peer.host)) continue;
-			const b = rt.invokeStatic(N + "buffer/Unpooled", "wrappedBuffer", "([B)L" + N + "buffer/ByteBuf;", [new Int8Array(p.data.buffer, p.data.byteOffset, p.data.length)]);
-			step(c, 0, "channelRead", obj(DP, {_b: b, _to: c._local, _from: c._remote || addr(p.host, p.port)}));
+			const data = rt.createArray("[B", p.data.length);
+			for (let i = 0; i < data.length; i++) data[i] = p.data[i] << 24 >> 24;
+			step(c, 0, "channelRead", obj(DP, {_b: wrap(data), _to: c._local, _from: c._remote || addr(p.host, p.port)}));
 		}
 	};
 	const send = function (m) {
 		if (this._closed) return future(this, err("java/nio/channels/ClosedChannelException", null));
 		if (!m || m.__cls !== DP) return future(this, err("java/lang/UnsupportedOperationException", "unsupported message type"));
-		const b = m._b, to = m._to || this._remote;
+		const to = m._to || this._remote;
 		if (!to) return future(this, err("java/nio/channels/NotYetConnectedException", null));
-		this._udp.send(hostOf(to), portOf(to), b._u8.slice(b._rIdx | 0, b._wIdx | 0));
+		this._udp.send(hostOf(to), portOf(to), bytesOf(m._b));
 		return future(this);
 	};
-	reg(DG, {isInterface: true, interfaces: [CH]});
-	const live = function () { return this._closed ? 0 : 1; };
-	reg(NIO, {interfaces: [DG], methods: {
+	reg(DG, {isInterface: true, interfaces: [CHAN]});
+	const live = function () { return this._closed ? 0 : 1; }, done = function () { return future(this); };
+	const attrs = new WeakMap();
+	reg(N + "util/Attribute", {isInterface: true});
+	reg(U + "Attribute", {interfaces: [N + "util/Attribute"], methods: {
+		key() { return this._k; }, get() { return this._v; }, set(v) { this._v = v; }, getAndSet(v) { const o = this._v; this._v = v; return o; }, getAndRemove() { const o = this._v; this._v = null; return o; }, remove() { this._v = null; },
+		setIfAbsent(v) { if (this._v != null) return this._v; this._v = v; return null; }, compareAndSet(a, b) { if (this._v !== a) return 0; this._v = b; return 1; }
+	}});
+	reg(NIO, {interfaces: [DG, CHAN], methods: {
 		"<init>()V"() {},
-		remoteAddress() { return this._remote || null; }, localAddress() { return this._local || null; }, alloc: () => alloc, eventLoop() { return this._group; },
-		voidPromise() { return future(this); }, newPromise() { return future(this); }, newSucceededFuture() { return future(this); }, closeFuture() { return future(this); },
+		pipeline() { return this._pipe; }, remoteAddress() { return this._remote || null; }, localAddress() { return this._local || null; }, alloc: () => alloc, eventLoop() { return this._group; }, parent: () => null,
+		voidPromise: done, newPromise: done, newSucceededFuture: done, closeFuture: done, newFailedFuture(e) { return future(this, e); },
 		write: send, writeAndFlush: send, flush: self, read: self, isOpen: live, isActive: live, isRegistered: live, isWritable: live, isConnected() { return this._remote && !this._closed ? 1 : 0; },
+		attr(k) { let m = attrs.get(this); if (!m) attrs.set(this, m = new Map()); let a = m.get(k); if (!a) m.set(k, a = obj(U + "Attribute", {_k: k, _v: null})); return a; },
+		hasAttr(k) { const m = attrs.get(this), a = m && m.get(k); return a && a._v != null ? 1 : 0; },
 		close() { shut(this); return future(this); }, disconnect() { shut(this); return future(this); }
 	}});
 	const start = (boot, host, port) => {
-		const c = obj(NIO, {_group: boot._grp, _mod: rt.currentModId || ""});
+		const c = obj(NIO, {_group: boot._grp, _mod: rt.currentModId || "", _handlers: [], _made: 0});
+		c._pipe = obj(U + "Pipeline", {_ch: c});
 		try {
 			if (boot._kind !== NIO) throw err("java/lang/UnsupportedOperationException", "Only datagram channels can be opened in a browser");
 			// Nobody can send a packet to a browser, so it can connect to a voice server but not be one.
@@ -7489,9 +7558,10 @@ function installNettyUdp(ctx){
 			c._udp = s; c._local = addr("0.0.0.0", 49152 + Math.floor(Math.random() * 16000));
 			c._remote = addr(host, port); c._peer = {host: hostOf(c._remote), port};
 			const h = boot._handler;
-			if (h && rt.isInstanceOf(h, C + "ChannelInitializer")) rt.invokeVirtual(h, "initChannel", "(L" + CH + ";)V", [c]);
-			else if (h) rt.invokeInterface(rt.invokeVirtual(c, "pipeline", "()L" + C + "ChannelPipeline;", []), C + "ChannelPipeline", "addLast", "(Ljava/lang/String;L" + C + "ChannelHandler;)L" + C + "ChannelPipeline;", ["handler", h]);
+			if (h && rt.isInstanceOf(h, C + "ChannelInitializer")) rt.invokeVirtual(h, "initChannel", "(L" + CHAN + ";)V", [c]);
+			else if (h) put(c._pipe, 0, null, h);
 			if (boot._grp && boot._grp._chans) boot._grp._chans.add(c);
+			step(c, 0, "channelActive");
 			s.onpacket = () => drain(c);
 			return future(c);
 		} catch (e) { if (c._udp) shut(c); return future(c, e); }
@@ -7504,8 +7574,9 @@ function installNettyUdp(ctx){
 	}});
 	reg(N + "bootstrap/Bootstrap", {superName: BOOT, methods: {
 		"<init>()V"() {},
-		"connect(Ljava/lang/String;I)Lio/netty/channel/ChannelFuture;"(h, p) { return start(this, toJsStr(h), p | 0); },
-		"connect(Ljava/net/SocketAddress;)Lio/netty/channel/ChannelFuture;"(a) { return start(this, hostOf(a), portOf(a)); }
+		["connect(Ljava/lang/String;I" + FUTD](h, p) { return start(this, toJsStr(h), p | 0); },
+		["connect(Ljava/net/SocketAddress;" + FUTD](a) { return start(this, hostOf(a), portOf(a)); },
+		["connect(Ljava/net/InetAddress;I" + FUTD](a, p) { return start(this, String(a._hostName || toJsStr(rt.invokeVirtual(a, "getHostAddress", "()Ljava/lang/String;", []))), p | 0); }
 	}});
 	const GRP = C + "group/ChannelGroup";
 	reg(GRP, {isInterface: true, interfaces: ["java/util/Set"]});
