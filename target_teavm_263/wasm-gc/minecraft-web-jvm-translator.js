@@ -86777,11 +86777,27 @@ c._restoredInit=true;
 c.initState=0;
 initialized.add(owner);
 mixins.restoredCallers.push(owner+"."+init);}
+let listed=false;
 for(const line of mine[5]||_EA){
 const [target,name,k]=line.split(" ");
 if(target===method){
+listed=true;
 const body=restoredBody(name,k);
-if(body)restore(name,k,body);}}}
+if(body)restore(name,k,body);}}
+// A private method has its callers in its own class. Where the port does its work inside them, they are not listed.
+const ci=classNo.get(owner),c=ci===undefined?undefined:classDef(ci),md=c&&c.methodDefs[method];
+if(!md||(md.accessFlags&ACC_PRIVATE)===0||method.startsWith("<"))continue;
+if(!listed){
+const raw=officialBytes(owner),official=raw?parseClass(raw):null;
+if(official)for(const m of official.methods){
+const k=m.name+m.descriptor;
+if(k===method||m.name.startsWith("<")||m.name.startsWith("lambda$")||!callsOwn(official.cp,m,owner,method))continue;
+const body=restoredBody(owner,k);
+if(body)restore(owner,k,body);}}
+// And where mods replaced the callers by bodies that do without it, it is never called, here or anywhere.
+if(!Object.values(c.methodDefs).some(function(m){return m!==md&&callsOwn(m._source?m._source.cp:c.cp,m,owner,method);})){
+delete mixins.bytecodeOnly[key];
+log("nothing calls "+key+" any more");}}
 if(mixins.restoredCallers.length)rt._invalidateCaches(false);}
 const DORMANT_HANDLER_RE=/^(?:handler|redirect|wrapOperation|wrapMethod|modify|modifyExpressionValue|modifyArg|modifyArgs|modifyVariable|modifyConstant|modifyReturnValue|modifyReceiver|wrapWithCondition|localvar|constant|args)\$[a-z0-9]+\$([^$]+)\$/;
 const DORMANT_ANY_MIXIN_RE=/^(?!lambda\$|access\$|web\$)[a-zA-Z0-9_]+\$[a-z0-9]{4,}\$/;
@@ -87004,8 +87020,13 @@ c._pendingCall=restore;
 replaceMethod(ci,id,function(rt,receiver,...params){
 restore();
 return w.fn(rt,w.isStatic?[self,...a,...params]:[self,...a,receiver,...params]);});};}
+// Methods that wait for the future another of their class gives. The engine waits only for its own work: where a mod
+// changed the other one, its threads bring the result, and only a wait here lets them run.
+const WAITS_FOR={"net/minecraft/world/level/chunk/storage/SectionStorage":["tryRead(","unpackChunk(Lnet/minecraft/world/level/ChunkPos;)V"]};
 /** Hands the methods of a class whose bytecode changed over to JavaScript. */
 function redirect(name,keys){
+const waits=WAITS_FOR[name];
+if(waits!==undefined&&!keys.includes(waits[1])&&keys.some(function(k){return k.startsWith(waits[0]);}))keys=keys.concat(waits[1]);
 const ci=classNo.get(name);
 if(ci===undefined)return 0;
 const c=classDef(ci);
@@ -88081,6 +88102,17 @@ if(at.indexOf(p+s2At(b,p+1))-u[0]!==to.indexOf(q+s2At(c,q+1))-v[0])return false;
 continue;}
 for(let i=1;i<s;i++)if(b[p+i]!==c[q+i])return false;}
 return true;}
+/** Whether a method's code names this method of its own class, in a call or as a method reference. */
+function callsOwn(cp,m,owner,key){
+const b=m.code&&m.code.bytes,at=b?insnStarts(b):null;
+if(!b)return false;
+if(at===null)return true;
+const is=function(e){return!!e&&e.owner===owner&&e.name+e.descriptor===key;};
+for(const p of at){
+const op=b[p];
+if(op>=0xB6&&op<=0xB9&&is(cp[u2At(b,p+1)]))return true;
+if(op===0xBA&&cp.some(function(e){return!!e&&e.tag===15&&is(e);}))return true;}
+return false;}
 /** Whether both are the same bridge: load the arguments, one virtual call, return. An @Overwrite brings javac's own along. */
 function sameBridge(cp,old,to,md){
 if((old.accessFlags&md.accessFlags&0x40)===0||!old.code||!md.code)return false;

@@ -31,3 +31,15 @@ test("a task started in a class initializer waits for the end of it",()=>{
     rt.defineClass(env.EaglerJvmTranslator.parseClass(vm.runInContext("new Uint8Array(b)",env)));
     assert.equal(String(rt.invokeStatic("Ini","run","()Ljava/lang/String;",[])),"set");
 });
+
+test("who calls a method of its own class: by a call or as a method reference",()=>{
+    const env=vm.createContext({console,TextEncoder,TextDecoder,URL,atob,btoa,performance,setTimeout,clearTimeout});
+    env.self=env.window=env;
+    const src=readFileSync(new URL("../../target_teavm_263/wasm-gc/minecraft-web-jvm-translator.js",import.meta.url),"utf8");
+    vm.runInContext(src.replace("function callsOwn(","globalThis.callsOwn=callsOwn; function callsOwn("),env);
+    env.b=Uint8Array.from(atob(CLASS.replace(/\s/g,"")),c=>c.charCodeAt(0));
+    const c=env.EaglerJvmTranslator.parseClass(vm.runInContext("new Uint8Array(b)",env)),early="early()Ljava/lang/String;",run="run()Ljava/lang/String;";
+    const callers=key=>c.methods.filter(m=>env.callsOwn(c.cp,m,"Ini",key)).map(m=>m.name).join();
+    assert.equal(callers(early),"<clinit>");
+    assert.equal(callers(run),"main");
+});
