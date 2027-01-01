@@ -5,6 +5,9 @@ name: Game build
 #   link   true links the game and the mod engine: a full build, which the owner counts. Otherwise only what comes before.
 #   links  the commit whose kept links to use instead of linking (page scripts changed, the game did not)
 #   tests  how to play the corpus afterwards: "" not at all, or "FIRST-LAST" ranks
+#   voice  true puts two players with Simple Voice Chat on a real server and listens (needs a site)
+#   real   "FIRST-LAST" ranks to start on the real game classes without any link (scripts/mod_engine/real_run.mjs)
+#   packs  the commit whose kept class packs to use for that instead of preparing them again
 # Nothing of the game leaves the runner readable: archives are encrypted (ci/seal.sh), only test reports are plain.
 on:
   push:
@@ -22,6 +25,10 @@ jobs:
       link: ${{ steps.req.outputs.link }}
       links: ${{ steps.req.outputs.links }}
       shards: ${{ steps.req.outputs.shards }}
+      voice: ${{ steps.req.outputs.voice }}
+      real: ${{ steps.req.outputs.real }}
+      packs: ${{ steps.req.outputs.packs }}
+      corpus: ${{ steps.req.outputs.corpus }}
     steps:
       - uses: actions/checkout@v4
       - id: req
@@ -30,11 +37,15 @@ jobs:
           link=$(jq -r '.link // false' ci/request.json); links=$(jq -r '.links // ""' ci/request.json)
           [ "$link" = true ] && links=$GITHUB_SHA
           echo "link=$link" >> "$GITHUB_OUTPUT"; echo "links=$links" >> "$GITHUB_OUTPUT"
-          echo "shards=$(python3 ci/shards.py "$(jq -r '.tests // ""' ci/request.json)")" >> "$GITHUB_OUTPUT"
+          shards=$(python3 ci/shards.py "$(jq -r '.tests // ""' ci/request.json)"); real=$(python3 ci/shards.py "$(jq -r '.real // ""' ci/request.json)")
+          voice=$(jq -r '.voice // false' ci/request.json); packs=$(jq -r '.packs // ""' ci/request.json)
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"; echo "real=$real" >> "$GITHUB_OUTPUT"
+          echo "voice=$voice" >> "$GITHUB_OUTPUT"; echo "packs=$packs" >> "$GITHUB_OUTPUT"
+          [ "$shards$real$voice" = '[][]false' ] || echo "corpus=true" >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
-    if: ${{ needs.plan.outputs.link == 'true' || needs.plan.outputs.links == '' }}
+    if: ${{ needs.plan.outputs.link == 'true' || (needs.plan.outputs.links == '' && needs.plan.outputs.packs == '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
@@ -102,6 +113,9 @@ jobs:
           python3 -I scripts/mod_engine/prepare.py --packs-only --jdk "$JDK25_HOME" --jar "$MC_DIR/versions/26.3/26.3.jar" \
             --libraries "$RUNNER_TEMP/libs" --mixin-libs "$RUNNER_TEMP/mixin" --out build/mod-engine-packs
           ls -la build/mod-engine-packs
+      - name: Keep the packs
+        uses: actions/cache/save@v4
+        with: { key: "packs-${{ github.sha }}", path: build/mod-engine-packs }
       - name: Seal the preparation
         run: |
           ci/seal.sh "$RUNNER_TEMP/prep" build/mod-engine-packs \
@@ -272,7 +286,7 @@ jobs:
 
   corpus:
     needs: plan
-    if: ${{ needs.plan.outputs.shards != '[]' }}
+    if: ${{ needs.plan.outputs.corpus == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -289,7 +303,7 @@ jobs:
 
   play:
     needs: [plan, site, corpus]
-    if: ${{ !cancelled() && needs.site.result == 'success' && needs.corpus.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.outputs.shards != '[]' && needs.site.result == 'success' && needs.corpus.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     strategy:
@@ -331,3 +345,71 @@ jobs:
           name: play-${{ matrix.shard }}
           path: out
           retention-days: 14
+
+  voice:
+    needs: [plan, site, corpus]
+    if: ${{ !cancelled() && needs.plan.outputs.voice == 'true' && needs.site.result == 'success' && needs.corpus.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '25' }
+      - uses: actions/cache/restore@v4
+        with: { fail-on-cache-miss: true, key: "site-${{ github.run_id }}", path: site }
+      - uses: actions/cache/restore@v4
+        with:
+          fail-on-cache-miss: true
+          path: build/mod-corpus
+          key: corpus-${{ hashFiles('scripts/mod_engine/corpus-26.3.lock.json') }}
+      - id: relay
+        uses: actions/cache@v4
+        with: { path: ~/vex, key: vex-36ae08f }
+      - if: steps.relay.outputs.cache-hit != 'true'
+        run: |
+          git clone -q https://github.com/chiikabu/vex "$RUNNER_TEMP/vex" && cd "$RUNNER_TEMP/vex" && git checkout -q 36ae08f
+          cargo build --release --locked --no-default-features && mkdir -p ~/vex && cp target/release/vex ~/vex/
+      - name: Two players talk
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+          CHROME_FLAGS: --no-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist
+        run: node scripts/voice_e2e/game.mjs --site site --java java --relay ~/vex/vex --out build/voice-game
+      - name: Reports
+        if: ${{ !cancelled() }}
+        run: mkdir -p out && cp build/voice-game/*.log build/voice-game/*.json build/voice-game/*.jpg out/ || true
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: voice, path: out, retention-days: 14 }
+
+  # Every mod on the real game classes in Node: needs the class packs, not a build.
+  real:
+    needs: [plan, build, corpus]
+    if: ${{ !cancelled() && needs.plan.outputs.real != '[]' && needs.corpus.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.real) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: actions/cache/restore@v4
+        with:
+          fail-on-cache-miss: true
+          path: build/mod-engine-packs
+          key: packs-${{ needs.plan.outputs.packs || github.sha }}
+      - uses: actions/cache/restore@v4
+        with:
+          fail-on-cache-miss: true
+          path: build/mod-corpus
+          key: corpus-${{ hashFiles('scripts/mod_engine/corpus-26.3.lock.json') }}
+      - run: |
+          sudo prlimit --pid $$ --stack=unlimited:unlimited || true
+          node scripts/mod_engine/real_run.mjs --ranks ${{ matrix.shard }}-$(( ${{ matrix.shard }} + 24 )) --jobs 4 --out build/real
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "real-${{ matrix.shard }}", path: build/real, retention-days: 14 }
