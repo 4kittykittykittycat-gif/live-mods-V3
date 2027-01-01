@@ -16567,7 +16567,7 @@ _reg(_JUC+"Executor",{isInterface:true,methods:{}});
 _reg(_JUC+"ExecutorService",{isInterface:true,interfaces:[_JUC+"Executor"],methods:{}});
 // Fork/join on one thread: fork() computes the task on the spot, which the contract allows. Only forks nested deeper than
 // a divide and conquer ever gets wait in a list, until they are joined or the outermost task is through.
-const _FJT=_JUC+"ForkJoinTask",_FJP=_JUC+"ForkJoinPool",_CCO=_JUC+"CountedCompleter",_FJD="L"+_FJT+";";
+const _FJT=_JUC+"ForkJoinTask",_FJP=_JUC+"ForkJoinPool",_CCO=_JUC+"CountedCompleter";
 const commonFjp={__cls:_FJP};
 let fjPool=null,fjDepth=0;
 const fjQueue=[];
@@ -16578,11 +16578,9 @@ try{return f();}finally{fjPool=was;}};
 const fjCancelled=t=>t._cancelled===true;
 const fjSettle=(t,err)=>{
 if(t._done)return;
-t._done=true;t._err=err||null;
-if(!err||!rt.isInstanceOf(t,_CCO))return;
-for(let c=t,up=t._completer;up;c=up,up=up._completer){
-if(up._done||!_iv(up,"onExceptionalCompletion","(Ljava/lang/Throwable;L"+_CCO+";)Z",[err,c]))return;
-up._done=true;up._err=err;}};
+for(let c=t,from=t;c&&!c._done;from=c,c=c._completer){
+c._done=true;c._err=err||null;
+if(!err||!rt.isInstanceOf(c,_CCO)||!_iv(c,"onExceptionalCompletion","(Ljava/lang/Throwable;L"+_CCO+";)Z",[err,from]))return;}};
 const fjRun=(t,pool)=>{
 if(t._done||t._running)return;
 t._queued=false;t._running=true;fjDepth++;
@@ -16625,7 +16623,8 @@ methods:{
 "exec()Z"(){
 const f=this._body;
 if(!f)throw _mEx(_JL+"AbstractMethodError",_js(this.__cls)+".exec()Z");
-if(this._call)this._val=typeof f.__jsCallable==="function"?f.__jsCallable.call(f):_ii(f,_JUC+"Callable","call",_DO,_EA);
+if(this._call)try{this._val=typeof f.__jsCallable==="function"?f.__jsCallable.call(f):_ii(f,_JUC+"Callable","call",_DO,_EA);
+}catch(e){throw rt.isInstanceOf(e,_JL+"Exception")&&!rt.isInstanceOf(e,_JL+"RuntimeException")?rt.newInstance(_JL+"RuntimeException","(Ljava/lang/Throwable;)V",[e]):e;}
 else if(typeof f.__jsCallable==="function")f.__jsCallable.call(f);
 else _ii(f,_JL+"Runnable","run","()V",_EA);
 return 1;},
