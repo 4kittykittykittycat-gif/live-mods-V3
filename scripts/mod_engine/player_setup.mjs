@@ -4,6 +4,7 @@
 //   voiceRelay    start scripts/voice_relay.mjs for the run, as the voice mods need one
 //   gamepad       a controller for the page, plugged in once the world is there
 //   titleClicks   clicks on a window the mod draws over the title, in the 1024x768 page
+//   fullscreen    the mode the mod adds to the Fullscreen option, which is chosen and left again (fullscreen.mjs)
 // An entry says why. It never hides an error: whatever is logged still counts.
 export const PLAYER_SETUP = {
     // CTOVFabric.onInitialize calls AutoConfig.register first. Neither fabric.mod.json nor Modrinth names Cloth Config.
@@ -14,6 +15,8 @@ export const PLAYER_SETUP = {
     "bobby":{libraries:["fabric-api"]},
     "distanthorizons":{libraries:["fabric-api"]},
     "controlify":{gamepad:true},
+    // A page in fullscreen has no borders and no title bar, which is all this mod is for.
+    "cubes-without-borders":{fullscreen:"Borderless"},
     "plasmo-voice":{voiceRelay:true},
     "simple-voice-chat":{voiceRelay:true}
 };
@@ -33,6 +36,7 @@ export function playerSetup(slugs, ids = []) {
             out.storage["webcraft.voiceRelay"] = "ws://127.0.0.1:" + RELAY_PORT;
         }
         if (one.gamepad) out.gamepad = true;
+        if (one.fullscreen) out.fullscreen = one.fullscreen;
         out.titleClicks.push(...one.titleClicks || []);
     }
     return out;
