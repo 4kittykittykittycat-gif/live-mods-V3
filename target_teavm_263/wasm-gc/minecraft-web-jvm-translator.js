@@ -90203,7 +90203,8 @@ n++;
 if(m)m.ran.push(key+":"+e.spec);});
 }catch(x){
 failed(e.modId,"Entrypoint "+key+":"+e.spec,x);
-discardOrphanIntrusiveHolders(rt);}}
+// The game has no registries yet before its launch, and asking for them would make them too early.
+if(key!=="preLaunch")discardOrphanIntrusiveHolders(rt);}}
 return n;}
 /** The object of an entrypoint; asking again for the same one gives the same object. */
 function instance(e,type){
@@ -91236,7 +91237,9 @@ continue;}
 const error=phase===2&&failure.length===1?errorLocal(k,end):-1;
 if(error>0)slot=error;
 const opening=phase===2&&slot<1&&beforeStorage(k,end);
-if((phase!==1&&slot<1&&!opening&&!(phase===2&&beforeDirectory(k,end)))||!accept(k,end,slot,error>0?PACK_ERROR:SERVER_SERVICES)){
+// Code at the very start of main only wants to be first.
+const head=phase===0&&k===0;
+if((phase!==1&&!head&&slot<1&&!opening&&!(phase===2&&beforeDirectory(k,end)))||!accept(k,end,slot,error>0?PACK_ERROR:SERVER_SERVICES)){
 hooks.left.push([key,what]);
 k=end;
 slot=-1;
@@ -91246,7 +91249,7 @@ continue;}
 // before entrypoints can register content. Unshifted callbacks at the
 // timer can freeze the registries and must still run afterwards.
 const setup=phase===1&&b[at[end]]===0xB8&&siteKeyAt(cp,b,at[end])==="M"+_MC+"server/Bootstrap.validate()V";
-const out=error>0?failure:slot>0?late:opening?storage:setup?before:early;
+const out=error>0?failure:slot>0?late:opening?storage:setup||head?before:early;
 // Store the method's second argument in the original local. All copied
 // instructions retain their lengths, including short branches.
 if(slot>0&&out.length===1){
