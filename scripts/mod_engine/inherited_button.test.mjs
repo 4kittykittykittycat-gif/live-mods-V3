@@ -12,7 +12,7 @@ vm.runInContext(source,context);
 
 const BUTTON="net/minecraft/client/gui/components/AbstractButton",D="(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V";
 const table={allocs:[],strings:["java/lang/Object",BUTTON,"extractContents",D],classes:[[0,-1,1,0,[],[],[]],[1,0,0x401,0,[],[2,3,0x401,1],[]]]};
-const r=context.EaglerJvmTranslator.createRuntime({engine:{table,keepStandIns:true,classBytes:()=>null,ported:{}}});
+const engine=context.EaglerJvmTranslator.engineMods({side:"client",jars:[],table}),r=engine.runtime;
 r._engine.attach({x_thread:()=>({}),t_LIIF_V_0(){}});
 const define=(name,superName,methods=[])=>r.defineClass({name,superName,interfaces:[],accessFlags:1,fields:[],cp:[],
     methods:methods.map(m=>({name:m,descriptor:D,accessFlags:1,code:null}))},true);

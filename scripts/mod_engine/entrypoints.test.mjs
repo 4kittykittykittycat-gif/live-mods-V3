@@ -237,3 +237,17 @@ test("mods find the loader's transformer where Fabric Loader keeps it and can pu
     assert.equal(bare.superName,"java/lang/Object");
     assert.equal(bare.methods.length,0);
 });
+
+test("an entrypoint that fails before the game's launch leaves the registries alone",()=>{
+    const pre="net/fabricmc/loader/api/entrypoint/PreLaunchEntrypoint",asked=[],get=r.getStatic;
+    for(const [n,t,m] of [["BadPre",pre,"onPreLaunch"],["BadMain",common,"onInitialize"]])
+        r.registerNativeClass("fixture/"+n,{interfaces:[t],methods:{"<init>()V"(){},[m+"()V"](){throw r.makeException("java/lang/IllegalStateException","no");}}});
+    r._registerModEntrypoints(mod,{preLaunch:["fixture.BadPre"],badMain:["fixture.BadMain"]});
+    r.getStatic=function(owner,...a){if(owner.endsWith("BuiltInRegistries")){asked.push(owner);return null;}return get.call(this,owner,...a);};
+    try{
+        l.invoke("preLaunch",pre,"onPreLaunch");
+        assert.equal(asked.length,0);
+        l.invoke("badMain",common,"onInitialize");
+        assert.equal(asked.length,1);
+    }finally{r.getStatic=get;}
+});
