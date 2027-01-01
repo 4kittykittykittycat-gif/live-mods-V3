@@ -18,7 +18,7 @@ import {checkGeneratedBlocks,readGeneratedBlocks} from "./generated_blocks.mjs";
 import {craftRecipes,readRecipes} from "./crafting.mjs";
 import {readScenario,runScenario} from "./scenario.mjs";
 import {screenProbe,openingState,experimentalWorldButton,welcomeButton,hoverSlot,tapSlot,pressButton,withModifiers} from "./screen_probe.mjs";
-import {playerSetup} from "./player_setup.mjs";
+import {playerSetup,virtualPad} from "./player_setup.mjs";
 import {readMenus,runMenus} from "./menus.mjs";
 import {canvasFrame,displayedFrame,frameCapture} from "./frame_capture.mjs";
 import {recordCPU} from "./recording.mjs";
@@ -331,7 +331,7 @@ const chrome = spawn(chromePath, [`--user-data-dir=${profile}`, inspectorPipe?"-
 	...(process.env.CHROME_FLAGS || "").split(" ").filter(Boolean), "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "about:blank"], { stdio: inspectorPipe?pipeStdio:"ignore" });
 const result = { name: runName, slugs, jars: jars.length, phases: {}, ok: false, finished: false };
 result.archives = Object.fromEntries(archives);
-if (setup.libraries.length || setup.voiceRelay || setup.titleClicks.length) result.playerSetup = setup;
+if (setup.libraries.length || setup.voiceRelay || setup.gamepad || setup.titleClicks.length) result.playerSetup = setup;
 const relay = setup.voiceRelay && spawn(process.execPath, [join(repo, "scripts/voice_relay.mjs"), "--allow", "127.0.0.1", "--allow-private"], {stdio:"ignore"});
 result.check = {url, build:opt("build", ""), settle:settle / 1000, interact, play, storage, requestedItem, probe, visits, surveyDaylight:surveyDaylight||undefined, recipes,
     recipeProgress:recipes.length?true:undefined,
@@ -396,7 +396,7 @@ try {
 	ws.addEventListener("message", (ev) => {
 		const m = JSON.parse(ev.data);
 		if (m.method === "Debugger.paused") {
-			onPause?.(m.params.callFrames.map(f => (f.functionName || "?") + ":" + (f.url || "").split("/").pop().split("?")[0] + ":" + f.location.lineNumber));
+			onPause?.(m.params.callFrames);
 			return;
 		}
 		if (m.method === "Page.screencastFrame") { capture?.frame(m.params); return; }
@@ -456,6 +456,7 @@ try {
 	await send("Page.enable"); await send("DOM.enable");
 	// The page handles a dying worker quietly; the test wants to know why.
 	await send("Page.addScriptToEvaluateOnNewDocument", { source: "(function(){var W=window.Worker;window.Worker=function(u,o){var w=o===undefined?new W(u):new W(u,o);w.addEventListener('error',function(e){console.error('WORKER DIED '+String(u).slice(-40)+': '+e.message+' '+(e.filename||'')+':'+e.lineno+':'+e.colno);});return w;};window.Worker.prototype=W.prototype;})();" });
+	if (setup.gamepad) await send("Page.addScriptToEvaluateOnNewDocument", {source:"("+virtualPad+")()"});
 	await send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
 	await send("Emulation.setFocusEmulationEnabled", { enabled: true });
 	const ev = async (expression, timeout) => {
@@ -474,7 +475,12 @@ try {
 			// A page that is busy answers no new domain. STUCK_STACKS=1 opens it ahead of time, at the price of slow Wasm.
 			if (!process.env.STUCK_STACKS) await send("Debugger.enable");
 			for (let i = 0; i < 3; i++) {
-				const frames = await new Promise((ok,no) => { onPause = ok; send("Debugger.pause").catch(no); setTimeout(() => no(Error("no pause")),60000); });
+				const paused = await new Promise((ok,no) => { onPause = ok; send("Debugger.pause").catch(no); setTimeout(() => no(Error("no pause")),60000); });
+				// The translator knows which Java method a compiled function is.
+				const js = paused.find(f => !f.functionName.startsWith("$")), tags = paused.map(f => f.functionName);
+				const named = js && await send("Debugger.evaluateOnCallFrame", {callFrameId:js.callFrameId, returnByValue:true,
+					expression:`(t => t.map(x => globalThis.EaglerJvmTranslator?.nameOfFunction?.(x) || x))(${JSON.stringify(tags)})`}).then(r => r.result.value, () => null);
+				const frames = (named || tags).map(x => x || "?");
 				result.stuck.push(frames);
 				note(frames.join(" < ").slice(0,6000));
 				await send("Debugger.resume");
@@ -795,10 +801,12 @@ try {
 	if (own.length) {
 		const stats = () => ev("JSON.stringify(EaglerMods.lod ? EaglerMods.lod.getStats() : null)").then(x => { const v = JSON.parse(x); return typeof v === "string" ? JSON.parse(v) : v; });
 		const say = cmd => ev("EaglerMods.sendChat(" + JSON.stringify(cmd) + ")");
-		const differ = (a, b) => ev(`(async () => { const [p, q] = await Promise.all(${JSON.stringify([a, b])}.map(async x => {
+		// The share of the picture that is land in the first and blue sky in the second.
+		const moreLand = (a, b) => ev(`(async () => { const [p, q] = await Promise.all(${JSON.stringify([a, b])}.map(async x => {
 			const m = await createImageBitmap(await (await fetch("data:image/jpeg;base64," + x)).blob()), c = new OffscreenCanvas(m.width, m.height).getContext("2d");
 			c.drawImage(m, 0, 0); return c.getImageData(0, 0, m.width, m.height).data; })); let n = 0;
-			for (let i = 0; i < p.length; i += 4) if (Math.abs(p[i] - q[i]) + Math.abs(p[i + 1] - q[i + 1]) + Math.abs(p[i + 2] - q[i + 2]) > 48) n++;
+			const sky = (d, i) => d[i + 2] > 170 && d[i + 2] > d[i] + 25;
+			for (let i = 0; i < p.length; i += 4) if (!sky(p, i) && sky(q, i)) n++;
 			return n * 4 / p.length; })()`, 60000);
 		const lod = result.lod = {mods:own};
 		for (let i = 0; i < 30; i++) { lod.seen = await stats(); if (lod.seen?.realChunks >= 120 && !lod.seen.pendingCaptures) break; await sleep(4000); }
@@ -809,11 +817,23 @@ try {
 		await ev("EaglerMods.lod.setEnabled(false)"); await sleep(6000);
 		const without = await shot("far-off");
 		await ev("EaglerMods.lod.setEnabled(true)");
-		lod.moving = await differ(first, far); lod.share = await differ(far, without);
-		lod.ok = !!lod.away?.lodActive && lod.away.regionsDrawn > 0 && lod.away.errorCount === 0 && lod.share > 0.01 + 3 * lod.moving;
+		lod.moving = await moreLand(first, far); lod.share = await moreLand(far, without);
+		lod.ok = !!lod.away?.lodActive && lod.away.regionsDrawn > 0 && lod.away.errorCount === 0 && lod.share > 0.002 + 3 * lod.moving;
 		await say("/tp @s ~ 130 ~-240 0 0"); await sleep(8000);
 		await say("/execute at @s positioned over motion_blocking run tp @s ~ ~ ~"); await sleep(1000);
 		await say("/gamemode survival"); await sleep(4000);
+	}
+
+	// A controller must be found while the game runs and its stick must move the player.
+	if (setup.gamepad) {
+		const place = () => ev("(s => [s.x, s.z])(EaglerMods.getState())");
+		await ev("__pad.plug()"); await sleep(8000); await shot("pad");
+		result.gamepad = {screen:await ev(current)};
+		const from = await place();
+		await ev("__pad.axis(1, -1)"); await sleep(4000); await ev("__pad.axis(1, 0)"); await sleep(500);
+		const to = await place();
+		result.gamepad.moved = Math.hypot(to[0] - from[0], to[1] - from[1]);
+		await shot("pad-moved");
 	}
 
 	// 5. what the game registered for the mods' namespaces
@@ -1056,7 +1076,7 @@ try {
 		.map(m => ({side, id:m.id, missing:m.missing, errors:m.errors})));
 	if (registryCheck && !(result.registryCheck.matched && result.finalRegistryCheck?.matched))
 		throw Error("Client and server numeric registries differ");
-	result.ok = !result.loaderFailures.length && result.site.mode === "engine" && !result.inactive.length && !result.dropped.length &&
+	result.ok = !(result.gamepad && !(result.gamepad.moved > 1)) && !result.loaderFailures.length && result.site.mode === "engine" && !result.inactive.length && !result.dropped.length &&
 		!result.entityFailures.length && !result.serializationFailures.length && !result.hookFailures.length && !result.loopFailures.length &&
 		!result.storageFailures.length && !result.workerBootFailures.length && !result.workerCrashes.length && !result.meshFailures.length && !result.packFailures.length && !result.shaderFailures.length &&
 		!result.unhooked.length && !result.unverified.length && !result.left.length &&

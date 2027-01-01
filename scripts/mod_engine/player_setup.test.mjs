@@ -8,7 +8,7 @@ test("a mod's set-up follows its slug and the slugs of its libraries", () => {
     assert.deepEqual(playerSetup(["cloth-config", "ct-overhaul-village"]).libraries, []);
     assert.equal(playerSetup(["drippy-loading-screen"], ["konkrete", "fancymenu"]).titleClicks.length, 1);
     assert.equal(playerSetup(["plasmo-voice"]).storage["webcraft.voiceRelay"], "ws://127.0.0.1:8788");
-    assert.deepEqual(playerSetup(["jei", "constructor"]), {libraries:[], storage:{}, voiceRelay:false, titleClicks:[]});
+    assert.deepEqual(playerSetup(["jei", "constructor"]), {libraries:[], storage:{}, voiceRelay:false, gamepad:false, titleClicks:[]});
 });
 
 test("only one clear way forward is pressed on a welcome screen", () => {

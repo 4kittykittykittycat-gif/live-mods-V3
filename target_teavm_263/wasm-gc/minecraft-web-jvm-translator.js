@@ -95053,6 +95053,8 @@ isAuthProtectedClass(cn){return isAuthProtectedClassName(cn,sharedRuntime);},
 isAuthProtectedMember(cn,m){return isAuthProtectedMemberName(cn,m,sharedRuntime);},
 isAuthProtectedUrl,
 scrubAuthText,
+/** The Java method behind a compiled function's name in a stack trace of the browser. */
+nameOfFunction:function(tag){const m=compiledFnMeta.get(String(tag));return m?m.clsName+"."+m.methodName:"";},
 getImpossibleModReason:getEngineImpossibleModReason,
 isImpossibleModId:function(id){return getEngineImpossibleModReason(id)!=="";},
 detectUnsupportedNativePayload:detectUnsupportedNativePayload,

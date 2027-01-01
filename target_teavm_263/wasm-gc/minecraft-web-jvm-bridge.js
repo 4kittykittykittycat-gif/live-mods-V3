@@ -7819,7 +7819,7 @@ function installGamepads(ctx){
 		info("Name", LS, p => p ? p.name : null); info("Vendor", "S", p => p ? short(p.vendor) : 0); info("Product", "S", p => p ? short(p.product) : 0); info("GUID", D("SdlGuid"), guid);
 		add("SDL_Get" + k + "Serial", H + ")" + LS, () => null); add("SDL_Get" + k + "ConnectionState", H + ")I", h => on(h) ? 0 : -1);
 		add("SDL_Get" + k + "Properties", H + ")" + PROPS, h => { const p = on(h); return make("SdlPropertiesId", "I", p ? p.id : 0); });
-		add("SDL_Get" + k + "PowerInfo", H + REF + ")I", (h, r) => { if (r) rt.setField(r, P + "SdlRefs$IntRef", "value", "I", -1); return 0; });
+		add("SDL_Get" + k + "PowerInfo", H + REF + ")I", (h, r) => { if (r) rt.putField(r, P + "SdlRefs$IntRef", "value", "I", -1); return 0; });
 		add("SDL_Close" + k, H + ")V", close);
 		add("SDL_Rumble" + k, H + "SSI)Z", rumble("dual-rumble", (a, b) => ({strongMagnitude: a, weakMagnitude: b})));
 		add("SDL_Rumble" + k + "Triggers", H + "SSI)Z", rumble("trigger-rumble", (a, b) => ({leftTrigger: a, rightTrigger: b})));

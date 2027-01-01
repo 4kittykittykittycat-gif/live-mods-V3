@@ -1,1 +1,14 @@
-{}
+{
+ "plasmo-voice": [
+  {
+   "line": "\\[JVM\\] java\\.net\\.UnknownHostException: plasmovoice\\.com",
+   "why": "PlasmoVoiceMeta$Companion.fetchSync reads https://plasmovoice.com/meta.json for the About tab, catches Exception and calls e.printStackTrace(): any desktop without internet prints it"
+  }
+ ],
+ "worldweaver": [
+  {
+   "line": "\\[mod:wover-ui\\] I/O Error during VersionCheck \\[java/net/UnknownHostException: wunderreich\\.ambertation\\.de\\]",
+   "why": "VersionChecker asks wunderreich.ambertation.de for new versions, catches IOException and calls Logger.error with this text: any desktop without internet logs it"
+  }
+ ]
+}

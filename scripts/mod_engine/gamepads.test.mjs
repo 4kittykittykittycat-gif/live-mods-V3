@@ -13,6 +13,7 @@ function setup() {
         ...fields.map((f, i) => [f + "()" + d[i], function() { return this["_" + f]; }])])});
     record("SdlJoystickId", ["I"], "value"); record("SdlPropertiesId", ["I"], "value"); record("SdlGuid", ["[B"], "data");
     for (const h of ["SdlGamepadHandle", "SdlJoystickHandle", "SdlIoStreamHandle"]) record(h, ["J"], "address");
+    j.rt.registerNativeClass(P + "SdlRefs$IntRef", {engine: true, fields: {value: 0}});
     record("SdlEvent", ["I", "J", L("SdlEvent$EventData")], "type", "timestamp", "data");
     for (const e of ["GamepadDevice", "JoyDevice"]) record("SdlEvent$" + e, [ID], "which");
     for (const e of ["GamepadAxis", "JoyAxis"]) record("SdlEvent$" + e, [ID, "B", "S"], "which", "axis", "value");
@@ -52,6 +53,9 @@ test("a pad arrives, is read in SDL's layout once it is open, and leaves", () =>
     assert.equal(j.call(sdl, "SDL_RumbleGamepad" + H + "SSI)Z", h, -1, 0, 250), 1);
     assert.deepEqual(JSON.parse(JSON.stringify(shakes)), [["dual-rumble", {duration: 250, strongMagnitude: 1, weakMagnitude: 0}]]);
     assert.equal(j.call(sdl, "SDL_RumbleGamepadTriggers" + H + "SSI)Z", h, -1, 0, 250), 0);
+    const ref = {__cls: P + "SdlRefs$IntRef", value: 7};
+    assert.equal(j.call(sdl, "SDL_GetGamepadPowerInfo" + H + L("SdlRefs$IntRef") + ")I", h, ref), 0);
+    assert.equal(ref.value, -1);
     pads[0] = null;
     assert.deepEqual(pump(), [[0x654, 1], [0x606, 1]]);
 });
