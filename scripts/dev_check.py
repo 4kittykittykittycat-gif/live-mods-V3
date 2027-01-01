@@ -30,9 +30,9 @@ EXCLUDED_MOD_FIXTURES = {"run_packs": "Binds an HTTP server and writes build/."}
 MOD_FIXTURES = """
 access_widener aes animals area_tools armor async_spin atomic_fields attachments campaign canopy check_table
 class_guard class_pack compare_terrain compat_120 compatibility compiled_calls compressed_stack computer crafting
-crops crosshair_compat cursor decay display empty_lists engine_arrays engine_download engine_enum engine_init engine_streams
-engine_time entrypoints exhibit face_storage factories fancymenu_compat feature_checks field_slots files food
-fork_join frame_capture gallery game_data game_input generated_blocks gson_output habitat handling harvest
+crops crosshair_compat cursor decay display empty_lists engine_arrays engine_download engine_enum engine_init
+engine_streams engine_time entrypoints exhibit face_storage factories fancymenu_compat feature_checks field_slots
+files food fork_join frame_capture gallery game_data game_input generated_blocks gson_output habitat handling harvest
 hidden_class_and_executor hud_cache inherited_button initializer_readers inspect_actions inspector_pipe jar_inflate
 jdk_channels jdk_net jdk_rest jdk_security jdk_xml joined_mods key_options key_trials ladder lambda_fast landscape
 library_few library_logging library_stb litematica_schematic_render live_log loader_evidence log_levels loggers
@@ -44,9 +44,10 @@ recovery reflection_and_plugins registry_check registry_sync renderer_compat_and
 runtime_proof scenario screen_probe server_side_mods server_start settings_trial shader_pacing shader_pack_folder
 shaping shared_save signals slabs smithing spawn_control spin_yield_and_map_perf spr_audio_burst starter
 station_activity station_evidence station_heat station_hotbar station_service stations statue stonecutting storage
-storage_evidence superflat surface_frame template_evidence terminal thread_calculations thread_turns throwable_trace
-translation_scan translator_data translator_text travel unsupported_mods uses vein virtual_paths voice_stream
-workbench worker_boot worker_boot_diagnostics worker_entry worker_threads workshop world_evidence worldedit
+storage_evidence superflat surface_frame template_evidence terminal thread_calculations thread_polls thread_turns
+thread_whole_methods throwable_trace translation_scan translator_data translator_text travel unsupported_mods uses
+vein virtual_paths voice_stream workbench worker_boot worker_boot_diagnostics worker_entry worker_threads workshop
+world_evidence worldedit
 """.split()
 
 

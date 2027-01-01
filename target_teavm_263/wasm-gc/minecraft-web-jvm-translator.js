@@ -7414,6 +7414,17 @@ else if(kind===7)found=lookupDirectHandle(rt,rt._resolveClassNoInit(mh.owner),mh
 else found=lookupVirtualHandle(rt,rt._resolveClassNoInit(rt._getClassName(all[0])),mh,site&&site.cls.name);
 const fn=found&&found.fn,md=fn&&fn.__isCompiled?fn.__methodDef:null;
 return md&&md.code&&!(md._weaves&&md._weaves.length)?makeBgFrame(fn.__clsObj,md,all):null;}
+/** poll with a time limit: what is there, or a wait of the background thread for it. A thread that got nothing at once
+    would ask again at once, and leave no time for any other. */
+function timedPoll(rt,items){return waiting(function(n,unit){
+const a=items(this),f=rt._bgActiveFiber;
+if(a.length>0){if(f)f._waitsFor=null;return a.shift();}
+if(!f||rt._bgNativeDepth!==0)return null;
+if(f.threadObj&&f.threadObj._interrupted){f.threadObj._interrupted=false;f._waitsFor=null;throw rt.makeException(_JL+"InterruptedException",null);}
+if(f._waitsFor!==this){f._waitsFor=this;f._waitsUntil=rt._bgVirtualNowMs+Number(rt.invokeVirtual(unit,"toNanos","(J)J",[n]))/1e6;}
+if(rt._bgVirtualNowMs>=f._waitsUntil){f._waitsFor=null;return null;}
+f.state="WAITING_QUEUE";f.waitObj=null;f.waitQueue=this;f.wakeAtMs=f._waitsUntil;f._retryInvoke=true;
+throw BG_YIELD_SIGNAL;});}
 /** Marks natives that hand the thread over when they are called in a background thread. */
 function waiting(fn){fn.__waits=true;return fn;}
 const CALCULATES=/^java\/(?:lang\/(?:Math|StrictMath|Short|Byte|Integer|Long|Float|Double|Character|Boolean)|nio\/\w*Buffer)$/;
@@ -7444,6 +7455,116 @@ const its=to===cls||to.initState===2?onlyCalculates(rt,to,own):null;
 if(its===null)md._calculates=undefined;
 if(!its)return its;}
 return md._calculates=true;}
+/** Whether a method, and all it can call, never waits and soon comes to its end: then a background thread may run it
+    compiled instead of step by step, which is many times faster. What cannot be seen from here counts as waiting: bodies
+    of lambdas, classes that are not initialized, and loops other than those that count or go through an iterator. */
+function neverWaits(rt,cls,md){
+const ix=waitIndex(rt);
+if(md._whole===undefined||md._whole.at!==ix.version){
+ix.left=300;
+const ok=endsSoon(rt,ix,cls,md);
+if(ok===null)return false;}
+return md._whole!==undefined&&md._whole.ok;}
+/** Which classes have a method of a name, and which names wait in the JDK. Grows with the classes. */
+function waitIndex(rt){
+let ix=rt._waitIndex;
+if(ix===undefined)ix=rt._waitIndex={version:0,classes:0,natives:0,impls:new Map(),waits:new Set(),asked:new Set(),seen:new WeakSet(),lambdas:rt._lambdaIfaces||new Set(),left:0};
+rt._lambdaIfaces=ix.lambdas;
+if(ix.classes!==rt.definedClasses.size){
+ix.classes=rt.definedClasses.size;
+for(const c of rt.definedClasses.values()){
+if(ix.seen.has(c)||!c.methodDefs)continue;
+ix.seen.add(c);
+for(const k in c.methodDefs){
+if(!c.methodDefs[k].code)continue;
+const l=ix.impls.get(k);
+if(l===undefined)ix.impls.set(k,[c]);else l.push(c);
+if(ix.asked.has(k))ix.version++;}}}
+if(ix.natives!==rt.nativeClasses.size){
+ix.natives=rt.nativeClasses.size;
+for(const c of rt.nativeClasses.values())for(const m of[c.methods,c.staticMethods])if(m)for(const k in m){
+const d=Object.getOwnPropertyDescriptor(m,k);
+if(d&&typeof d.value==="function"&&d.value.__waits===true&&!ix.waits.has(k)){
+ix.waits.add(k);
+ix.version++;}}}
+return ix;}
+/** An interface some lambda stands for. What is behind a call to it, nobody can say. */
+function noteLambda(rt,name){
+const all=rt._lambdaIfaces||(rt._lambdaIfaces=new Set());
+if(all.has(name))return;
+all.add(name);
+if(rt._waitIndex)rt._waitIndex.version++;}
+const CALLS_BACK=/^java\/(?:util\/function\/|lang\/(?:Runnable|Thread|reflect\/|invoke\/)|util\/concurrent\/(?:Callable|Future|CompletableFuture|CompletionStage)$)/;
+function endsSoon(rt,ix,cls,md){
+const had=md._whole;
+if(had!==undefined&&had.at===ix.version)return had.ok;
+if(--ix.left<0)return null;
+const no={at:ix.version,ok:false};
+md._whole=no; // for one that calls itself
+if(!md.code||md._weaves&&md._weaves.length)return false;
+if(onlyCalculates(rt,cls,md))return(md._whole={at:ix.version,ok:true}).ok;
+const cp=cls.cp,dec=decodeCodeForBg(md.code,cp),insns=dec.insns,later=function(){md._whole=undefined;return null;};
+for(let i=0;i<insns.length;i++){
+const insn=insns[i],op=insn.op;
+if(op===0xA8||op===0xC9||op===0xA9)return false;
+if(op>=0x99&&op<=0xA7||op>=0xC6&&op<=0xC8){
+const at=dec.pcToIdx.get(insn.target);
+if(at<=i&&!comesToAnEnd(insns,cp,at,i))return false;
+continue;}
+if(op===0xAA||op===0xAB){
+for(const t of[insn.defTarget,...(insn.targets||insn.pairs.map(x=>x[1]))])if(dec.pcToIdx.get(t)<=i)return false;
+continue;}
+if(op===0xB2||op===0xB3||op===0xBB){
+const c=rt._resolveClassNoInit(op===0xBB?cp[insn.idx].name:cp[insn.idx].owner);
+if(c&&!c.isNative&&!c.isStub&&c._eng===undefined&&c!==cls&&c.initState!==2)return later();
+continue;}
+if(op<0xB6||op>0xB9)continue;
+const ref=cp[insn.idx],k=ref.name+ref.descriptor;
+if(ref.strInit!==undefined)continue;
+if(CALLS_BACK.test(ref.owner))return false;
+const to=rt._resolveClassNoInit(ref.owner);
+if(!to||ix.waits.has(k)&&mayWait(rt,to,k))return false;
+if(op===0xB7||op===0xB8){
+let c=to;
+while(c&&!c.isNative&&!c.isStub&&c._eng===undefined&&!(c.methodDefs&&c.methodDefs[k]))c=c.superName?rt._resolveClassNoInit(c.superName):null;
+if(!c||c.isNative||c.isStub||c._eng!==undefined)continue;
+if(op===0xB8&&c!==cls&&c.initState!==2)return later();
+const ok=endsSoon(rt,ix,c,c.methodDefs[k]);
+if(ok===null)return later();
+if(!ok)return false;
+continue;}
+if(to.isInterface){
+for(const n of ix.lambdas)if(n===to.name||rt._isAssignableFrom(n,to.name))return false;}
+ix.asked.add(k);
+const impls=ix.impls.get(k);
+if(impls===undefined)continue;
+if(impls.length>24)return false;
+for(const c of impls){
+if(!to.isInterface&&!rt._isAssignableFrom(c.name,to.name)&&!rt._isAssignableFrom(to.name,c.name))continue;
+const ok=endsSoon(rt,ix,c,c.methodDefs[k]);
+if(ok===null)return later();
+if(!ok)return false;}}
+md._whole={at:ix.version,ok:true};
+return true;}
+/** Some class of the JDK has a method of this name that waits: does a call through this class get there? */
+function mayWait(rt,c,k){
+for(;c&&c.name!==_OBJ;c=c.superName?rt._resolveClassNoInit(c.superName):null){
+if(c.isNative){
+if(c.isInterface)return true;
+const f=c.methods&&c.methods[k]||c.staticMethods&&c.staticMethods[k];
+if(f)return f.__waits===true;
+}else if(!c.isInterface&&c.methodDefs&&c.methodDefs[k]&&c.methodDefs[k].code)return false;
+if(c.interfaces)for(const i of c.interfaces){const t=rt._resolveClassNoInit(i);if(t&&t.isNative&&mayWait(rt,t,k))return true;}}
+return c&&c.name===_OBJ?/^wait\(/.test(k):false;}
+/** A jump back from one instruction to another: does the loop count, or go through an iterator? */
+function comesToAnEnd(insns,cp,from,to){
+let counts=false;
+for(let i=from;i<=to;i++)if(insns[i].op===0x84)counts=true;
+for(let i=from;i<=to&&i<from+9;i++){
+const op=insns[i].op;
+if(op===0xB9&&i<from+3&&cp[insns[i].idx].name==="hasNext"&&cp[insns[i].idx].owner.startsWith("java/util/"))return true;
+if(counts&&op>=0x9F&&op<=0xA4)return true;}
+return false;}
 function stepBgFiber(rt,fiber,maxOps,deadlineMs){
 if(fiber.done||fiber.frames.length===0){
 bgFinishFiber(rt,fiber);
@@ -7820,7 +7941,7 @@ if(frame.idx===preIdx)frame.idx++;
 bgPushRet(S,pd.ret,directResult);
 break;}
 const targetFn=found.fn;
-if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!onlyCalculates(rt,targetFn.__clsObj,targetFn.__methodDef)&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
+if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!neverWaits(rt,targetFn.__clsObj,targetFn.__methodDef)&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
 frame.idx++;
 const callA=isStatic?args:(args.length===0?[recv]:[recv].concat(args));
 fiber.frames.push(makeBgFrame(targetFn.__clsObj,targetFn.__methodDef,callA));
@@ -7829,6 +7950,7 @@ frame.idx++;
 try{
 let rv;
 if(targetFn.__isCompiled){
+if(targetFn.__methodDef&&targetFn.__methodDef.code)rt._bgNativeDepth=1;
 rv=rt._callFound(found,isStatic?undefined:recv,args,ref.descriptor);
 }else{
 // Only a method that waits itself may hand the thread over here; one that calls back would lose its place.
@@ -18796,7 +18918,7 @@ if(!insertItem(this,e))throw _mEx(_ISE,"Queue full");
 return 1;},
 "put(Ljava/lang/Object;)V"(e){insertItem(this,e);},
 "poll()Ljava/lang/Object;":_qPoll,
-"poll(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;":_qPoll,
+"poll(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;":timedPoll(rt,ensure),
 "take()Ljava/lang/Object;":waiting(function(){
 const a=ensure(this);
 if(rt._bgActiveFiber&&rt._bgNativeDepth===0){
@@ -18935,7 +19057,7 @@ if(e==null)throw _mEx(_NPE,null);
 sqHand(this).push(e);
 if(rt._bgThreads&&rt._bgThreads.length>0)rt._bgNotifyQueue(this);},
 "poll()Ljava/lang/Object;":sqPoll,
-"poll(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;":sqPoll,
+"poll(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;":timedPoll(rt,sqHand),
 "take()Ljava/lang/Object;":waiting(function(){
 const h=sqHand(this);
 if(rt._bgActiveFiber&&rt._bgNativeDepth===0){
@@ -54334,13 +54456,13 @@ const deadline=wallNow+limitMs;
 let totalOps=0;
 const maxTotalOps=lowEnd?40000:120000;
 const perFiberMaxOps=lowEnd?15000:40000;
-const n=list.length;
+let n=list.length;
 if(n>0){
-const startIdx=this._bgRoundRobinIdx%n;
+const startIdx=this._bgRoundRobinIdx%n,here=n;
 let anyDone=false;
 for(let k=0;k<n;k++){
 if(totalOps>=maxTotalOps||bgNowMs()>=deadline)break;
-const f=list[(startIdx+k)%n];
+const f=k<here?list[(startIdx+k)%here]:list[k];
 if(!f||f.done){anyDone=true;continue;}
 if(f._nested)continue;
 if(f.state==="SLEEPING"||f.state==="WAITING"||f.state==="PARKED"){
@@ -54352,15 +54474,17 @@ f.wakeAtMs=0;
 continue;}
 }else if(f.state==="WAITING_QUEUE"){
 const q=f.waitQueue;
-if(q&&_IA(q._arr)&&q._arr.length>0){
+if(q&&_IA(q._arr)&&q._arr.length>0||f.wakeAtMs>0&&vNow>=f.wakeAtMs){
 f.state="RUNNABLE";
 f.waitQueue=null;
+f.wakeAtMs=0;
 }else{
 continue;}}
 if(f.state==="RUNNABLE"){
 const sliceOps=Math.min(perFiberMaxOps,maxTotalOps-totalOps);
 totalOps+=stepBgFiber(this,f,sliceOps,deadline);
-if(f.done)anyDone=true;}}
+// The next task of its pool has a thread of its own: it goes on right away, as the worker would.
+if(f.done){anyDone=true;n=list.length;}}}
 this._bgRoundRobinIdx=(startIdx+1)%Math.max(1,list.length);
 if(anyDone){
 let w=0;
@@ -58019,6 +58143,7 @@ for(let br=0;br<bCount&&aIdx<bsm.args.length;br++){
 const mt=bsm.args[aIdx++];
 if(mt&&mt.descriptor)bridgeDescs.push(mt.descriptor);}}}
 const rawSamName=indy.name;
+for(const n of extraIfaces)noteLambda(this,n);
 const samName=this.resolveMemberAliasInHierarchy(samIface,rawSamName,samType.descriptor);
 const capturedDescs=site.parsedDesc.params;
 const samParsed=parseMethodDescriptor(samType.descriptor);
