@@ -6176,6 +6176,102 @@ out[i]={__cls:_JL+"StackWalker$StackFrame",_className:cn.replace(/\//g,"."),_int
 return out;}
 // The background thread stepBgFiber is running right now (any runtime), for stack capture.
 let curBgFiberAny=null;
+/*aes-v1*/
+// AES for javax.crypto.Cipher. A Java caller needs its answer at once, which WebCrypto cannot give.
+const aesCore=(function(){
+let S=null,I=null,T=null,D=null;
+const init=function(){
+S=new Uint8Array(256);I=new Uint8Array(256);T=new Uint32Array(1024);D=new Uint32Array(1024);
+let p=1,q=1;
+do{
+p=(p^(p<<1)^(p&128?0x11B:0))&255;
+q^=q<<1;q^=q<<2;q^=q<<4;q&=255;if(q&128)q^=9;
+S[p]=(q^(q<<1|q>>7)^(q<<2|q>>6)^(q<<3|q>>5)^(q<<4|q>>4)^0x63)&255;
+}while(p!==1);
+S[0]=0x63;
+for(let i=0;i<256;i++)I[S[i]]=i;
+const x=function(a){return(a<<1^(a&128?0x11B:0))&255;};
+for(let i=0;i<256;i++){
+const s=S[i],s2=x(s),e=(s2<<24|s<<16|s<<8|s2^s)>>>0;
+const v=I[i],v2=x(v),v4=x(v2),v8=x(v4),d=((v8^v4^v2)<<24|(v8^v)<<16|(v8^v4^v)<<8|v8^v2^v)>>>0;
+for(let k=0;k<4;k++){T[k*256+i]=k?(e>>>8*k|e<<32-8*k)>>>0:e;D[k*256+i]=k?(d>>>8*k|d<<32-8*k)>>>0:d;}}};
+const expand=function(key){
+if(!S)init();
+const nk=key.length>>2,nr=nk+6,w=new Uint32Array(4*(nr+1));
+for(let i=0;i<nk;i++)w[i]=key[4*i]<<24|key[4*i+1]<<16|key[4*i+2]<<8|key[4*i+3];
+for(let i=nk,rc=1;i<w.length;i++){
+let t=w[i-1];
+if(i%nk===0){t=S[t>>>16&255]<<24|S[t>>>8&255]<<16|S[t&255]<<8|S[t>>>24];t^=rc<<24;rc=rc<<1^(rc&128?0x11B:0);}
+else if(nk>6&&i%nk===4)t=S[t>>>24]<<24|S[t>>>16&255]<<16|S[t>>>8&255]<<8|S[t&255];
+w[i]=w[i-nk]^t;}
+return{w,nr,d:null};};
+const inverse=function(k){
+if(k.d)return k.d;
+const w=k.w,d=new Uint32Array(w.length);
+for(let r=0;r<=k.nr;r++)for(let c=0;c<4;c++){
+const t=w[4*(k.nr-r)+c];
+d[4*r+c]=r===0||r===k.nr?t:D[S[t>>>24]]^D[256+S[t>>>16&255]]^D[512+S[t>>>8&255]]^D[768+S[t&255]];}
+return k.d=d;};
+const block=function(k,src,at,out,to,dec){
+const w=dec?inverse(k):k.w,M=dec?D:T,B=dec?I:S,x1=dec?3:1,x3=dec?1:3;
+const s=[0,0,0,0],t=[0,0,0,0];
+for(let c=0;c<4;c++)s[c]=(src[at+4*c]<<24|src[at+4*c+1]<<16|src[at+4*c+2]<<8|src[at+4*c+3])^w[c];
+for(let r=1;r<k.nr;r++){
+for(let c=0;c<4;c++)t[c]=M[s[c]>>>24]^M[256+(s[c+x1&3]>>>16&255)]^M[512+(s[c+2&3]>>>8&255)]^M[768+(s[c+x3&3]&255)]^w[4*r+c];
+s[0]=t[0];s[1]=t[1];s[2]=t[2];s[3]=t[3];}
+for(let c=0;c<4;c++){
+const v=(B[s[c]>>>24]<<24|B[s[c+x1&3]>>>16&255]<<16|B[s[c+2&3]>>>8&255]<<8|B[s[c+x3&3]&255])^w[4*k.nr+c];
+out[to+4*c]=v>>>24;out[to+4*c+1]=v>>>16;out[to+4*c+2]=v>>>8;out[to+4*c+3]=v;}};
+const inc=function(b,from){for(let i=15;i>=from;i--){b[i]=b[i]+1&255;if(b[i])return;}};
+const ctr=function(k,iv,src,from){
+const c=Uint8Array.from(iv),p=new Uint8Array(16),o=new Uint8Array(src.length);
+for(let i=0;i<src.length;i++){if((i&15)===0){block(k,c,0,p,0,false);inc(c,from);}o[i]=src[i]^p[i&15];}
+return o;};
+const ghash=function(h,parts){
+const H=[0,4,8,12].map(function(i){return(h[i]<<24|h[i+1]<<16|h[i+2]<<8|h[i+3])>>>0;});
+// Products of the hash key with every 4 bit value.
+const t=[];for(let i=0;i<16;i++)t.push([0,0,0,0]);
+let v=H;
+for(let b=8;b;b>>=1){t[b]=v;const l=v[3]&1;v=[v[0]>>>1^(l?0xE1000000:0),(v[1]>>>1|v[0]<<31),(v[2]>>>1|v[1]<<31),(v[3]>>>1|v[2]<<31)];}
+for(const b of[2,4,8])for(let i=1;i<b;i++)t[b+i]=t[b].map(function(x,j){return x^t[i][j];});
+const red=[];for(let i=0;i<16;i++){let r=i;for(let j=0;j<4;j++)r=r&1?r>>>1^0xE1000000:r>>>1;red.push(r>>>0);}
+const y=new Uint8Array(16);
+const mul=function(){
+let a=0,b=0,c=0,d=0;
+for(let i=31;i>=0;i--){
+const n=i&1?y[i>>1]&15:y[i>>1]>>4;
+if(i!==31){const l=d&15;d=d>>>4|c<<28;c=c>>>4|b<<28;b=b>>>4|a<<28;a=a>>>4^red[l];}
+const m=t[n];a^=m[0];b^=m[1];c^=m[2];d^=m[3];}
+const q=[a,b,c,d];
+for(let i=0;i<16;i++)y[i]=q[i>>2]>>>24-8*(i&3);};
+for(const p of parts){for(let i=0;i<p.length;i++){y[i&15]^=p[i];if((i&15)===15)mul();}if(p.length&15)mul();}
+return y;};
+const bits=function(a,b){const o=new Uint8Array(16),v=new DataView(o.buffer);v.setUint32(0,a/0x20000000);v.setUint32(4,a<<3);v.setUint32(8,b/0x20000000);v.setUint32(12,b<<3);return o;};
+/** Encrypts or decrypts; null when the tag of a decrypted message is wrong. */
+const gcm=function(k,iv,aad,src,tagLen,dec){
+const h=new Uint8Array(16);block(k,h,0,h,0,false);
+let j=new Uint8Array(16);
+if(iv.length===12){j.set(iv);j[15]=1;}else j=ghash(h,[iv,bits(0,iv.length)]);
+const c=Uint8Array.from(j);inc(c,12);
+const body=dec?src.subarray(0,src.length-tagLen):src,out=ctr(k,c,body,12),tag=ghash(h,[aad,dec?body:out,bits(aad.length,body.length)]),e=new Uint8Array(16);
+block(k,j,0,e,0,false);
+for(let i=0;i<16;i++)tag[i]^=e[i];
+if(dec){let bad=0;for(let i=0;i<tagLen;i++)bad|=tag[i]^src[body.length+i];return bad?null:out;}
+const r=new Uint8Array(out.length+tagLen);r.set(out);r.set(tag.subarray(0,tagLen),out.length);
+return r;};
+const chain=function(k,mode,iv,src,dec){
+const o=new Uint8Array(src.length);
+let p=iv;
+for(let i=0;i<src.length;i+=16){
+const s=src.subarray(i,i+16);
+if(mode==="CBC"&&!dec){const x=new Uint8Array(16);for(let j=0;j<16;j++)x[j]=s[j]^p[j];block(k,x,0,o,i,false);p=o.subarray(i,i+16);}
+else{block(k,s,0,o,i,dec);if(mode==="CBC"){for(let j=0;j<16;j++)o[i+j]^=p[j];p=s;}}}
+return o;};
+const cfb8=function(k,iv,src,dec){
+const r=Uint8Array.from(iv),e=new Uint8Array(16),o=new Uint8Array(src.length);
+for(let i=0;i<src.length;i++){block(k,r,0,e,0,false);o[i]=src[i]^e[0];r.copyWithin(0,1);r[15]=dec?src[i]:o[i];}
+return o;};
+return{expand,gcm,ctr,chain,cfb8};})();
 function captureLiveJavaStackFrames(maxJava){
 const fiber=curBgFiberAny;
 return jvmFramesFromTags(collectJvmFrameTags(maxJava),maxJava,fiber?bgFiberJavaFrames(fiber):null);}
@@ -21684,6 +21780,12 @@ if(s.length===0)return _iaLoopback();
 if(s.toLowerCase()==="localhost")return _iaLoopback();
 const lit=_iaParseLiteral(s,true,true);
 if(lit)return lit;
+// The voice relay resolves names itself. The address is a stand-in from 198.18.0.0/15, which nothing else uses.
+const udp=globalThis.WebcraftUdp;
+if(udp&&udp.available()&&/^[a-z0-9_]([a-z0-9_.-]{0,252}[a-z0-9_])?\.?$/i.test(s)){
+let h=0;
+for(let i=0;i<s.length;i++)h=(Math.imul(h,31)+(s.charCodeAt(i)|32))|0;
+return _mkIa(new Uint8Array([198,18+(h>>>16&1),h>>>8&255,h&255]),s,null);}
 throw _mEx(_uhe,s+": offline DNS disabled");};
 const _iaOfLit=function(ip){
 if(ip==null)throw _mEx(_NPE,"ipAddressLiteral");
@@ -21752,6 +21854,11 @@ regAugment("java/net/InetSocketAddress",{methods:{
 if(this._addr)return this._addr;
 if(this._host){const s=String(this._host);if(s.toLowerCase()==="localhost")return _iaLoopback();return _iaParseLiteral(s,true,true);}
 return null;}}},false,true);
+// JNA's platform test. Mods ask it which native library to load; a page is none of the systems it knows.
+{const no=function(){return 0;},m={"is64Bit()Z"(){return 1;},"getOSType()I"(){return -1;}};
+for(const n of["Mac","Android","Linux","AIX","WindowsCE","Windows","Solaris","FreeBSD","OpenBSD","NetBSD","GNU","ARM","Intel","PPC","SPARC","MIPS","LoongArch"])m["is"+n+"()Z"]=no;
+for(const n of["iskFreeBSD","isX11","hasRuntimeExec"])m[n+"()Z"]=no;
+regNew("com/sun/jna/Platform",{staticMethods:m,staticFields:{RESOURCE_PREFIX:"browser",ARCH:"wasm",HAS_BUFFERS:1,HAS_AWT:0,HAS_JAWT:0,RO_FIELDS:1}});}
 /*sockets-v1*/
 // java.net / java.nio.channels sockets. A page cannot open TCP, UDP or Unix-domain sockets, so these
 // behave like a JVM whose peers refuse every connection and whose binds are denied: connect/bind throw
@@ -21836,12 +21943,103 @@ regNew(_ssk,{interfaces:_clo,methods:{
 "setPerformancePreferences(III)V":_NOOP,
 "toString()Ljava/lang/String;"(){return"ServerSocket[unbound]";}}});
 const _udpDenied=function(){return _mEx(_sex,"Permission denied");};
+// Datagrams travel over the page's voice relay (WebcraftUdp in minecraft-web-net.js). Without one a socket
+// stays denied. Binding is free: every socket is a client behind the relay, so its local port means nothing.
+const _dgp="java/net/DatagramPacket",_isa="java/net/InetSocketAddress",_ste="java/net/SocketTimeoutException";
+const _udpOn=function(){const u=globalThis.WebcraftUdp;return u&&u.available()?u:null;};
+let _udpPort=49152;
+const _udpOpen=function(self){
+const u=_udpOn(),s=u&&u.open();
+if(!s)throw _udpDenied();
+self._closed=false;self._udp=s;self._arr=s.inbox;self._peers=new Map();self._lport=_udpPort=_udpPort>=65534?49152:_udpPort+1;};
+const _udpTarget=function(a){
+if(a==null)throw _mEx(_IAE,"Address not set");
+const port=_iv(a,"getPort","()I",_EA)|0,ia=_iv(a,"getAddress","()Ljava/net/InetAddress;",_EA);
+const host=ia?_js(ia._hostName||_iv(ia,"getHostAddress","()Ljava/lang/String;",_EA)):_js(_iv(a,"getHostString","()Ljava/lang/String;",_EA));
+if(!host||port<=0||port>65535)throw _mEx(_IAE,"Port value out of range: "+port);
+return{host:host.toLowerCase(),port,addr:a};};
+const _pkInit=function(self,buf,off,len,addr){
+if(buf==null)throw _mEx(_NPE,null);
+const n=(buf._arr||buf).length;
+if(off<0||len<0||off+len>n)throw _mEx(_IAE,"illegal length or offset");
+self._buf=buf;self._off=off;self._len=len;self._cap=len;self._sa=addr||null;};
+const _isaOf=function(h,pt){return{__cls:_isa,_host:h,_port:pt,_addrStr:h+":"+pt};};
+const _mkSa=function(ia,pt){
+if(!ia)return _isaOf("0.0.0.0",pt);
+const o=_isaOf(_js(ia._hostName||_iv(ia,"getHostAddress","()Ljava/lang/String;",_EA)),pt);
+o._addr=ia;
+return o;};
+const _pkPut=function(pk,d){
+const a=pk._buf._arr||pk._buf,n=Math.min(d.length,pk._cap);
+for(let i=0;i<n;i++)a[pk._off+i]=(d[i]<<24)>>24;
+if(a.__e!==undefined&&rt._engine)rt._engine.arrayPut(a,pk._off,n);
+pk._len=n;};
+regNew(_dgp,{methods:{
+"<init>([BI)V"(b,n){_pkInit(this,b,0,n|0,null);},
+"<init>([BII)V"(b,o,n){_pkInit(this,b,o|0,n|0,null);},
+"<init>([BILjava/net/SocketAddress;)V"(b,n,a){_pkInit(this,b,0,n|0,a);},
+"<init>([BIILjava/net/SocketAddress;)V"(b,o,n,a){_pkInit(this,b,o|0,n|0,a);},
+"<init>([BILjava/net/InetAddress;I)V"(b,n,ia,pt){_pkInit(this,b,0,n|0,_mkSa(ia,pt|0));},
+"<init>([BIILjava/net/InetAddress;I)V"(b,o,n,ia,pt){_pkInit(this,b,o|0,n|0,_mkSa(ia,pt|0));},
+"getData()[B"(){return this._buf;},
+"getOffset()I"(){return this._off|0;},
+"getLength()I"(){return this._len|0;},
+"getSocketAddress()Ljava/net/SocketAddress;"(){return this._sa;},
+"setSocketAddress(Ljava/net/SocketAddress;)V"(a){if(a==null)throw _mEx(_IAE,"unsupported address type");this._sa=a;},
+"getAddress()Ljava/net/InetAddress;"(){return this._sa?_iv(this._sa,"getAddress","()Ljava/net/InetAddress;",_EA):null;},
+"getPort()I"(){return this._sa?_iv(this._sa,"getPort","()I",_EA)|0:0;},
+"setAddress(Ljava/net/InetAddress;)V"(ia){this._sa=_mkSa(ia,this._sa?_iv(this._sa,"getPort","()I",_EA)|0:0);},
+"setPort(I)V"(pt){this._sa=_mkSa(this._sa?_iv(this._sa,"getAddress","()Ljava/net/InetAddress;",_EA):null,pt|0);},
+"setData([B)V"(b){_pkInit(this,b,0,(b&&(b._arr||b).length)|0,this._sa);},
+"setData([BII)V"(b,o,n){_pkInit(this,b,o|0,n|0,this._sa);},
+"setLength(I)V"(n){if((n|0)<0||this._off+(n|0)>(this._buf._arr||this._buf).length)throw _mEx(_IAE,"illegal length");this._len=this._cap=n|0;}}});
+const _udpReceive=waiting(function(pk){
+_sockClosedCheck(this);
+if(pk==null)throw _mEx(_NPE,null);
+const box=this._arr,f=rt._bgActiveFiber,to=this._soTimeout|0;
+if(box.length===0){
+if(!f||rt._bgNativeDepth!==0)throw _mEx(_ste,"Receive timed out");
+if(f.threadObj&&f.threadObj._interrupted){f.threadObj._interrupted=false;throw _mEx(_sex,"Closed by interrupt");}
+if(to===0)rt._bgYieldQueue(this);
+if(f._waitsFor!==this){f._waitsFor=this;f._waitsUntil=rt._bgVirtualNowMs+to;}
+if(rt._bgVirtualNowMs>=f._waitsUntil){f._waitsFor=null;throw _mEx(_ste,"Receive timed out");}
+f.state="SLEEPING";f.waitObj=null;f.waitQueue=null;f.wakeAtMs=Math.min(f._waitsUntil,rt._bgVirtualNowMs+10);f._retryInvoke=true;
+throw BG_YIELD_SIGNAL;}
+if(f)f._waitsFor=null;
+const m=box.shift();
+_pkPut(pk,m.data);
+pk._sa=this._peers.get(m.host+":"+m.port)||_isaOf(m.host,m.port);});
 const _dgramDef={interfaces:_clo,methods:{
-"<init>()V"(){throw _udpDenied();},
-"<init>(I)V"(){throw _udpDenied();},
-"<init>(ILjava/net/InetAddress;)V"(){throw _udpDenied();},
-"<init>(Ljava/net/SocketAddress;)V"(){throw _udpDenied();},
-"close()V"(){this._closed=true;},
+"<init>()V"(){_udpOpen(this);},
+"<init>(I)V"(pt){if((pt|0)<0||(pt|0)>65535)throw _mEx(_IAE,"Port value out of range: "+(pt|0));_udpOpen(this);},
+"<init>(ILjava/net/InetAddress;)V"(){_udpOpen(this);},
+"<init>(Ljava/net/SocketAddress;)V"(){_udpOpen(this);},
+"bind(Ljava/net/SocketAddress;)V"(){_sockClosedCheck(this);},
+"send(Ljava/net/DatagramPacket;)V"(pk){
+_sockClosedCheck(this);
+const t=pk._sa?_udpTarget(pk._sa):this._peer?_udpTarget(this._peer):_udpTarget(null);
+if(this._peers.size<64)this._peers.set(t.host+":"+t.port,t.addr);
+this._udp.send(t.host,t.port,u8FromJava(pk._buf,pk._off,pk._len));},
+"receive(Ljava/net/DatagramPacket;)V":_udpReceive,
+"connect(Ljava/net/SocketAddress;)V"(a){_sockClosedCheck(this);_udpTarget(a);this._peer=a;},
+"connect(Ljava/net/InetAddress;I)V"(ia,pt){_sockClosedCheck(this);this._peer=_mkSa(ia,pt|0);},
+"disconnect()V"(){this._peer=null;},
+"isConnected()Z"(){return this._peer?1:0;},
+"isBound()Z"(){return 1;},
+"getLocalPort()I"(){return this._closed?-1:this._lport|0;},
+"getPort()I"(){return this._peer?_iv(this._peer,"getPort","()I",_EA)|0:-1;},
+"getRemoteSocketAddress()Ljava/net/SocketAddress;"(){return this._peer||null;},
+"setSoTimeout(I)V"(v){if((v|0)<0)throw _mEx(_IAE,"timeout < 0");_soTimeout.set.call(this,v|0);},
+"getSoTimeout()I"(){_sockClosedCheck(this);return _soTimeout.get.call(this)|0;},
+"setReuseAddress(Z)V"(v){_reuse.set.call(this,v?1:0);},
+"setTrafficClass(I)V"(){_sockClosedCheck(this);},
+"setBroadcast(Z)V"(){_sockClosedCheck(this);},
+"setReceiveBufferSize(I)V"(){_sockClosedCheck(this);},
+"setSendBufferSize(I)V"(){_sockClosedCheck(this);},
+"getReceiveBufferSize()I"(){return 65536;},
+"getSendBufferSize()I"(){return 65536;},
+// The null wakes a thread that sits in receive.
+"close()V"(){if(this._closed)return;this._closed=true;if(this._udp){this._udp.close();this._arr.length=0;this._arr.push(null);}},
 "isClosed()Z"(){return this._closed?1:0;}}};
 regNew(_dsk,_dgramDef);
 regNew(_msk,{superName:_dsk,interfaces:_clo,methods:_OA({},_dgramDef.methods)});
@@ -26073,6 +26271,7 @@ _lineNumber:frames[i]._line};}
 return arr;};
 const curThreadFn=function(){
 return(rt._bgActiveFiber&&rt._bgActiveFiber.threadObj)?rt._bgActiveFiber.threadObj:rt._mainThreadObj;};
+rt._liveJavaFrames=captureLiveJavaStackFrames;
 const threadStartFn=function(){rt._startBgThread(this);};
 const threadIsAliveFn=function(){
 if(this===rt._mainThreadObj)return 1;
@@ -27383,35 +27582,112 @@ return{__cls:"java/security/PrivateKey",__interfaces:["java/security/PrivateKey"
 staticMethods:{
 "getInstance(Ljava/lang/String;)Ljava/security/KeyFactory;"(alg){return{__cls:"java/security/KeyFactory",_alg:_js(alg)||"RSA"};},
 "getInstance(Ljava/lang/String;Ljava/lang/String;)Ljava/security/KeyFactory;"(alg){return{__cls:"java/security/KeyFactory",_alg:_js(alg)||"RSA"};}}});
-const cipherTransform=function(self,inputBytes,off,len){
-const src=u8FromJava(inputBytes);
-const o=off!==undefined?Math.max(0,off|0):0;
-const l=len!==undefined?Math.min(src.length-o,Math.max(0,len|0)):(src.length-o);
-const slice=src.subarray(o,o+l);
-const keyBytes=self._key&&self._key._encoded?u8FromJava(self._key._encoded):null;
-const out=new Uint8Array(slice.length);
-if(keyBytes&&keyBytes.length>0){
-for(let i=0;i<slice.length;i++)out[i]=slice[i]^keyBytes[i%keyBytes.length];
-}else{
-out.set(slice);}
-return toJavaBytes(out);};
-regNew("javax/crypto/Cipher",{
+const _cx="javax/crypto/",_cj=function(a,b){const o=new Uint8Array(a.length+b.length);o.set(a);o.set(b,a.length);return o;};
+const _cipherOf=function(alg){
+const name=_js(alg)||"",p=name.toUpperCase().split("/"),mode=p[1]||"ECB",pad=p[2]||"PKCS5PADDING";
+if(!/^AES(_(128|192|256))?$/.test(p[0])||!/^(ECB|CBC|CTR|GCM|CFB8)$/.test(mode))throw _mEx("java/security/NoSuchAlgorithmException","Cannot find any provider supporting "+name);
+if(!/^(NOPADDING|PKCS5PADDING)$/.test(pad)||(mode==="GCM"&&pad!=="NOPADDING"&&p.length>2))throw _mEx(_cx+"NoSuchPaddingException","Padding "+p[2]+" unknown.");
+return{__cls:_cx+"Cipher",_alg:name,_cm:mode,_pad:pad==="PKCS5PADDING"&&mode!=="GCM"&&mode!=="CTR"&&mode!=="CFB8",_mode:0,_ks:null,_cb:[],_aad:[]};};
+const _cipherInit=function(self,mode,key,spec){
+if(mode!==1&&mode!==2)throw _mEx("java/lang/UnsupportedOperationException","Cipher mode "+mode);
+const kb=key?u8FromJava(key._encoded||_iv(key,"getEncoded","()[B",_EA)):null;
+if(!kb||(kb.length!==16&&kb.length!==24&&kb.length!==32))throw _mEx("java/security/InvalidKeyException","Invalid AES key length: "+(kb?kb.length:0)+" bytes");
+self._mode=mode;self._ks=aesCore.expand(kb);self._cb=[];self._aad=[];self._tag=16;
+let iv=spec&&spec._iv?Uint8Array.from(spec._iv):null;
+if(!iv&&self._cm!=="ECB"){
+if(mode===2)throw _mEx("java/security/InvalidKeyException","Parameters missing");
+iv=new Uint8Array(self._cm==="GCM"?12:16);globalThis.crypto.getRandomValues(iv);}
+if(iv&&self._cm!=="GCM"&&iv.length!==16)throw _mEx("java/security/InvalidAlgorithmParameterException","Wrong IV length: must be 16 bytes long");
+if(self._cm==="GCM"&&spec&&spec._tagBits)self._tag=spec._tagBits>>3;
+self._ivb=iv;};
+const _cipherReady=function(self){if(!self._ks)throw _mEx(_ISE,"Cipher not initialized");};
+const _cipherAll=function(self){let n=0;for(const b of self._cb)n+=b.length;const o=new Uint8Array(n);n=0;for(const b of self._cb){o.set(b,n);n+=b.length;}return o;};
+// Streams without blocks answer update at once; the others keep what they get until doFinal.
+const _cipherUpdate=function(self,src){
+_cipherReady(self);
+if(self._cm==="CTR"||self._cm==="CFB8"){
+const st=self._stream||(self._stream={iv:Uint8Array.from(self._ivb),used:0});
+if(self._cm==="CFB8"){
+const o=aesCore.cfb8(self._ks,st.iv,src,self._mode===2),c=self._mode===2?src:o;
+st.iv=_cj(st.iv,c).slice(-16);
+return toJavaBytes(o);}
+const lead=new Uint8Array(st.used+src.length);lead.set(src,st.used);
+const o=aesCore.ctr(self._ks,st.iv,lead,0).subarray(st.used),blocks=lead.length>>4;
+for(let i=0;i<blocks;i++)for(let j=15;j>=0;j--){st.iv[j]=st.iv[j]+1&255;if(st.iv[j])break;}
+st.used=lead.length&15;
+return toJavaBytes(o);}
+self._cb.push(Uint8Array.from(src));
+return null;};
+const _cipherFinal=function(self,src){
+_cipherReady(self);
+const dec=self._mode===2;
+if(self._cm==="CTR"||self._cm==="CFB8"){const r=_cipherUpdate(self,src);self._stream=null;return r;}
+if(src.length)self._cb.push(Uint8Array.from(src));
+let d=_cipherAll(self);
+self._cb=[];
+if(self._cm==="GCM"){
+let aad=new Uint8Array(0);for(const a of self._aad)aad=_cj(aad,a);
+self._aad=[];
+if(dec&&d.length<self._tag)throw _mEx(_cx+"AEADBadTagException","Input data too short to contain an expected tag length of "+self._tag+"bytes");
+const r=aesCore.gcm(self._ks,self._ivb,aad,d,self._tag,dec);
+if(!r)throw _mEx(_cx+"AEADBadTagException","Tag mismatch");
+return toJavaBytes(r);}
+if(!dec&&self._pad){const n=16-(d.length&15),p=new Uint8Array(n).fill(n);d=_cj(d,p);}
+if(d.length&15)throw _mEx(_cx+"IllegalBlockSizeException","Input length not multiple of 16 bytes");
+let o=aesCore.chain(self._ks,self._cm,self._ivb,d,dec);
+if(dec&&self._pad&&o.length){
+const n=o[o.length-1];
+let bad=n<1||n>16;
+for(let i=1;!bad&&i<=n;i++)bad=o[o.length-i]!==n;
+if(bad)throw _mEx(_cx+"BadPaddingException","Given final block not properly padded. Such issues can arise if a bad key is used during decryption.");
+o=o.subarray(0,o.length-n);}
+return toJavaBytes(o);};
+const _cipherPart=function(a,o,n){if(a==null||o<0||n<0||o+n>(a._arr||a).length)throw _mEx(_IAE,"Bad arguments");return u8FromJava(a,o,n);};
+const _cipherPut=function(r,out,at){
+if(!r)return 0;
+const a=out._arr||out;
+if(a.length-at<r.length)throw _mEx(_cx+"ShortBufferException","Output buffer must be (at least) "+r.length+" bytes long");
+for(let i=0;i<r.length;i++)a[at+i]=r[i];
+if(a.__e!==undefined&&rt._engine)rt._engine.arrayPut(a,at,r.length);
+return r.length;};
+const _NB=new Uint8Array(0);
+const _ivSpec=function(self,b,o,n){if(b==null)throw _mEx(_NPE,"IV missing");self._iv=_cipherPart(b,o,n);};
+regNew(_cx+"spec/IvParameterSpec",{interfaces:["java/security/spec/AlgorithmParameterSpec"],methods:{
+"<init>([B)V"(b){_ivSpec(this,b,0,b?(b._arr||b).length:0);},
+"<init>([BII)V"(b,o,n){_ivSpec(this,b,o|0,n|0);},
+"getIV()[B"(){return toJavaBytes(this._iv);}}});
+regNew(_cx+"spec/GCMParameterSpec",{interfaces:["java/security/spec/AlgorithmParameterSpec"],methods:{
+"<init>(I[B)V"(t,b){this._tagBits=t|0;_ivSpec(this,b,0,b?(b._arr||b).length:0);},
+"<init>(I[BII)V"(t,b,o,n){this._tagBits=t|0;_ivSpec(this,b,o|0,n|0);},
+"getTLen()I"(){return this._tagBits|0;},
+"getIV()[B"(){return toJavaBytes(this._iv);}}});
+regNew(_cx+"AEADBadTagException",{superName:_cx+"BadPaddingException"});
+regNew(_cx+"Cipher",{
 staticFields:{ENCRYPT_MODE:1,DECRYPT_MODE:2,WRAP_MODE:3,UNWRAP_MODE:4,PUBLIC_KEY:1,PRIVATE_KEY:2,SECRET_KEY:3},
 methods:{
-"getAlgorithm()Ljava/lang/String;"(){return this._alg||"AES";},
+"getAlgorithm()Ljava/lang/String;"(){return this._alg;},
 "getBlockSize()I"(){return 16;},
-"init(ILjava/security/Key;)V"(mode,key){this._mode=mode|0;this._key=key||null;this._buf=[];},
-"init(ILjava/security/Key;Ljava/security/SecureRandom;)V"(mode,key){this._mode=mode|0;this._key=key||null;this._buf=[];},
-"init(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V"(mode,key,spec){this._mode=mode|0;this._key=key||null;this._spec=spec||null;this._buf=[];},
-"init(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;Ljava/security/SecureRandom;)V"(mode,key,spec){this._mode=mode|0;this._key=key||null;this._spec=spec||null;this._buf=[];},
-"update([B)[B"(inp){return cipherTransform(this,inp);},
-"update([BII)[B"(inp,o,l){return cipherTransform(this,inp,o,l);},
-"doFinal()[B"(){return rt._newPrimitiveArray(8,0);},
-"doFinal([B)[B"(inp){return cipherTransform(this,inp);},
-"doFinal([BII)[B"(inp,o,l){return cipherTransform(this,inp,o,l);}},
+"getIV()[B"(){return this._ivb?toJavaBytes(this._ivb):null;},
+"getOutputSize(I)I"(n){_cipherReady(this);let t=n|0;for(const b of this._cb)t+=b.length;return this._cm==="GCM"?(this._mode===1?t+this._tag:Math.max(0,t-this._tag)):this._pad&&this._mode===1?(t|15)+1:t;},
+"init(ILjava/security/Key;)V"(m,k){_cipherInit(this,m|0,k,null);},
+"init(ILjava/security/Key;Ljava/security/SecureRandom;)V"(m,k){_cipherInit(this,m|0,k,null);},
+"init(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V"(m,k,s){_cipherInit(this,m|0,k,s);},
+"init(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;Ljava/security/SecureRandom;)V"(m,k,s){_cipherInit(this,m|0,k,s);},
+"updateAAD([B)V"(a){_cipherReady(this);this._aad.push(_cipherPart(a,0,(a._arr||a).length));},
+"updateAAD([BII)V"(a,o,n){_cipherReady(this);this._aad.push(_cipherPart(a,o|0,n|0));},
+"update([B)[B"(a){return _cipherUpdate(this,_cipherPart(a,0,(a._arr||a).length));},
+"update([BII)[B"(a,o,n){return _cipherUpdate(this,_cipherPart(a,o|0,n|0));},
+"update([BII[B)I"(a,o,n,out){return _cipherPut(_cipherUpdate(this,_cipherPart(a,o|0,n|0)),out,0);},
+"update([BII[BI)I"(a,o,n,out,at){return _cipherPut(_cipherUpdate(this,_cipherPart(a,o|0,n|0)),out,at|0);},
+"doFinal()[B"(){return _cipherFinal(this,_NB);},
+"doFinal([BI)I"(out,at){return _cipherPut(_cipherFinal(this,_NB),out,at|0);},
+"doFinal([B)[B"(a){return _cipherFinal(this,_cipherPart(a,0,(a._arr||a).length));},
+"doFinal([BII)[B"(a,o,n){return _cipherFinal(this,_cipherPart(a,o|0,n|0));},
+"doFinal([BII[B)I"(a,o,n,out){return _cipherPut(_cipherFinal(this,_cipherPart(a,o|0,n|0)),out,0);},
+"doFinal([BII[BI)I"(a,o,n,out,at){return _cipherPut(_cipherFinal(this,_cipherPart(a,o|0,n|0)),out,at|0);}},
 staticMethods:{
-"getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"(alg){return{__cls:"javax/crypto/Cipher",_alg:_js(alg)||"AES",_mode:1,_key:null};},
-"getInstance(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/Cipher;"(alg){return{__cls:"javax/crypto/Cipher",_alg:_js(alg)||"AES",_mode:1,_key:null};}}});
+"getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;":_cipherOf,
+"getInstance(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/Cipher;":_cipherOf}});
 const _srFillBytes=function(out){
 const len=out.length|0;
 if(len<=0)return;
@@ -84515,8 +84791,8 @@ const ENGINE_IMPOSSIBLE_MODS=new Map([
 ["axiom","Axiom requires native desktop C++ ImGui binaries (JNI) that cannot run in a browser"],
 ["nochatreports","No Chat Reports hooks Mojang's desktop chat-signing service, which Webcraft's browser runtime does not use"],
 ["no-chat-reports","No Chat Reports hooks Mojang's desktop chat-signing service, which Webcraft's browser runtime does not use"],
-["simple-voice-chat","Simple Voice Chat needs raw UDP networking and desktop audio libraries that browsers block"],
-["voicechat","Simple Voice Chat needs raw UDP networking and desktop audio libraries that browsers block"],
+["simple-voice-chat","Simple Voice Chat needs a voice relay, because browsers cannot open its UDP connection (see scripts/voice_relay.mjs)"],
+["voicechat","Simple Voice Chat needs a voice relay, because browsers cannot open its UDP connection (see scripts/voice_relay.mjs)"],
 ["plasmo-voice","Plasmo Voice needs raw UDP networking and desktop audio libraries that browsers block"],
 ["plasmovoice","Plasmo Voice needs raw UDP networking and desktop audio libraries that browsers block"],
 ["essential","Essential downloads a PC-only app inside Minecraft and needs direct P2P networking that browsers block"],
@@ -84553,10 +84829,12 @@ function getEngineImpossibleModReason(id){
 const raw=String(id||"").trim().toLowerCase();
 if(!raw)return"";
 const dashed=raw.replace(/[\s_]+/g,"-");
+// Simple Voice Chat runs when the page has a voice relay. Its native codec is replaced in the bridge.
+if((dashed==="voicechat"||dashed==="simple-voice-chat")&&globalThis.WebcraftUdp&&globalThis.WebcraftUdp.available())return"";
 return ENGINE_IMPOSSIBLE_MODS.get(raw)||ENGINE_IMPOSSIBLE_MODS.get(dashed)||"";}
 // Mods with Webcraft blanket patches or verified pure-Java fallbacks that must never be
 // flagged by generic native-library file scanning.
-const ENGINE_NATIVE_SAFE_MODS=new Set([
+const ENGINE_NATIVE_SAFE_MODS=new Set(["voicechat","simple-voice-chat",
 "distanthorizons","distant-horizons","bobby","vivecraft",
 "sound-physics-remastered","sound_physics_remastered","replaymod","flashback",
 "create-fly","create","flywheel","lithium","ferritecore","c2me",

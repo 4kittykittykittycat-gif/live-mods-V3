@@ -466,7 +466,7 @@ check(has(l, "quilt-263-mod", "2.0.0-quilt-26.3"), "L: Quilt 26.3 fallback wins 
 	check(!sodSearch.hits.some((h) => h.slug === "sodium" || h.id === "AANobbMI"), "M1: sodium is hidden from Modrinth search", JSON.stringify(sodSearch.hits.map((h) => h.slug)));
 	check(/Hid unsupported mod \(Sodium\)/i.test(sodSearch.fallbackNote || ""), "M1b: search query hiding sodium surfaces fallbackNote", sodSearch.fallbackNote || "");
 	const vcSearch = await api.search({ query: "Simple Voice Chat", projectType: "mod", mcVersion: "any", limit: 10 });
-	check(vcSearch.hits.length === 0 && /raw UDP networking/i.test(vcSearch.fallbackNote || ""), "M1c: natural-language search for Simple Voice Chat explains incompatibility", JSON.stringify(vcSearch));
+	check(vcSearch.hits.length === 0 && /needs a voice relay/i.test(vcSearch.fallbackNote || ""), "M1c: natural-language search for Simple Voice Chat explains incompatibility", JSON.stringify(vcSearch));
 	const urlSearch = await api.search({ query: "https://modrinth.com/mod/iris", projectType: "mod", mcVersion: "any", limit: 10 });
 	check(urlSearch.hits.length === 0 && /Shader Packs|native desktop OpenGL/i.test(urlSearch.fallbackNote || ""), "M2: direct Modrinth URL for iris is hidden with incompatibility note", JSON.stringify(urlSearch));
 	const idSearch = await api.search({ query: "fxxUqruK", projectType: "mod", mcVersion: "any", limit: 10 });

@@ -301,6 +301,7 @@ function classifyMissingContent(ids, declared, totalDeclared, totalMissing) {
 let SOURCES = isMainThread ? null : {
 	translator: fs.readFileSync(path.join(WASM_GC, "minecraft-web-jvm-translator.js"), "utf8"),
 	bridge: fs.readFileSync(path.join(WASM_GC, "minecraft-web-jvm-bridge.js"), "utf8"),
+	openal: fs.readFileSync(path.join(WASM_GC, "minecraft-web-openal.js"), "utf8"),
 	vault: fs.existsSync(path.join(WASM_GC, "minecraft-web-auth-vault.js")) ? fs.readFileSync(path.join(WASM_GC, "minecraft-web-auth-vault.js"), "utf8") : "",
 };
 let SCRIPTS = null;
@@ -309,11 +310,13 @@ function compiledScripts() {
 	if (!SOURCES) SOURCES = {
 		translator: fs.readFileSync(path.join(WASM_GC, "minecraft-web-jvm-translator.js"), "utf8"),
 		bridge: fs.readFileSync(path.join(WASM_GC, "minecraft-web-jvm-bridge.js"), "utf8"),
+		openal: fs.readFileSync(path.join(WASM_GC, "minecraft-web-openal.js"), "utf8"), // the page loads it before the bridge
 		vault: fs.existsSync(path.join(WASM_GC, "minecraft-web-auth-vault.js")) ? fs.readFileSync(path.join(WASM_GC, "minecraft-web-auth-vault.js"), "utf8") : "",
 	};
 	SCRIPTS = {
 		translator: new vm.Script(SOURCES.translator, { filename: "minecraft-web-jvm-translator.js" }),
 		bridge: new vm.Script(SOURCES.bridge, { filename: "minecraft-web-jvm-bridge.js" }),
+		openal: new vm.Script(SOURCES.openal, { filename: "minecraft-web-openal.js" }),
 		vault: SOURCES.vault ? new vm.Script(SOURCES.vault, { filename: "minecraft-web-auth-vault.js" }) : null,
 	};
 	return SCRIPTS;
@@ -542,6 +545,7 @@ function createClientSandbox() {
 	const ctx = vm.createContext(g);
 	const scripts = compiledScripts();
 	if (scripts.vault) scripts.vault.runInContext(ctx);
+	scripts.openal.runInContext(ctx);
 	scripts.translator.runInContext(ctx);
 	scripts.bridge.runInContext(ctx);
 	return { kind: "client", g, ctx, T: g.EaglerJvmTranslator, B: g.EaglerJvmBridge, logs, errors, drawn, gaps, listeners, state };

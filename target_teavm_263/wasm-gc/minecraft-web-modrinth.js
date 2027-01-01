@@ -3553,8 +3553,8 @@
 		"axiom": "Axiom requires native desktop C++ ImGui binaries (JNI) that cannot run in a browser",
 		"nochatreports": "No Chat Reports hooks Mojang's desktop chat-signing service, which Webcraft's browser runtime does not use",
 		"no-chat-reports": "No Chat Reports hooks Mojang's desktop chat-signing service, which Webcraft's browser runtime does not use",
-		"simple-voice-chat": "Simple Voice Chat needs raw UDP networking and desktop audio libraries that browsers block",
-		"voicechat": "Simple Voice Chat needs raw UDP networking and desktop audio libraries that browsers block",
+		"simple-voice-chat": "Simple Voice Chat needs a voice relay, because browsers cannot open its UDP connection (see scripts/voice_relay.mjs)",
+		"voicechat": "Simple Voice Chat needs a voice relay, because browsers cannot open its UDP connection (see scripts/voice_relay.mjs)",
 		"plasmo-voice": "Plasmo Voice needs raw UDP networking and desktop audio libraries that browsers block",
 		"plasmovoice": "Plasmo Voice needs raw UDP networking and desktop audio libraries that browsers block",
 		"essential": "Essential downloads a PC-only app inside Minecraft and needs direct P2P networking that browsers block",
@@ -3664,7 +3664,8 @@
 		"lithium": true, "ferritecore": true, "c2me": true,
 		"entityculling": true, "immediatelyfast": true, "scalablelux": true, "noisium": true,
 		"fabric-api": true, "fabric": true, "cloth-config": true, "cloth-config2": true,
-		"architectury": true, "yet-another-config-lib-v3": true, "yacl": true, "malilib": true
+		"architectury": true, "yet-another-config-lib-v3": true, "yacl": true, "malilib": true,
+		"voicechat": true, "simple-voice-chat": true
 	};
 	var NATIVE_BINARY_RE = /\.(?:dll|so|dylib|jnilib|exe)(?:\.\d+)*$/;
 	var NATIVE_OPTIONAL_PATH_RE = /(?:^|\/)(?:org\/sqlite\/native\/|com\/sun\/jna\/|org\/fusesource\/jansi\/|org\/lwjgl\/|io\/netty\/|meta-inf\/native\/libnetty_(?!quiche)|win32-x86|linux-x86|darwin\/libjnidispatch)/;
@@ -3714,7 +3715,17 @@
 		return firstGeneric ? ("Contains native desktop code (" + firstGeneric + ") that browsers cannot run") : "";
 	}
 
+	// Runs when the page has a voice relay (WebcraftUdp in minecraft-web-net.js).
+	var VOICE_RELAY_MODS = { "9eGKb6K1": true, "simple-voice-chat": true, "voicechat": true };
+	function runsOverVoiceRelay(id) {
+		var key = String(id || "").trim();
+		if (!VOICE_RELAY_MODS[key] && !VOICE_RELAY_MODS[key.toLowerCase().replace(/[\s_]+/g, "-")]) { return false; }
+		var udp = typeof globalThis !== "undefined" ? globalThis.WebcraftUdp : null;
+		return !!(udp && udp.available());
+	}
+
 	function getImpossibleModReason(slugOrId, projectId) {
+		if (runsOverVoiceRelay(projectId) || runsOverVoiceRelay(slugOrId)) { return ""; }
 		var pid = String(projectId || "").trim();
 		if (pid && Object.prototype.hasOwnProperty.call(IMPOSSIBLE_MODS_BY_ID, pid)) {
 			return IMPOSSIBLE_MODS_BY_ID[pid];

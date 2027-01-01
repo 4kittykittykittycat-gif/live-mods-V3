@@ -389,3 +389,13 @@ test("shell modFailure explains cryptic native/UDP/Unsafe/renderer errors in pla
 		assert.ok(!it.stage.includes("\u2014"), "no em dashes in stage labels");
 	}
 });
+
+test("simple voice chat is allowed once the page has a voice relay, and only then", () => {
+	const ctx = loadTranslator(), M = loadModrinth();
+	assert.match(M.getImpossibleModReason("simple-voice-chat", "9eGKb6K1"), /relay/);
+	globalThis.WebcraftUdp = ctx.WebcraftUdp = { available: () => true };
+	try {
+		if (ctx.globalThis) ctx.globalThis.WebcraftUdp = globalThis.WebcraftUdp;
+		assert.equal(ctx.EaglerJvmTranslator.getEngineImpossibleModReason ? ctx.EaglerJvmTranslator.getEngineImpossibleModReason("voicechat") : "", "");
+	} finally { delete globalThis.WebcraftUdp; }
+});

@@ -7207,6 +7207,84 @@ interfaces:[_JN+"channels/SeekableByteChannel",_JL+"AutoCloseable"],
 methods:fileChannelMethods,
 staticMethods:{
 open(p,opts){return makeFileChannelObj(p,opts);}}});}
+// libopus for voice mods. They ship it as a native library and fall back to Java code that is far too slow here,
+// because a mod's background threads are interpreted. These classes stand in for the native ones.
+function installOpus(ctx){
+	const rt = ctx.rt;
+	if (typeof rt.invokeVirtual !== "function") return;
+	let asked = false;
+	const load = () => {
+		if (asked || root.WebcraftOpus || typeof document === "undefined") return;
+		asked = true;
+		const s = document.createElement("script");
+		s.src = typeof root.__minecraftAssetUrl === "function" ? root.__minecraftAssetUrl("minecraft-web-opus.js") : "minecraft-web-opus.js";
+		s.onerror = () => console.error("[webcraft-voice] minecraft-web-opus.js did not load, voice stays silent");
+		document.head.appendChild(s);
+	};
+	// The module starts a moment after the first codec is made. Until then there is silence.
+	const codec = (self) => {
+		const o = root.WebcraftOpus;
+		if (!self._codec && o && o.ready) {
+			self._codec = o.create(self._rate, self._ch, self._app);
+			if (self._loss > 0) self._codec.ctl(4014, Math.round(self._loss * 100));
+		}
+		return self._codec;
+	};
+	const SILENCE = [-8, -1, -2];
+	const bytes = (a) => { const o = Int8Array.from(a, x => x << 24 >> 24); o.__cls = "[B"; return o; };
+	const shorts = (a) => { const o = Int16Array.from(a); o.__cls = "[S"; return o; };
+	const fail = (e) => rt.makeException("java/lang/RuntimeException", String(e && e.message || e));
+	const packet = (v) => { const a = unwrapArray(v); return a && a.length ? Uint8Array.from(a, x => x & 255) : null; };
+	const open = (self, rate, ch, app) => { load(); self._rate = rate | 0; self._ch = ch | 0; self._app = app; self._codec = null; self._open = true; self._loss = 0; };
+	const reset = (self) => { if (self._codec) self._codec.close(); self._codec = null; };
+	const check = (self, what) => { if (!self._open) throw rt.makeException("java/lang/IllegalStateException", what + " is closed"); };
+	const encode = (self, pcm) => {
+		const c = codec(self);
+		if (!c) return bytes(SILENCE);
+		try { return bytes(c.encode(unwrapArray(pcm))); } catch (e) { throw fail(e); }
+	};
+	const decode = (self, v, frame) => {
+		const c = codec(self), p = packet(v);
+		if (!c) return new Int16Array(frame * self._ch);
+		try { const o = c.decode(p); return p ? o : o.subarray(0, frame * self._ch); } catch (e) { throw fail(e); }
+	};
+	const P = "de/maxhenkel/opus4j/", common = {
+		"getOpusVersion()Ljava/lang/String;": () => "libopus 1.4 (WebAssembly)",
+		"resetState()V"() { check(this, "Codec"); reset(this); },
+		"close()V"() { reset(this); this._open = false; },
+		"isClosed()Z"() { return this._open ? 0 : 1; }
+	};
+	rt.registerNativeClass(P + "NativeInitializer", {engine:true, overrideMod:true, staticMethods:{"load(Ljava/lang/String;)V": load, "isLoaded()Z": () => 1}});
+	rt.registerNativeClass(P + "OpusEncoder", {engine:true, overrideMod:true, interfaces:["java/lang/AutoCloseable"], methods:{...common,
+		"<init>(IILde/maxhenkel/opus4j/OpusEncoder$Application;)V"(rate, ch, app) {
+			const n = app ? rt.invokeVirtual(app, "ordinal", "()I", []) | 0 : 0;
+			open(this, rate, ch, [2048, 2049, 2051][n] || 2048);
+			this._max = 1024;
+		},
+		"setMaxPayloadSize(I)V"(n) { check(this, "Encoder"); this._max = n | 0; },
+		"getMaxPayloadSize()I"() { return this._max | 0; },
+		"setMaxPacketLossPercentage(F)V"(x) { check(this, "Encoder"); this._loss = Math.max(0, Math.min(1, x)); if (this._codec) this._codec.ctl(4014, Math.round(this._loss * 100)); },
+		"getMaxPacketLossPercentage()F"() { return this._loss; },
+		"encode([S)[B"(pcm) { check(this, "Encoder"); return encode(this, pcm); }
+	}});
+	rt.registerNativeClass(P + "OpusDecoder", {engine:true, overrideMod:true, interfaces:["java/lang/AutoCloseable"], methods:{...common,
+		"<init>(II)V"(rate, ch) { open(this, rate, ch, 2048); this._frame = (rate | 0) / 50; },
+		"setFrameSize(I)V"(n) { check(this, "Decoder"); this._frame = n | 0; },
+		"getFrameSize()I"() { return this._frame | 0; },
+		"decode([BZ)[S"(v, fec) { check(this, "Decoder"); return shorts(decode(this, fec ? null : v, this._frame)); },
+		"decode([B)[S"(v) { check(this, "Decoder"); return shorts(decode(this, v, this._frame)); },
+		"decodeFec()[S"() { check(this, "Decoder"); return shorts(decode(this, null, this._frame)); },
+		// The frames lost before this packet, then the packet itself.
+		"decode([BI)[[S"(v, count) {
+			check(this, "Decoder");
+			const n = Math.max(1, count | 0), size = this._frame * this._ch, out = rt.createArray("[[S", n);
+			const lost = n > 1 ? decode(this, null, Math.min(3, n - 1) * this._frame) : null;
+			for (let i = 0; i < n - 1; i++) { const f = new Int16Array(size); if (lost) f.set(lost.subarray(i * size, (i + 1) * size)); out[i] = shorts(f); }
+			out[n - 1] = shorts(decode(this, v, this._frame));
+			return out;
+		}
+	}});
+}
 // Both engines call the same OpenAL device as the TeaVM channel. Use the
 // translator's NIO copy operations for sliced, non-native order and Wasm buffers.
 function installOpenAL(ctx){
@@ -7214,6 +7292,10 @@ function installOpenAL(ctx){
 	if (!binding) return;
 	const rt = ctx.rt, prefix = "org/lwjgl/openal/";
 	const api = () => binding.get();
+	const voice = root.WebcraftVoiceAudio || null, threadCtx = new WeakMap(), threadCaps = new WeakMap(), mainThread = {};
+	const thread = () => (rt._bgActiveFiber && rt._bgActiveFiber.threadObj) || rt._mainThreadObj || mainThread;
+	const threadVoice = () => { const id = voice && threadCtx.get(thread()); return id ? voice.context(id) : null; };
+	const setCaps = caps => { if (caps) threadCaps.set(thread(), caps); else threadCaps.delete(thread()); return caps; };
 	const nio = v => v && v._mem && v._kind != null;
 	function remaining(v) {
 		if (!v) return 0;
@@ -7325,10 +7407,15 @@ function installOpenAL(ctx){
 			if (api().validDevice(toNum(d))) output(v, api().read("Device",0,p,false,v && !v._ro ? remaining(v) : 0,true));
 		};
 	}
+	installVoiceOpenAL();
 	register("ALCCapabilities", {});
 	register("ALCapabilities", {});
 	register("ALC", {
 		"createCapabilities(J)Lorg/lwjgl/openal/ALCCapabilities;": d => {
+			if (voice && voice.hasDevice(toNum(d))) return ctx.makeObj(prefix + "ALCCapabilities", {
+				OpenALC10:1, OpenALC11:1, ALC_EXT_CAPTURE:1, ALC_ENUMERATION_EXT:1, ALC_ENUMERATE_ALL_EXT:1,
+				ALC_EXT_thread_local_context:1, ALC_SOFT_HRTF:0, ALC_EXT_EFX:0
+			});
 			const device = api();
 			if (!device.validDevice(toNum(d))) return null;
 			return ctx.makeObj(prefix + "ALCCapabilities", {
@@ -7338,6 +7425,9 @@ function installOpenAL(ctx){
 	});
 	register("AL", {
 		"createCapabilities(Lorg/lwjgl/openal/ALCCapabilities;)Lorg/lwjgl/openal/ALCapabilities;": caps => {
+			if (threadVoice()) return setCaps(ctx.makeObj(prefix + "ALCapabilities", {
+				OpenAL10:1, OpenAL11:1, AL_SOFT_gain_clamp_ex:1, AL_EXT_FLOAT32:1, AL_EXT_LINEAR_DISTANCE:1
+			}));
 			const device = api();
 			if (!caps || !device.current()) throw rt.makeException("java/lang/IllegalStateException","No current OpenAL context");
 			return ctx.makeObj(prefix + "ALCapabilities", {
@@ -7345,6 +7435,22 @@ function installOpenAL(ctx){
 				AL_EXT_source_distance_model:+device.alExtension("AL_EXT_source_distance_model"),
 				AL_EXT_LINEAR_DISTANCE:+device.alExtension("AL_EXT_LINEAR_DISTANCE")
 			});
+		},
+		"getCapabilities()Lorg/lwjgl/openal/ALCapabilities;": () => {
+			const caps = threadCaps.get(thread());
+			if (!caps) throw rt.makeException("java/lang/IllegalStateException","No ALCapabilities instance set for the current thread or process.");
+			return caps;
+		},
+		"setCurrentThread(Lorg/lwjgl/openal/ALCapabilities;)V": caps => { setCaps(caps); },
+		"setCurrentProcess(Lorg/lwjgl/openal/ALCapabilities;)V": () => {}
+	});
+	register("ALUtil", {
+		"getStringList(JI)Ljava/util/List;": (d,p) => {
+			const names = p === 0x310 && voice ? voice.captureNames() : p === 0x1005 || p === 0x1013 ? ["WebAudio"] : null;
+			if (!names) return null;
+			const list = rt.newInstance("java/util/ArrayList", []);
+			for (const n of names) rt.invokeVirtual(list, "add", "(Ljava/lang/Object;)Z", [n]);
+			return list;
 		}
 	});
 	register("EXTEfx", efx);
@@ -7353,9 +7459,144 @@ function installOpenAL(ctx){
 	register("ALC10", alc);
 	register("ALC11", alc, "ALC10");
 	register("EXTThreadLocalContext", {
-		"alcGetThreadContext()J": alc["alcGetCurrentContext()J"],
-		"alcSetThreadContext(J)Z": alc["alcMakeContextCurrent(J)Z"]
+		"alcGetThreadContext()J": () => makeLong(ctx, threadCtx.get(thread()) || 0),
+		"alcSetThreadContext(J)Z": c => {
+			const id = toNum(c);
+			if (!voice || (id && !voice.context(id))) return alc["alcMakeContextCurrent(J)Z"](c);
+			if (id) threadCtx.set(thread(), id); else threadCtx.delete(thread());
+			return true;
+		}
 	});
+
+	// A mod with a device of its own (voice chat) works on a context bound to its thread, so that the game's
+	// context stays as it is for everyone else. Calls on such a thread go to WebcraftVoiceAudio.
+	function installVoiceOpenAL() {
+		if (!voice) return;
+		const mainAlc = {...alc};
+		// The game's sound library and mixins into it share the port's device. Everyone else gets a new one.
+		const forGame = () => {
+			const frames = rt._liveJavaFrames ? rt._liveJavaFrames(12) : [];
+			return frames.some(f => /^(com[./]mojang|net[./]minecraft)[./]/.test(String(f._className)) && /audio|sound/i.test(f._className)) || !frames.length;
+		};
+		for (const desc of ["Ljava/lang/CharSequence;", "Ljava/nio/ByteBuffer;"]) {
+			const key = "alcOpenDevice(" + desc + ")J";
+			alc[key] = v => {
+				if (forGame()) return mainAlc[key](v);
+				const name = text(v);
+				return makeLong(ctx, name && name !== "WebAudio" ? 0 : voice.openDevice());
+			};
+			alc["alcCaptureOpenDevice(" + desc + "III)J"] = (v,rate,format,size) => makeLong(ctx, voice.openCapture(text(v), rate, format, size));
+			alc["alcIsExtensionPresent(J" + desc + ")Z"] = (d,v) => {
+				const id = toNum(d), name = text(v), known = /^ALC_(EXT_CAPTURE|ENUMERATION_EXT|ENUMERATE_ALL_EXT|EXT_thread_local_context)$/i.test(name);
+				if (voice.hasDevice(id) || voice.hasCapture(id)) return known;
+				return (known && !id) || mainAlc["alcIsExtensionPresent(J" + desc + ")Z"](d,v);
+			};
+		}
+		const over = (key, test, fn) => { const old = alc[key]; alc[key] = (...a) => test(toNum(a[0])) ? fn(...a) : old ? old(...a) : 0; };
+		const isDevice = id => voice.hasDevice(id) || voice.hasCapture(id), isContext = id => !!voice.context(id);
+		over("alcCloseDevice(J)Z", voice.hasDevice, d => voice.closeDevice(toNum(d)));
+		over("alcGetContextsDevice(J)J", isContext, c => makeLong(ctx, voice.context(toNum(c)).device));
+		over("alcDestroyContext(J)V", isContext, c => {
+			const id = toNum(c);
+			voice.destroyContext(id);
+		});
+		over("alcGetError(J)I", isDevice, () => voice.alcError());
+		over("alcGetString(JI)Ljava/lang/String;", isDevice, (d,p) => p === 0x1006 ? "ALC_EXT_CAPTURE ALC_ENUMERATION_EXT ALC_ENUMERATE_ALL_EXT ALC_EXT_thread_local_context" :
+			p === 0x310 || p === 0x311 ? (voice.captureNames()[0] || "") : "WebAudio");
+		const deviceInt = (d,p) => p === 0x312 ? voice.available(toNum(d)) : p === 0x313 ? 1 : p === 0x1000 || p === 0x1001 ? 1 : p === 0x1007 ? 48000 : 0;
+		over("alcGetInteger(JI)I", isDevice, deviceInt);
+		for (const desc of ints) {
+			over("alcCreateContext(J" + desc + ")J", voice.hasDevice, d => makeLong(ctx, voice.newContext(toNum(d))));
+			over("alcGetIntegerv(JI" + desc + ")V", isDevice, (d,p,v) => output(v, [deviceInt(d,p)]));
+		}
+		alc["alcCaptureStart(J)V"] = d => voice.startCapture(toNum(d));
+		alc["alcCaptureStop(J)V"] = d => voice.stopCapture(toNum(d));
+		alc["alcCaptureCloseDevice(J)Z"] = d => voice.closeCapture(toNum(d));
+		for (const desc of ["[S", "[F", "[B", "[I", "Ljava/nio/ShortBuffer;", "Ljava/nio/FloatBuffer;", "Ljava/nio/ByteBuffer;", "Ljava/nio/IntBuffer;"]) {
+			alc["alcCaptureSamples(J" + desc + "I)V"] = (d,v,n) => {
+				const f = voice.take(toNum(d), n);
+				if (f) putSamples(v, f);
+			};
+		}
+
+		const on = (key, fn) => { const old = al[key]; al[key] = (...a) => { const c = threadVoice(); return c ? fn(c.al, ...a) : old ? old(...a) : 0; }; };
+		on("alGetError()I", c => c.error());
+		on("alGetString(I)Ljava/lang/String;", (c,p) => p === 0xb002 ? "1.1 ALSOFT 1.23.1" : p === 0xb001 ? "Webcraft" : p === 0xb003 ? "WebAudio" : "AL_SOFT_gain_clamp_ex AL_EXT_FLOAT32 AL_EXT_LINEAR_DISTANCE");
+		on("alIsExtensionPresent(Ljava/lang/CharSequence;)Z", (c,v) => /^AL_(SOFT_gain_clamp_ex|EXT_FLOAT32|EXT_LINEAR_DISTANCE)$/i.test(text(v)));
+		on("alGetInteger(I)I", (c,p) => Math.trunc(c.number(p)));
+		on("alGetFloat(I)F", (c,p) => c.number(p));
+		on("alDistanceModel(I)V", (c,v) => c.distanceModel(v));
+		on("alEnable(I)V", () => {}); on("alDisable(I)V", () => {}); on("alIsEnabled(I)Z", () => false);
+		on("alGenSources()I", c => c.genSource());
+		on("alGenBuffers()I", c => c.genBuffer());
+		on("alDeleteSources(I)V", (c,id) => c.deleteSources([id]));
+		on("alDeleteBuffers(I)V", (c,id) => c.deleteBuffers([id]));
+		on("alIsSource(I)Z", (c,id) => c.isSource(id));
+		on("alIsBuffer(I)Z", (c,id) => c.isBuffer(id));
+		for (const [name, fn] of [["Play","play"],["Pause","pause"],["Stop","stop"],["Rewind","rewind"]]) {
+			on("alSource" + name + "(I)V", (c,id) => c[fn](id));
+			for (const desc of ints) on("alSource" + name + "v(" + desc + ")V", (c,v) => { for (const id of input(v, Infinity)) c[fn](id); });
+		}
+		on("alSourceQueueBuffers(II)V", (c,id,b) => c.queue(id, [b]));
+		on("alSourceUnqueueBuffers(I)I", (c,id) => c.unqueue(id, 1)[0] || 0);
+		for (const desc of ints) {
+			on("alGenSources(" + desc + ")V", (c,v) => output(v, Array.from({length:remaining(v)}, () => c.genSource())));
+			on("alGenBuffers(" + desc + ")V", (c,v) => output(v, Array.from({length:remaining(v)}, () => c.genBuffer())));
+			on("alDeleteSources(" + desc + ")V", (c,v) => c.deleteSources([...input(v, Infinity)]));
+			on("alDeleteBuffers(" + desc + ")V", (c,v) => c.deleteBuffers([...input(v, Infinity)]));
+			on("alSourceQueueBuffers(I" + desc + ")V", (c,id,v) => c.queue(id, [...input(v, Infinity)]));
+			on("alSourceUnqueueBuffers(I" + desc + ")V", (c,id,v) => output(v, c.unqueue(id, remaining(v))));
+		}
+		for (const [t, arrays] of [["i", ints], ["f", floats]]) {
+			const T = t === "f" ? "F" : "I";
+			on("alSource" + t + "(II" + T + ")V", (c,id,p,x) => c.set(id,p,[x]));
+			on("alSource3" + t + "(II" + T.repeat(3) + ")V", (c,id,p,x,y,z) => c.set(id,p,[x,y,z]));
+			on("alGetSource" + t + "(II)" + T, (c,id,p) => c.read(id,p)[0]);
+			on("alListener" + t + "(I" + T + ")V", (c,p,x) => c.listener(p,[x]));
+			on("alListener3" + t + "(I" + T.repeat(3) + ")V", (c,p,x,y,z) => c.listener(p,[x,y,z]));
+			on("alGetListener" + t + "(I)" + T, (c,p) => c.listenerValue(p)[0]);
+			for (const desc of arrays) {
+				on("alSource" + t + "v(II" + desc + ")V", (c,id,p,v) => c.set(id,p,[...input(v, 3)]));
+				on("alGetSource" + t + "(II" + desc + ")V", (c,id,p,v) => output(v, c.read(id,p)));
+				on("alGetSource" + t + "v(II" + desc + ")V", (c,id,p,v) => output(v, c.read(id,p)));
+				on("alListener" + t + "v(I" + desc + ")V", (c,p,v) => c.listener(p,[...input(v, 6)]));
+				on("alGetListener" + t + "v(I" + desc + ")V", (c,p,v) => output(v, c.listenerValue(p)));
+			}
+		}
+		for (const desc of ["[S", "[F", "[B", "[I", "Ljava/nio/ShortBuffer;", "Ljava/nio/FloatBuffer;", "Ljava/nio/ByteBuffer;", "Ljava/nio/IntBuffer;"]) {
+			on("alBufferData(II" + desc + "I)V", (c,id,format,v,rate) => c.bufferData(id, format, getSamples(v, c.bufferType(format)), rate));
+		}
+	}
+	/** PCM of a Java array or buffer as samples of the given type. */
+	function getSamples(v, type) {
+		const Type = {s16:Int16Array, f32:Float32Array, u8:Uint8Array}[type] || Uint8Array;
+		if (!nio(v)) {
+			const a = unwrapArray(v) || [];
+			if (!(a instanceof Int8Array) || type === "u8") return type === "u8" ? Uint8Array.from(a, x => x & 255) : a;
+			return new Type(Uint8Array.from(a, x => x & 255).buffer, 0, Math.floor(a.length / Type.BYTES_PER_ELEMENT));
+		}
+		if (v._kind === 0) {
+			const b = Uint8Array.from(rt._buffers.bytesOf(v, v._pos, remaining(v)));
+			return new Type(b.buffer, 0, Math.floor(b.length / Type.BYTES_PER_ELEMENT));
+		}
+		const out = new ({2:Int16Array, 3:Int32Array, 5:Float32Array}[v._kind] || Int16Array)(remaining(v));
+		rt._buffers.load(v, v._pos, out, 0, out.length);
+		return out;
+	}
+	/** Writes recorded floats as the kind of sample the array or buffer holds (16 bit in byte buffers). */
+	function putSamples(v, f) {
+		const s16 = () => Int16Array.from(f, x => Math.max(-32768, Math.min(32767, Math.round(x * 32767))));
+		if (nio(v)) {
+			if (v._kind === 5) return rt._buffers.store(v, v._pos, f, 0, f.length);
+			if (v._kind === 2) { const s = s16(); return rt._buffers.store(v, v._pos, s, 0, s.length); }
+			const b = new Int8Array(s16().buffer);
+			return rt._buffers.store(v, v._pos, b, 0, Math.min(b.length, remaining(v)));
+		}
+		const a = unwrapArray(v), d = a instanceof Float32Array || v.__cls === "[F" ? f : a instanceof Int8Array || v.__cls === "[B" ? new Int8Array(s16().buffer) : s16();
+		const n = Math.min(a.length, d.length);
+		for (let i = 0; i < n; i++) a[i] = d[i];
+		if (a.__e !== undefined && rt._engine) rt._engine.arrayPut(a, 0, n);
+	}
 }
 function installJavaNioBuffers(ctx){var _R=ctx.regClass,_O=ctx.makeObj,_SF=ctx.setStaticField,_ND=ctx.nativeDefs;
 var rt=ctx.rt;
@@ -51502,6 +51743,10 @@ superName:"java/net/SocketAddress",
 methods:{
 "<init>"(host,port){
 if(arguments.length===1){this._host="0.0.0.0";this._port=toInt(host);}
+else if(host&&host._bytes){
+this._addr=host;
+this._host=host._hostName||toJsStr(rt.invokeVirtual(host,"getHostAddress","()Ljava/lang/String;",[]));
+this._port=toInt(port);}
 else{this._host=toJsStr(host||"127.0.0.1");this._port=toInt(port||25565);}
 this._addrStr=this._host+":"+this._port;},
 getHostName(){return this._host||"127.0.0.1";},
@@ -69500,6 +69745,7 @@ installJavaLang(ctx);
 installJavaIoAndSystem(ctx);
 installJavaNioBuffers(ctx);
 installOpenAL(ctx);
+installOpus(ctx);
 installJavaUtil(ctx);
 installGsonAndLoggers(ctx);
 installFabricAndBrigadier(ctx);

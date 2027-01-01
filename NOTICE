@@ -115,3 +115,9 @@ SOFTWARE.
 The compiler patch (patches/compiler.patch) targets the Eaglercraft TeaVM fork at commit
 c0bac887ae63dba929ca546f07394eca3bd09b80, which build.py fetches from its public repository.
 Its Apache-2.0 license and copyright notices remain in those sources.
+
+target_teavm_263/wasm-gc/minecraft-web-opus.js contains libopus 1.x compiled to WebAssembly and the
+JavaScript glue of the npm package opusscript 0.1.1 (MIT License, Copyright opusscript contributors).
+libopus is under the BSD 3-clause license, Copyright Xiph.Org, Skype Limited, Octasic, Jean-Marc
+Valin, Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding and Erik de Castro Lopo. Both
+license texts are retained in the file.

@@ -790,6 +790,83 @@
 		Object.defineProperty(globalThis, Symbol.for("net.minecraft.client.n"), { value: Object.freeze(api) });
 	} catch (e) {}
 
+	// UDP for voice mods, carried by scripts/voice_relay.mjs. The relay comes from the page's
+	// <meta name="webcraft-voice-relay" content="wss://..."> or localStorage "webcraft.voiceRelay". Without
+	// one, sockets stay denied as before. A link cannot set it: a stranger must not choose who carries voice.
+	(function installVoiceUdp() {
+		if (globalThis.WebcraftUdp) { return; }
+		var MAX_INBOX = 200, MAX_OUTBOX = 32, MAX_BACKLOG = 64 * 1024;
+		function relay() {
+			var v = "";
+			try { v = localStorage.getItem("webcraft.voiceRelay") || ""; } catch (e) {}
+			if (!v && typeof document !== "undefined") {
+				var m = document.querySelector('meta[name="webcraft-voice-relay"]');
+				v = m ? m.content || "" : "";
+			}
+			v = String(v).trim();
+			return /^wss:\/\/|^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(v) ? v : "";
+		}
+		// One relay connection per Java socket. Packets are dropped rather than delayed, as UDP does.
+		function open() {
+			var url = relay(), ws = null, closed = false, tries = 0, timer = 0, out = [];
+			if (!url) { return null; }
+			var self = {
+				inbox: [], onpacket: null,
+				send: function (host, port, data) {
+					host = String(host).toLowerCase();
+					if (closed || host.length > 255 || /[^\x21-\x7e]/.test(host)) { return false; }
+					var m = new Uint8Array(4 + host.length + data.length);
+					m[0] = 1; m[1] = port >> 8; m[2] = port & 255; m[3] = host.length;
+					for (var i = 0; i < host.length; i++) { m[4 + i] = host.charCodeAt(i); }
+					m.set(data, 4 + host.length);
+					if (ws && ws.readyState === 1) {
+						if (ws.bufferedAmount > MAX_BACKLOG) { return false; }
+						ws.send(m);
+					} else {
+						out.push(m);
+						if (out.length > MAX_OUTBOX) { out.shift(); }
+					}
+					return true;
+				},
+				connected: function () { return !!ws && ws.readyState === 1; },
+				close: function () {
+					closed = true;
+					clearTimeout(timer);
+					if (ws) { try { ws.close(); } catch (e) {} }
+					ws = null; out = [];
+				}
+			};
+			function connect() {
+				if (closed) { return; }
+				var w;
+				try { w = new WebSocket(url); } catch (e) { return; }
+				ws = w;
+				w.binaryType = "arraybuffer";
+				w.onopen = function () {
+					tries = 0;
+					var q = out; out = [];
+					for (var i = 0; i < q.length; i++) { w.send(q[i]); }
+				};
+				w.onmessage = function (e) {
+					var m = e.data instanceof ArrayBuffer ? new Uint8Array(e.data) : null;
+					if (closed || !m || m.length < 4 || m[0] !== 1 || m.length < 4 + m[3]) { return; }
+					var host = String.fromCharCode.apply(null, m.subarray(4, 4 + m[3]));
+					if (self.inbox.length >= MAX_INBOX) { self.inbox.shift(); }
+					self.inbox.push({ host: host, port: m[1] << 8 | m[2], data: m.subarray(4 + m[3]) });
+					if (self.onpacket) { self.onpacket(); }
+				};
+				w.onclose = function () {
+					if (closed || ws !== w) { return; }
+					ws = null;
+					timer = setTimeout(connect, Math.min(15000, 500 * Math.pow(2, tries++)));
+				};
+			}
+			connect();
+			return self;
+		}
+		globalThis.WebcraftUdp = Object.freeze({ available: function () { return !!relay(); }, open: open });
+	})();
+
 	// Relayless Direct TCP bridge for Chrome Isolated Web Apps (Direct Sockets API: TCPSocket).
 	(function installDirectTcp() {
 		if (globalThis.__minecraftDirectTcp) { return; }

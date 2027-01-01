@@ -1031,3 +1031,390 @@ root.WebcraftOpenAL = {
 	}
 };
 })(globalThis);
+
+// Voice chat audio. A mod that opens its own OpenAL device (not the game's) gets one of these: sources that
+// play queued PCM buffers, positioned against a listener of their own, and capture devices fed by the
+// microphone. The game's device above knows neither, because the port plays its sounds through WebAudio.
+(function (root) {
+"use strict";
+const A = {NONE: 0, INVALID_NAME: 0xa001, INVALID_ENUM: 0xa002, INVALID_VALUE: 0xa003, INVALID_OPERATION: 0xa004,
+	RELATIVE: 0x202, POSITION: 0x1004, VELOCITY: 0x1006, GAIN: 0x100a, PITCH: 0x1003, DIRECTION: 0x1005, LOOPING: 0x1007,
+	BUFFER: 0x1009, STATE: 0x1010, INITIAL: 0x1011, PLAYING: 0x1012, PAUSED: 0x1013, STOPPED: 0x1014, ORIENTATION: 0x100f,
+	QUEUED: 0x1015, PROCESSED: 0x1016, MIN_GAIN: 0x100d, MAX_GAIN: 0x100e, REF: 0x1020, ROLLOFF: 0x1021, MAXDIST: 0x1023,
+	SEC: 0x1024, SAMPLE: 0x1025, BYTE: 0x1026, TYPE: 0x1027, MODEL: 0xd000, GAIN_LIMIT: 0x200e};
+// format -> [channels, sample type]
+const FORMATS = {0x1100: [1, "u8"], 0x1101: [1, "s16"], 0x1102: [2, "u8"], 0x1103: [2, "s16"], 0x10010: [1, "f32"], 0x10011: [2, "f32"]};
+const LEAD = 0.02; // seconds between alSourcePlay and the first sample, so the start does not click
+let nextId = 0x40000000, nextHandle = 0x7c000001;
+const devices = new Set(), contexts = new Map(), captures = new Map();
+let ownCtx = null, labels = [], micState = "idle", alcError = 0;
+
+function audio() {
+	const shared = root.WebcraftOpenAL && root.WebcraftOpenAL.context;
+	if (shared && shared.state !== "closed") return shared;
+	const C = root.AudioContext || root.webkitAudioContext;
+	if (!ownCtx && C) {
+		ownCtx = new C();
+		const wake = () => { if (ownCtx.state === "suspended") ownCtx.resume().catch(() => {}); };
+		for (const e of ["pointerdown", "keydown"]) root.addEventListener && root.addEventListener(e, wake, true);
+	}
+	return ownCtx;
+}
+
+/** The gain OpenAL gives a source at this distance (specification 1.1, section 3.4). */
+function attenuation(model, d, ref, max, roll) {
+	if (model === 0xd002 || model === 0xd004 || model === 0xd006) d = Math.min(Math.max(d, ref), Math.max(ref, max));
+	switch (model) {
+		case 0xd001: case 0xd002: { const q = ref + roll * (d - ref); return ref > 0 && q > 0 ? ref / q : 1; }
+		case 0xd003: case 0xd004: return max === ref ? 1 : Math.min(1, Math.max(0, 1 - roll * (Math.min(d, max) - ref) / (max - ref)));
+		case 0xd005: case 0xd006: return ref > 0 && d > 0 ? Math.pow(d / ref, -roll) : 1;
+		default: return 1;
+	}
+}
+
+function createContext() {
+	const buffers = new Map(), sources = new Map();
+	const listener = {pos: [0, 0, 0], at: [0, 0, -1], up: [0, 1, 0], gain: 1};
+	let error = 0, model = 0xd002;
+	const fail = (e) => { if (!error) error = e; return 0; };
+	const now = () => { const c = audio(); return c ? c.currentTime : 0; };
+	const src = (id) => sources.get(id) || (fail(A.INVALID_NAME), null);
+
+	/** Applies volume and direction, smoothly unless the source is new. */
+	function place(s, atOnce) {
+		if (!s.out) return;
+		let g = s.gain, pan = 0;
+		const p = s.pos, l = s.relative ? [0, 0, 0] : listener.pos;
+		const v = [p[0] - l[0], p[1] - l[1], p[2] - l[2]], d = Math.hypot(v[0], v[1], v[2]);
+		g *= attenuation(model, d, s.ref, s.max, s.roll);
+		g = Math.min(s.maxGain, Math.max(s.minGain, g)) * listener.gain;
+		if (d > 1e-4) {
+			const f = s.relative ? [0, 0, -1] : listener.at, u = s.relative ? [0, 1, 0] : listener.up;
+			const r = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]], n = Math.hypot(r[0], r[1], r[2]);
+			if (n > 1e-6) pan = (v[0] * r[0] + v[1] * r[1] + v[2] * r[2]) / (n * d);
+		}
+		const t = now();
+		if (atOnce) { s.out.gain.value = g; if (s.pan) s.pan.pan.value = Math.max(-1, Math.min(1, pan)) * 0.8; return; }
+		s.out.gain.setTargetAtTime(g, t, 0.01);
+		if (s.pan) s.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)) * 0.8, t, 0.01);
+	}
+	function graph(s) {
+		const c = audio();
+		if (s.out || !c) return c;
+		s.out = c.createGain();
+		if (c.createStereoPanner) { s.pan = c.createStereoPanner(); s.out.connect(s.pan); s.pan.connect(c.destination); }
+		else s.out.connect(c.destination);
+		place(s, true);
+		return c;
+	}
+	const length = (e) => e.buf.frames / e.buf.rate / s1(e.pitch);
+	const s1 = (x) => (x > 0 ? x : 1);
+	function start(s, e, c) {
+		const b = e.buf;
+		e.pitch = s.pitch;
+		const skip = e.skip / b.rate;
+		e.at = Math.max(s.head, c.currentTime + (s.head ? 0.003 : LEAD));
+		e.end = e.at + Math.max(0, (b.frames - e.skip) / b.rate / s1(s.pitch));
+		s.head = e.end;
+		if (!b.frames || !b.pcm) return;
+		if (!b.node) {
+			b.node = c.createBuffer(b.pcm.length, b.frames, b.rate);
+			b.pcm.forEach((ch, i) => b.node.copyToChannel(ch, i));
+		}
+		e.node = c.createBufferSource();
+		e.node.buffer = b.node;
+		e.node.playbackRate.value = s1(s.pitch);
+		e.node.connect(s.out);
+		e.node.start(e.at, skip);
+	}
+	/** Moves buffers that have played to "processed"; a source with none left has stopped. */
+	function update(s) {
+		if (s.state !== A.PLAYING) return;
+		const t = now();
+		while (s.done < s.queue.length && s.queue[s.done].end <= t) s.done++;
+		if (s.done === s.queue.length) { s.state = A.STOPPED; s.head = 0; }
+	}
+	function silence(s) {
+		for (const e of s.queue) if (e.node) { try { e.node.stop(); } catch (x) {} e.node.disconnect(); e.node = null; }
+		s.head = 0;
+	}
+	/** Frames from the first queued buffer to what is heard now. */
+	function offset(s) {
+		update(s);
+		if (s.state !== A.PLAYING && s.state !== A.PAUSED) return 0;
+		let n = 0;
+		for (let i = 0; i < s.queue.length; i++) {
+			const e = s.queue[i];
+			if (i < s.done) { n += e.buf.frames; continue; }
+			if (s.state === A.PAUSED) return n + e.skip;
+			return n + Math.min(e.buf.frames, e.skip + Math.max(0, Math.floor((now() - e.at) * e.buf.rate * s1(e.pitch))));
+		}
+		return n;
+	}
+	function seek(s, frames) {
+		const was = s.state;
+		silence(s);
+		s.done = 0;
+		for (const e of s.queue) {
+			e.skip = 0;
+			if (s.done === s.queue.indexOf(e) && frames >= e.buf.frames) { frames -= e.buf.frames; s.done++; e.end = 0; }
+			else if (frames > 0) { e.skip = Math.min(frames, e.buf.frames); frames = 0; }
+		}
+		if (was === A.PLAYING) { s.state = A.PAUSED; play(s, true); }
+	}
+	function play(s, resume) {
+		update(s);
+		const c = graph(s);
+		if (s.state === A.PLAYING && !resume) seek(s, 0);
+		if (s.state !== A.PAUSED) { s.done = 0; for (const e of s.queue) e.skip = 0; }
+		silence(s);
+		s.state = A.PLAYING;
+		if (c) for (let i = s.done; i < s.queue.length; i++) start(s, s.queue[i], c);
+		update(s);
+	}
+	function halt(s, state) {
+		if (state === A.PAUSED) {
+			update(s);
+			if (s.state !== A.PLAYING) return;
+			const e = s.queue[s.done], at = e ? Math.max(0, Math.floor((now() - e.at) * e.buf.rate * s1(e.pitch))) : 0;
+			if (e) e.skip = Math.min(e.buf.frames, e.skip + at);
+		}
+		silence(s);
+		if (state === A.STOPPED) { if (s.state === A.INITIAL) return; s.done = s.queue.length; }
+		s.state = state;
+	}
+	return {
+		error() { const e = error; error = 0; return e; },
+		genBuffer() { const id = nextId++; buffers.set(id, {id, frames: 0, rate: 48000, pcm: null, node: null, used: 0}); return id; },
+		deleteBuffers(ids) {
+			for (const id of ids) { const b = buffers.get(id); if (id && !b) return fail(A.INVALID_NAME); if (b && b.used) return fail(A.INVALID_OPERATION); }
+			for (const id of ids) buffers.delete(id);
+		},
+		isBuffer: (id) => id === 0 || buffers.has(id),
+		/** data: Int16Array, Uint8Array or Float32Array, interleaved. */
+		bufferData(id, format, data, rate) {
+			const b = buffers.get(id), f = FORMATS[format];
+			if (!b) return fail(A.INVALID_NAME);
+			if (!f) return fail(A.INVALID_ENUM);
+			if (b.used) return fail(A.INVALID_OPERATION);
+			if (!(rate >= 3000 && rate <= 384000)) return fail(A.INVALID_VALUE);
+			const ch = f[0], n = Math.floor(data.length / ch), scale = f[1] === "s16" ? 1 / 32768 : f[1] === "u8" ? 1 / 128 : 1, zero = f[1] === "u8" ? 128 : 0;
+			b.pcm = [];
+			for (let c = 0; c < ch; c++) {
+				const o = new Float32Array(n);
+				for (let i = 0, j = c; i < n; i++, j += ch) o[i] = (data[j] - zero) * scale;
+				b.pcm.push(o);
+			}
+			b.frames = n; b.rate = rate; b.node = null;
+		},
+		bufferType: (format) => (FORMATS[format] || [0, ""])[1],
+		genSource() {
+			if (sources.size >= 256) return fail(A.INVALID_VALUE);
+			const id = nextId++;
+			sources.set(id, {id, state: A.INITIAL, queue: [], done: 0, head: 0, gain: 1, minGain: 0, maxGain: 1, pitch: 1, looping: 0, relative: 0,
+				pos: [0, 0, 0], ref: 1, max: 3.4028235e38, roll: 1, out: null, pan: null, fixed: 0});
+			return id;
+		},
+		deleteSources(ids) {
+			for (const id of ids) if (!sources.has(id)) return fail(A.INVALID_NAME);
+			for (const id of ids) {
+				const s = sources.get(id);
+				silence(s);
+				for (const e of s.queue) e.buf.used--;
+				if (s.out) s.out.disconnect();
+				if (s.pan) s.pan.disconnect();
+				sources.delete(id);
+			}
+		},
+		isSource: (id) => sources.has(id),
+		queue(id, ids) {
+			const s = src(id);
+			if (!s) return;
+			for (const b of ids) if (!buffers.has(b)) return fail(A.INVALID_NAME);
+			if (s.fixed) return fail(A.INVALID_OPERATION);
+			update(s);
+			const c = s.state === A.PLAYING ? graph(s) : null;
+			for (const b of ids) {
+				const e = {buf: buffers.get(b), at: 0, end: 0, skip: 0, pitch: 1, node: null};
+				e.buf.used++;
+				s.queue.push(e);
+				if (c) start(s, e, c);
+			}
+		},
+		unqueue(id, count) {
+			const s = src(id);
+			if (!s) return [];
+			update(s);
+			const ready = s.state === A.INITIAL ? 0 : s.state === A.STOPPED ? s.queue.length : s.done;
+			if (count > ready) { fail(A.INVALID_VALUE); return []; }
+			s.done = Math.max(0, s.done - count);
+			return s.queue.splice(0, count).map((e) => { e.buf.used--; return e.buf.id; });
+		},
+		play(id) { const s = src(id); if (s) play(s, false); },
+		pause(id) { const s = src(id); if (s) halt(s, A.PAUSED); },
+		stop(id) { const s = src(id); if (s) halt(s, A.STOPPED); },
+		rewind(id) { const s = src(id); if (s) { silence(s); s.done = 0; s.state = A.INITIAL; } },
+		set(id, p, v) {
+			const s = src(id);
+			if (!s) return;
+			if (v.some((x) => !Number.isFinite(x))) return fail(A.INVALID_VALUE);
+			switch (p) {
+				case A.GAIN: if (v[0] < 0) return fail(A.INVALID_VALUE); s.gain = v[0]; break;
+				case A.MIN_GAIN: s.minGain = v[0]; break;
+				case A.MAX_GAIN: s.maxGain = v[0]; break;
+				case A.PITCH: if (!(v[0] > 0)) return fail(A.INVALID_VALUE); s.pitch = v[0]; break;
+				case A.LOOPING: s.looping = v[0] ? 1 : 0; break;
+				case A.RELATIVE: s.relative = v[0] ? 1 : 0; break;
+				case A.POSITION: if (v.length < 3) return fail(A.INVALID_ENUM); s.pos = v.slice(0, 3); break;
+				case A.REF: s.ref = v[0]; break;
+				case A.MAXDIST: s.max = v[0]; break;
+				case A.ROLLOFF: s.roll = v[0]; break;
+				case A.DIRECTION: case A.VELOCITY: case 0x1001: case 0x1002: case 0x1022: break;
+				case A.SAMPLE: seek(s, v[0] | 0); return;
+				case A.SEC: seek(s, Math.floor(v[0] * (s.queue.length ? s.queue[0].buf.rate : 48000))); return;
+				case A.BUFFER: {
+					if (s.state === A.PLAYING || s.state === A.PAUSED) return fail(A.INVALID_OPERATION);
+					if (v[0] && !buffers.has(v[0])) return fail(A.INVALID_VALUE);
+					for (const e of s.queue) e.buf.used--;
+					s.queue = []; s.done = 0; s.fixed = 0;
+					if (v[0]) { const b = buffers.get(v[0]); b.used++; s.fixed = v[0]; s.queue.push({buf: b, at: 0, end: 0, skip: 0, pitch: 1, node: null}); }
+					return;
+				}
+				default: if (p < 0x20005 || p > 0x2000c) return fail(A.INVALID_ENUM); // the filters of EFX do nothing here
+			}
+			place(s);
+		},
+		read(id, p) {
+			const s = src(id);
+			if (!s) return [0];
+			update(s);
+			switch (p) {
+				case A.STATE: return [s.state];
+				case A.QUEUED: return [s.fixed ? 1 : s.queue.length];
+				case A.PROCESSED: return [s.fixed ? 0 : s.state === A.INITIAL ? 0 : s.state === A.STOPPED ? s.queue.length : s.done];
+				case A.SAMPLE: return [offset(s)];
+				case A.SEC: return [s.queue.length ? offset(s) / s.queue[0].buf.rate : 0];
+				case A.GAIN: return [s.gain]; case A.MIN_GAIN: return [s.minGain]; case A.MAX_GAIN: return [s.maxGain];
+				case A.PITCH: return [s.pitch]; case A.LOOPING: return [s.looping]; case A.RELATIVE: return [s.relative];
+				case A.POSITION: return s.pos.slice(); case A.REF: return [s.ref]; case A.MAXDIST: return [s.max]; case A.ROLLOFF: return [s.roll];
+				case A.BUFFER: return [s.fixed || (s.queue[s.done] ? s.queue[s.done].buf.id : 0)];
+				case A.TYPE: return [s.fixed ? 0x1028 : s.queue.length ? 0x1029 : 0x1030];
+				default: fail(A.INVALID_ENUM); return [0];
+			}
+		},
+		listener(p, v) {
+			if (p === A.GAIN) listener.gain = Math.max(0, v[0]);
+			else if (p === A.POSITION) listener.pos = v.slice(0, 3);
+			else if (p === A.ORIENTATION) { listener.at = v.slice(0, 3); listener.up = v.slice(3, 6); }
+			else if (p !== A.VELOCITY) return fail(A.INVALID_ENUM);
+			for (const s of sources.values()) place(s);
+		},
+		listenerValue(p) {
+			if (p === A.GAIN) return [listener.gain];
+			if (p === A.POSITION) return listener.pos.slice();
+			if (p === A.ORIENTATION) return listener.at.concat(listener.up);
+			return [0, 0, 0];
+		},
+		distanceModel(v) { if (v !== 0 && (v < 0xd001 || v > 0xd006)) return fail(A.INVALID_ENUM); model = v; for (const s of sources.values()) place(s); },
+		number(p) { if (p === A.MODEL) return model; if (p === A.GAIN_LIMIT) return 16; if (p === 0xc003) return 343.3; if (p === 0xc000) return 1; fail(A.INVALID_ENUM); return 0; },
+		dispose() { this.deleteSources([...sources.keys()]); buffers.clear(); error = 0; }
+	};
+}
+
+// ---- microphone
+const WORKLET = "registerProcessor('webcraft-mic',class extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice());return true}})";
+function refreshLabels() {
+	const md = root.navigator && root.navigator.mediaDevices;
+	if (!md || !md.enumerateDevices) return Promise.resolve();
+	return md.enumerateDevices().then((l) => { labels = l.filter((d) => d.kind === "audioinput" && d.label && d.deviceId !== "default" && d.deviceId !== "communications"); }, () => {});
+}
+/** The browser asks the player for the microphone here. Until they allow it the device stays silent. */
+async function listen(d) {
+	const md = root.navigator && root.navigator.mediaDevices;
+	if (!md || !md.getUserMedia) { micState = "unavailable"; return; }
+	micState = "asking";
+	try {
+		const pick = labels.find((l) => l.label === d.name);
+		const stream = await md.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+			...(pick ? {deviceId: {exact: pick.deviceId}} : {})}});
+		if (d.closed) { stream.getTracks().forEach((t) => t.stop()); return; }
+		const C = root.AudioContext || root.webkitAudioContext, c = new C({sampleRate: d.rate});
+		d.stream = stream; d.ctx = c;
+		const input = c.createMediaStreamSource(stream), push = (f) => { if (d.started) d.write(f); };
+		if (c.audioWorklet) {
+			const url = URL.createObjectURL(new Blob([WORKLET], {type: "text/javascript"}));
+			try { await c.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+			d.node = new AudioWorkletNode(c, "webcraft-mic", {numberOfInputs: 1, numberOfOutputs: 0});
+			d.node.port.onmessage = (e) => push(e.data);
+		} else {
+			d.node = c.createScriptProcessor(1024, 1, 1);
+			d.node.onaudioprocess = (e) => push(e.inputBuffer.getChannelData(0).slice());
+			d.node.connect(c.destination);
+		}
+		input.connect(d.node);
+		if (c.state === "suspended") c.resume().catch(() => {});
+		micState = d.closed ? "idle" : "live";
+		if (d.closed) d.stop();
+		refreshLabels();
+	} catch (e) {
+		micState = e && e.name === "NotAllowedError" ? "denied" : "failed";
+		if (root.console) root.console.warn("[webcraft-voice] microphone " + micState + ": " + (e && e.message || e));
+	}
+}
+function openCapture(name, rate, format, size) {
+	const f = FORMATS[format];
+	if (!f || !(rate >= 8000 && rate <= 96000) || !(size > 0)) { alcError = 0xa004; return 0; }
+	const clean = String(name || "");
+	if (clean && labels.length && !labels.some((l) => l.label === clean)) { alcError = 0xa004; return 0; }
+	// Keep at least a fifth of a second: a page may not run for that long, where a PC thread always does.
+	const ring = new Float32Array(Math.max(size, Math.ceil(rate / 5))), id = nextHandle++;
+	const d = {id, name: clean, rate, channels: f[0], type: f[1], ring, at: 0, count: 0, started: false, closed: false, stream: null, ctx: null, node: null,
+		write(x) {
+			for (let i = 0; i < x.length; i++) {
+				ring[(d.at + d.count) % ring.length] = x[i];
+				if (d.count < ring.length) d.count++; else d.at = (d.at + 1) % ring.length;
+			}
+		},
+		stop() {
+			if (d.stream) d.stream.getTracks().forEach((t) => t.stop());
+			if (d.node) d.node.disconnect();
+			if (d.ctx) d.ctx.close().catch(() => {});
+			d.stream = d.ctx = d.node = null;
+		}};
+	captures.set(id, d);
+	listen(d);
+	return id;
+}
+
+root.WebcraftVoiceAudio = {
+	get micState() { return micState; },
+	attenuation, createContext, FORMATS,
+	alcError() { const e = alcError; alcError = 0; return e; },
+	openDevice() { const id = nextHandle++; devices.add(id); return id; },
+	hasDevice: (id) => devices.has(id),
+	closeDevice(id) {
+		if (![...contexts.values()].every((c) => c.device !== id)) { alcError = 0xa001; return false; }
+		return devices.delete(id);
+	},
+	newContext(device) { const id = nextHandle++; contexts.set(id, {id, device, al: createContext()}); return id; },
+	context: (id) => contexts.get(id) || null,
+	destroyContext(id) { const c = contexts.get(id); if (c) { c.al.dispose(); contexts.delete(id); } },
+	captureNames: () => { refreshLabels(); return labels.map((l) => l.label); },
+	openCapture,
+	hasCapture: (id) => captures.has(id),
+	startCapture(id) { const d = captures.get(id); if (d) { d.started = true; d.count = 0; if (d.ctx && d.ctx.state === "suspended") d.ctx.resume().catch(() => {}); } },
+	stopCapture(id) { const d = captures.get(id); if (d) d.started = false; },
+	available(id) { const d = captures.get(id); return d ? d.count : 0; },
+	/** Interleaved floats for n frames, or null when fewer were recorded. */
+	take(id, n) {
+		const d = captures.get(id);
+		if (!d || n > d.count) { alcError = d ? 0xa004 : 0xa001; return null; }
+		const o = new Float32Array(n * d.channels);
+		for (let i = 0; i < n; i++) { const v = d.ring[(d.at + i) % d.ring.length]; for (let c = 0; c < d.channels; c++) o[i * d.channels + c] = v; }
+		d.at = (d.at + n) % d.ring.length; d.count -= n;
+		return o;
+	},
+	closeCapture(id) { const d = captures.get(id); if (!d) return false; d.closed = true; d.started = false; d.stop(); captures.delete(id); micState = "idle"; return true; },
+	_feed(id, samples) { const d = captures.get(id); if (d && d.started) d.write(samples); }
+};
+})(globalThis);
