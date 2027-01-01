@@ -8234,7 +8234,8 @@ for(let i=0;i<FOREIGN_LOADER_PREFIXES.length;i++){if(n.startsWith(FOREIGN_LOADER
 return false;}
 function currentModIsFabricLike(rt){
 const mid=rt&&rt.currentModId;
-if(!mid)return false;
+// Only the start of a mod notes whose turn it is; what the linked game calls later (a button, a tick) is a Fabric mod's.
+if(!mid)return!!(rt&&rt._engine);
 const info=rt.mods&&typeof rt.mods.get==="function"?rt.mods.get(mid):null;
 const ld=info?String(info.loader||info._loader||"fabric"):"fabric";
 return ld==="fabric"||ld==="quilt";}

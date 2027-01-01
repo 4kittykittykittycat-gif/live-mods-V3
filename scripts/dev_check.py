@@ -28,7 +28,7 @@ Task = Callable[[], list[str] | None]
 
 EXCLUDED_MOD_FIXTURES = {"run_packs": "Binds an HTTP server and writes build/."}
 MOD_FIXTURES = """
-lambda_boxing
+absent_library lambda_boxing
 access_widener aes animals area_tools armor async_spin atomic_fields attachments awt_font campaign canopy check_table
 class_guard class_pack class_start compare_terrain compat_120 compatibility compiled_calls compressed_stack computer crafting
 crops crosshair_compat cursor decay display empty_lists engine_arrays engine_download engine_enum engine_init
