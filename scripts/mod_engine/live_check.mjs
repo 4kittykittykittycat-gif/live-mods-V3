@@ -749,7 +749,7 @@ try {
 		await chat("/execute if items entity @s container.* " + steps.item);
 		// During spawn the server can accept both commands while the client is
 		// still busy with the first batch of chunks. Require its actual reply.
-		const response = await replies.waitReply(/\[CHAT\] Test (passed|failed)/, worldTimeout, "inventory check", mark);
+		const response = await replies.waitReply(/\[CHAT\] (?:\[[\d:]+\] )?Test (passed|failed)/, worldTimeout, "inventory check", mark);
 		steps.received = /Test passed/.test(log[response]);
 		if (!steps.received) throw Error("Server did not find " + steps.item + " in inventory");
 		// Building a large recipe book and rendering the first chunks can occupy
