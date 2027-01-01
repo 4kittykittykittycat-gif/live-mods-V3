@@ -22300,7 +22300,7 @@ const o=_mkIa(new Uint8Array([198,18+(h>>>16&1),h>>>8&255,h&255]),s,null),ip=_fm
 if(held!==undefined&&held!==name)continue;
 _iaStandIns.set(ip,name);
 return o;}}
-throw _mEx(_uhe,s+": offline DNS disabled");};
+throw _mEx(_uhe,s+": Name or service not known");};
 const _iaOfLit=function(ip){
 if(ip==null)throw _mEx(_NPE,"ipAddressLiteral");
 const s=_js(ip),lit=_iaParseLiteral(s,false,true);
@@ -91333,6 +91333,7 @@ return cir;};
 const result=function(r,cir){return r.invokeVirtual(cir,"getReturnValueZ","()Z",_EA)?1:0;};
 const startWorker=function(r,self){
 if(r._workerServices)r._workerServices(self);
+if(r._workerStarted)r._workerStarted();
 for(const n of before){
 try{
 const cir=call(r,self,n,undefined);
@@ -91458,7 +91459,7 @@ if(config&&b[p]===0xC0&&ref&&ref.name===_MC+"server/WorldStem")return slot;}}
 return -1;};
 // A cancellation returns from main. Leave a zero below each callback's
 // operands so an early return reports cancellation instead of falling through.
-const before=[0x03],early=[0x03],late=[0x03],storage=[0x03],failure=[0x03],placed=[];
+const before=[0x03],early=[0x03],late=[0x03],storage=[0x03],failure=[0x03],finish=[0x03],placed=[];
 // In Main the saves path is already on the stack when createDefault
 // receives it. Only independent callbacks may cross to the worker. The
 // validator rejects code that reads that path or other desktop locals.
@@ -91491,7 +91492,9 @@ if(error>0)slot=error;
 const opening=phase===2&&slot<1&&beforeStorage(k,end);
 // Code at the very start of main only wants to be first.
 const head=phase===0&&k===0;
-if((phase!==1&&!head&&slot<1&&!opening&&!(phase===2&&beforeDirectory(k,end)))||!accept(k,end,slot,error>0?PACK_ERROR:SERVER_SERVICES)){
+// Ends of the launcher before there is a server (--help, no EULA, no world): the worker has none of them.
+if(phase===2&&slot<1&&b[at[end]]===0xB1&&accept(k,end,-1,"")){k=end;continue;}
+if((phase!==1&&phase!==3&&!head&&slot<1&&!opening&&!(phase===2&&beforeDirectory(k,end)))||!accept(k,end,slot,error>0?PACK_ERROR:SERVER_SERVICES)){
 hooks.left.push([key,what]);
 k=end;
 slot=-1;
@@ -91501,7 +91504,7 @@ continue;}
 // before entrypoints can register content. Unshifted callbacks at the
 // timer can freeze the registries and must still run afterwards.
 const setup=phase===1&&b[at[end]]===0xB8&&siteKeyAt(cp,b,at[end])==="M"+_MC+"server/Bootstrap.validate()V";
-const out=error>0?failure:slot>0?late:opening?storage:setup||head?before:early;
+const out=phase===3?finish:error>0?failure:slot>0?late:opening?storage:setup||head?before:early;
 // Store the method's second argument in the original local. All copied
 // instructions retain their lengths, including short branches.
 if(slot>0&&out.length===1){
@@ -91518,10 +91521,11 @@ slot=-1;
 for(;k<end;k++){
 const ref=siteKeyAt(cp,b,at[k]);
 if(ref==="M"+_MC+"server/Bootstrap.bootStrap()V")phase=1;
-if(ref==="N"+_MC+"server/dedicated/DedicatedServerSettings"&&phase===1)phase=2;}
+if(ref==="N"+_MC+"server/dedicated/DedicatedServerSettings"&&phase===1)phase=2;
+if(phase===2&&ref!==null&&ref.startsWith("M"+_MC+"server/MinecraftServer.spin("))phase=3;}
 if(phase===2&&n>=2&&siteKeyAt(cp,b,at[end-2])===factory)slot=localRef(end-1,true);
 }else throw Error("Invalid server launcher edits");}
-if(k!==at.length-1||phase!==2)throw Error("Missing server bootstrap or settings boundary");
+if(k!==at.length-1||phase<2)throw Error("Missing server bootstrap or settings boundary");
 if(!placed.length)return null;
 hooks.placed.push(...placed);
 const make=function(out,name,extra){
@@ -91530,7 +91534,7 @@ out.push(0x57,0x04,0xAC);
 return{name,descriptor:"([Ljava/lang/String;"+extra+")Z",accessFlags:ACC_STATIC|0x1000,annotations:[],
 code:{bytes:new Uint8Array(out),exceptionTable:[],maxStack:md.code.maxStack+1,maxLocals:md.code.maxLocals}};};
 return{before:make(before,"web$beforeMods",""),early:make(early,"web$bootstrap",""),late:make(late,"web$services",SERVER_SERVICES),
-storage:make(storage,"web$beforeStorage",""),access,failure:make(failure,"web$packFailure",PACK_ERROR)};}
+storage:make(storage,"web$beforeStorage",""),access,finish:make(finish,"web$started",""),failure:make(failure,"web$packFailure",PACK_ERROR)};}
 function startWorkerMods(rt,mixins,start){
 if(!mixins||!mixins.targets.has(SERVER_MAIN))return start();
 const c=rt._resolveClassNoInit(SERVER_MAIN);
@@ -91582,6 +91586,14 @@ rt._engine.replace(worker,"packLoadFailure("+PACK_ERROR+")"+PACK_ERROR,function(
 run(r,[args,error]);
 hooks.packFailures++;
 return error;});}
+if(entry.finish){
+// The launcher goes on beside the server's own thread and ends once, however many worlds follow.
+const run=rt.compileMethod(c,entry.finish),key=SERVER_MAIN+"."+entry.finish.name+entry.finish.descriptor;
+counts[key]=0;
+rt._workerStarted=function(){
+rt._workerStarted=null;
+run(rt,[args]);
+counts[key]++;};}
 if(!entry.late)return;
 const run=rt.compileMethod(c,entry.late),key=SERVER_MAIN+"."+entry.late.name+entry.late.descriptor;
 counts[key]=0;
