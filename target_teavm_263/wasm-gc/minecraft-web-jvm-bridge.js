@@ -7791,8 +7791,79 @@ function installNettyUdp(ctx){
 	reg(N + "util/concurrent/EventExecutor", {isInterface: true, interfaces: [N + "util/concurrent/EventExecutorGroup"]});
 	reg(GROUP, {isInterface: true, interfaces: [N + "util/concurrent/EventExecutorGroup"]});
 	reg(LOOP, {isInterface: true, interfaces: [GROUP, N + "util/concurrent/EventExecutor"]});
+	// What they return is Netty's own kind of future: java.util.concurrent's with listeners and a cause to ask for.
+	const SFUT = N + "util/concurrent/ScheduledFuture", LISTEN = N + "util/concurrent/GenericFutureListener", TASK = U + "Task", UNIT = "Ljava/util/concurrent/TimeUnit;", CALLS = J + "Callable";
+	reg(SFUT, {isInterface: true, interfaces: [NFUT, J + "ScheduledFuture"]});
+	const waits = fn => Object.assign(fn, {__waits: true}), call = (f, name, desc, args) => rt.invokeVirtual(f._in, name, desc, args);
+	const tell = (f, l) => {
+		// Netty logs what a listener throws and goes on.
+		try { rt.invokeInterface(l, LISTEN, "operationComplete", "(L" + NFUT + ";)V", [f]); } catch (e) { logHookErrorOnce(ctx, "Netty listener", "", e); }
+	};
+	const settle = (f, v, e) => {
+		if (f._done) return;
+		f._done = true; f._val = v === undefined ? null : v; f._err = e;
+		for (const l of f._ls.splice(0)) tell(f, l);
+	};
+	/** Waits for the end, however it comes. What the wait itself throws (a thread that steps aside, a timeout) goes on. */
+	const wait = (f, desc, args) => { if (!f._done) try { call(f, "get", desc, args); } catch (e) { if (!f._done) throw e; } };
+	const TIMED = "(J" + UNIT + ")Ljava/lang/Object;", PLAIN = "()Ljava/lang/Object;";
+	const awaiting = name => ({
+		[name + "()L" + NFUT + ";"]: waits(function () { wait(this, PLAIN, []); return this; }),
+		[name + "(J" + UNIT + ")Z"]: waits(function (n, u) {
+			try { wait(this, TIMED, [n, u]); } catch (e) { if (rt._getClassName(e) !== J + "TimeoutException") throw e; }
+			return this._done ? 1 : 0;
+		})
+	});
+	const syncing = waits(function () { wait(this, PLAIN, []); if (this._err) throw this._err; return this; });
+	reg(TASK, {interfaces: [SFUT, NFUT, J + "ScheduledFuture"], methods: {
+		...awaiting("await"), ...awaiting("awaitUninterruptibly"), sync: syncing, syncUninterruptibly: syncing,
+		["get" + PLAIN]: waits(function () { return call(this, "get", PLAIN, []); }), ["get" + TIMED]: waits(function (n, u) { return call(this, "get", TIMED, [n, u]); }),
+		isDone() { return this._done ? 1 : 0; }, isCancelled() { return this._gone ? 1 : 0; }, isCancellable() { return this._done ? 0 : 1; },
+		isSuccess() { return this._done && !this._err ? 1 : 0; }, cause() { return this._err; }, getNow() { return this._err ? null : this._val; },
+		cancel(b) {
+			if (this._done) return 0;
+			call(this, "cancel", "(Z)Z", [b]);
+			this._gone = true;
+			settle(this, null, err(J + "CancellationException", null));
+			return 1;
+		},
+		"getDelay(Ljava/util/concurrent/TimeUnit;)J"(u) { return this._in._record ? call(this, "getDelay", "(" + UNIT + ")J", [u]) : 0n; },
+		"compareTo(Ljava/lang/Object;)I"(o) { return this._in._record && o && o._in && o._in._record ? call(this, "compareTo", "(Ljava/lang/Object;)I", [o._in]) : 0; },
+		addListener(l) {
+			if (l == null) throw err("java/lang/NullPointerException", "listener");
+			if (this._done) tell(this, l); else this._ls.push(l);
+			return this;
+		},
+		removeListener(l) { const i = this._ls.indexOf(l); if (i >= 0) this._ls.splice(i, 1); return this; }
+	}});
+	const tasks = {};
+	for (const [name, task, more, netty] of [["submit", "Runnable", "", NFUT], ["submit", "Runnable", "Ljava/lang/Object;", NFUT], ["submit", "concurrent/Callable", "", NFUT], ["schedule", "Runnable", "J" + UNIT, SFUT],
+		["schedule", "concurrent/Callable", "J" + UNIT, SFUT], ["scheduleAtFixedRate", "Runnable", "JJ" + UNIT, SFUT], ["scheduleWithFixedDelay", "Runnable", "JJ" + UNIT, SFUT]]) {
+		const again = more[1] === "J", calls = task !== "Runnable", own = again ? "java/lang/Runnable" : CALLS, now = name === "submit";
+		const desc = "(L" + own + ";" + (now ? "" : more) + ")L" + J + (now ? "" : "Scheduled") + "Future;";
+		const made = function (r, ...a) {
+			if (r == null) throw err("java/lang/NullPointerException", "task");
+			const f = obj(TASK, {_in: null, _done: false, _gone: false, _val: null, _err: null, _ls: []});
+			const job = () => {
+				let v = null;
+				try { if (calls) v = rt.invokeInterface(r, CALLS, "call", PLAIN, []); else rt.invokeInterface(r, "java/lang/Runnable", "run", "()V", []); } catch (e) {
+					if (e && (e.__bgYield || e.__jvmStepLimit)) throw e;
+					const x = rt.wrapException(e);
+					settle(f, null, x);
+					throw x;
+				}
+				if (now && more) v = a[0];
+				if (!again) settle(f, v, null);
+				return v;
+			};
+			const at = again ? "run()V" : "call" + PLAIN;
+			f._in = rt.invokeSpecial(this, POOL, name, desc, [{__cls: own, __interfaces: [own], __jsCallable: job, __samMethodMap: {[at]: job, [at.slice(0, at.indexOf("("))]: job, __samArity: 0}}, ...now ? [] : a]);
+			return f;
+		};
+		for (const ret of [netty, J + (now ? "" : "Scheduled") + "Future"]) tasks[name + "(Ljava/" + (calls ? "util/" : "lang/") + task + ";" + more + ")L" + ret + ";"] = made;
+	}
 	const group = {superName: POOL, interfaces: [LOOP, GROUP, N + "util/concurrent/EventExecutor", N + "util/concurrent/EventExecutorGroup"], methods: {
-		next: self, isShuttingDown() { return this._shut ? 1 : 0; }, inEventLoop: () => 1,
+		...tasks, next: self, isShuttingDown() { return this._shut ? 1 : 0; }, inEventLoop: () => 1,
 		shutdownGracefully() {
 			for (const ch of this._chans || []) shut(ch);
 			rt.invokeVirtual(this, "shutdown", "()V", []);
@@ -7800,10 +7871,14 @@ function installNettyUdp(ctx){
 		}
 	}};
 	for (const d of ["()V", "(I)V", "(ILjava/util/concurrent/ThreadFactory;)V", "(Ljava/util/concurrent/ThreadFactory;)V", "(ILjava/util/concurrent/Executor;)V"]) group.methods["<init>" + d] = function () { this._maxWorkers = 1; this._chans = new Set(); };
+	// Loops without sockets, which mods use as a thread of their own.
+	const idle = {...group, methods: {...group.methods}}, EX = "Ljava/util/concurrent/Executor;", TF = "Ljava/util/concurrent/ThreadFactory;";
+	for (const d of [EX, "L" + GROUP + ";", "L" + GROUP + ";" + TF, "L" + GROUP + ";" + EX]) idle.methods["<init>(" + d + ")V"] = group.methods["<init>()V"];
+	for (const n of [C + "DefaultEventLoop", C + "DefaultEventLoopGroup", N + "util/concurrent/DefaultEventExecutorGroup"]) reg(n, idle);
 	reg(C + "nio/NioEventLoopGroup", group); reg(C + "epoll/EpollEventLoopGroup", {...group});
 	reg(C + "epoll/Epoll", {staticMethods: {isAvailable: () => 0, ensureAvailability() { throw err("java/lang/UnsatisfiedLinkError", "epoll"); }, unavailabilityCause: () => err("java/lang/UnsatisfiedLinkError", "epoll")}});
 	const GLOBAL = N + "util/concurrent/GlobalEventExecutor";
-	reg(GLOBAL, {superName: POOL, interfaces: group.interfaces, staticFields: {INSTANCE: obj(GLOBAL, {_maxWorkers: 1})}, fieldDescriptors: {INSTANCE: "L" + GLOBAL + ";"}, methods: {next: self, inEventLoop: () => 1}});
+	reg(GLOBAL, {superName: POOL, interfaces: group.interfaces, staticFields: {INSTANCE: obj(GLOBAL, {_maxWorkers: 1})}, fieldDescriptors: {INSTANCE: "L" + GLOBAL + ";"}, methods: {...tasks, next: self, inEventLoop: () => 1}});
 	const factory = {interfaces: [J + "ThreadFactory"], methods: {
 		"newThread(Ljava/lang/Runnable;)Ljava/lang/Thread;"(r) {
 			const t = rt.newInstance("java/lang/Thread", "(Ljava/lang/Runnable;Ljava/lang/String;)V", [r, this._name + "-" + (++this._n)]);
@@ -17185,7 +17260,8 @@ lv+"(Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V"
 lv+"(Lorg/slf4j/Marker;Ljava/lang/String;[Ljava/lang/Object;)V",
 lv+"(Lorg/slf4j/Marker;Ljava/lang/String;Ljava/lang/Throwable;)V"]);
 var enName="is"+lv.charAt(0).toUpperCase()+lv.slice(1)+"Enabled";
-addOverloads(lm,function(){return lv!=="trace";},[enName,enName+"()Z"]);})(levels[i]);}
+// The launcher's log configuration starts at INFO. Code behind this is for a developer's start and often wants more.
+addOverloads(lm,function(){return lv!=="trace"&&lv!=="debug";},[enName,enName+"()Z"]);})(levels[i]);}
 return lm;}
 _R("org/slf4j/Logger",{isInterface:true,methods:makeLoggerMethods("mod")});
 var slf4jLvlS=ctx.regEnum("org/slf4j/event/Level",["ERROR","WARN","INFO","DEBUG","TRACE"],{
