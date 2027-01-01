@@ -88807,7 +88807,12 @@ own(FLA+"FabricLoader",loaderMethods);
 own("net/fabricmc/loader/impl/FabricLoaderImpl",loaderMethods);
 own("net/fabricmc/loader/impl/entrypoint/EntrypointStorage",{...queries,
 "hasEntrypoints(Ljava/lang/String;)Z"(key){return entries(String(key)).length?1:0;}});
-own("net/fabricmc/loader/FabricLoader",loaderMethods);}
+own("net/fabricmc/loader/FabricLoader",loaderMethods);
+// LanguageAdapter.getDefault(): other languages' adapters hand it what they do not know, such as Class::staticMethod
+const makeMethods={"create(Lnet/fabricmc/loader/api/ModContainer;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;"(mod,spec,type){
+return create({spec:String(spec),modId:mod&&mod._meta?idOf(mod):"?"},type?type._internalName:null);}};
+own(FLA+"LanguageAdapter",makeMethods);
+own("net/fabricmc/loader/impl/util/DefaultLanguageAdapter",makeMethods);}
 function create(e,type){
 const adapter=String(e.adapter||"default");
 let a=e.stored&&e.stored._adapter;

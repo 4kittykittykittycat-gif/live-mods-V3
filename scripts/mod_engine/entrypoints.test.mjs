@@ -159,3 +159,23 @@ test("an unknown provider cannot append callbacks on behalf of another mod",()=>
     assert.throws(()=>l.invoke("server",common,"onInitialize"),
         e=>e.__cls===api+"LanguageAdapterException" && e.detailMessage.includes("uninstalled"));
 });
+
+test("the default adapter another language's adapter falls back to calls a static method and needs no constructor",()=>{
+    const name="fixture/FileKt",load=r.loadClass,compile=r.compileMethod;
+    let calls=0;
+    // Kotlin's file classes: static methods only, no constructor
+    r.loadClass=function(cn,...rest){
+        return cn!==name ? load.call(this,cn,...rest) :
+            {name,methods:{},parsed:{fields:[]},methodDefs:{"initialize()V":{name:"initialize",descriptor:"()V",accessFlags:0x19}}};
+    };
+    r.compileMethod=function(c,m){ return c.name===name ? ()=>{calls++;} : compile.call(this,c,m); };
+    try {
+        const adapter=r.invokeStatic(api+"LanguageAdapter","getDefault","()L"+api+"LanguageAdapter;",[]);
+        const run=spec=>r.invokeInterface(adapter,api+"LanguageAdapter","create",create.slice(6),[provider,spec,r.getClassObject(client)]);
+        const entry=run("fixture.FileKt::initialize");
+        assert.equal(calls,0);
+        r.invokeInterface(entry,client,"onInitializeClient","()V",[]);
+        assert.equal(calls,1);
+        assert.throws(()=>run("fixture.FileKt::missing"),e=>e.__cls===api+"LanguageAdapterException");
+    } finally { r.loadClass=load; r.compileMethod=compile; }
+});
