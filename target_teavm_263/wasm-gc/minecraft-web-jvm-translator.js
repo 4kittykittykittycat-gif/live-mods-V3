@@ -92280,6 +92280,7 @@ try{bridge.finalizeForgeModBatch(rt,batchInfos);}catch(x){
 const own=extractErrorCulpritModId(x)||extractProvidedByModId(x)||(rt&&rt.currentModId)||(batchInfos.length===1&&batchInfos[0]&&batchInfos[0].id)||null;
 if(own)failed(own,"Forge lifecycle init",x);
 else{say("Forge lifecycle batch failed",x);if(opts.onError)opts.onError("Mod loader","Forge lifecycle init",x);}}}}
+if(rt._serverModsStarted)rt._serverModsStarted();
 return n;}
 if(rt)rt._modFiles=files;
 return{load,plan,lacksFabric,again,failed,start,invoke,instance,mods,byId,aside,configs,problems,tweakClass,files,classOwner,records,findDirOwner,findDirOwners,get mixins(){return mixins;},get side(){return side;},looksClientOnly:isDetectedClientOnlyMod};}
@@ -92518,8 +92519,8 @@ rt._engine.answer(S,exitKey,wrapExit);}}
 return total;}
 /** In its worker the server is one that mods reach over a connection only, with no client beside it: to them it is
     a dedicated server. The game's own code keeps its own answer. */
-function serverAlone(rt){
-const yes=function(){return 1;};
+function serverAlone(rt,warn){
+const yes=function(){return rt._asIntegrated===true?0:1;};
 rt._workerIsDedicatedServer=true;
 if(typeof rt._invalidateCaches==="function")rt._invalidateCaches(false);
 rt._engine.answer(_MC+"client/web/WebWorkerServer","isDedicatedServer()Z",yes);
@@ -92532,7 +92533,33 @@ if(made===null)made=r.newInstance(PR,"(Ljava/util/Properties;)V",[r.newInstance(
 return made;};
 properties.__isCompiled=true;
 properties.__direct=properties;
-if(W&&W.methods)W.methods["getProperties()L"+PR+";"]=properties;}
+if(W&&W.methods)W.methods["getProperties()L"+PR+";"]=properties;
+rt._startListener=startListener;
+rt._serverModsStarted=function(){
+for(const[field,type,name]of[["SERVER_STARTING","ServerStarting","onServerStarting"],["SERVER_STARTED","ServerStarted","onServerStarted"]])
+try{startListeners(rt,field,type,name);}catch(x){warn("Listeners for the start of the server run as they are: "+field,x);}};}
+/** This worker tells mods it is a dedicated server, but unlike one it opens many worlds. What a mod does once in the life
+    of a dedicated server (AttributeFix) fails for the second world; there the listener runs as it does for the second
+    world of a client, whose server is not dedicated. What fails then, too, fails. */
+function startListener(rt,listener,type,name,desc){
+let ran=false;
+const call=function(server){return rt.invokeInterface(listener,type,name,desc,[server]);};
+const sm=Object.create(null);
+sm[name+desc]=sm[name]=true;
+sm.__samArity=1;
+return{__cls:type,__interfaces:[type],__samName:name,__samMethodMap:sm,__jsCallable:function(server){
+try{call(server);}catch(x){
+if(!ran||rt._asIntegrated===true||!x||x.__cls!==_JL+"IllegalStateException")throw x;
+rt._asIntegrated=true;
+try{call(server);}finally{rt._asIntegrated=false;}}
+ran=true;}};}
+function startListeners(rt,field,type,name){
+const E="net/fabricmc/fabric/api/event/lifecycle/v1/ServerLifecycleEvents";
+if(!rt._engine.hasFile(E)&&rt._resolveClassNoInit(E).isStub)return;
+const ev=rt.getStatic(E,field,"Lnet/fabricmc/fabric/api/event/Event;"),c=rt._getClassName(ev),list=rt.getField(ev,c,"handlers","[Ljava/lang/Object;");
+if(!list||list.length===0)return;
+for(let i=0;i<list.length;i++)list[i]=startListener(rt,list[i],E+"$"+type,name,"(L"+_MC+"server/MinecraftServer;)V");
+rt.invokeVirtual(ev,"update","()V",_EA);}
 /** What mods put into the start of the official server (DedicatedServer.initServer), run around the start of the
     server this port has in its worker: what stands before the world is loaded there before it, the rest after it.
     Only what takes nothing but its callback can run at another method; each on its own, so that one that needs the
@@ -94530,7 +94557,7 @@ wrapStaticCodec("net/minecraft/world/level/storage/loot/predicates/LootItemCondi
 records=loadEngineMods(rt,jars,{side,onError:parts.onError,mixinCache:parts.mixinCache});
 if(rt._modLoader&&rt._modLoader.byId.size>0)try{modJarStreams(rt);}catch(x){warn("Files in mod jars cannot be opened by the game",x);}
 if(side==="client"&&rt._modLoader&&rt._modLoader.mixins)try{keepSpritePixels(rt,rt._modLoader.mixins.targets);}catch(x){warn("The pixels of sprites are freed although a mod reads them",x);}
-try{ownLoops(rt);if(side==="server")serverAlone(rt);}catch(x){warn("The start of the game's loops is not prepared for mods",x);}
+try{ownLoops(rt);if(side==="server")serverAlone(rt,warn);}catch(x){warn("The start of the game's loops is not prepared for mods",x);}
 if(side==="server"&&rt._modLoader&&rt._modLoader.byId.size>0)try{const n=serverStart(rt,warn);if(n>0&&parts.log)parts.log("server start hooks of mods: "+n);}catch(x){warn("Hooks of mods into the start of the server are not in place",x);}
 if(side==="server"&&rt._modLoader&&rt._modLoader.byId.size>0)try{const n=serverLoopHooks(rt,warn);if(n>0&&parts.log)parts.log("server loop lifecycle hooks of mods: "+n);}catch(x){warn("Hooks of mods into the server loop lifecycle are not in place",x);}
 // Pump mod background fibers (e.g. ScheduledThreadPoolExecutor / SecondOrderDynamics) on client & server ticks.
