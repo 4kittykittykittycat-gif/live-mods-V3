@@ -56,3 +56,16 @@ for (const isStatic of [true,false]) {
         assert.deepEqual(f.calls,["head","head",f.engine,"head","head",null,"head",f.engine,"head"]);
     });
 }
+
+test("the bridge an @Overwrite brings along is no change of the engine's bridge",()=>{
+    const descriptor="()Lfixture/Base;",key="up"+descriptor;
+    const call=name=>({tag:10,owner:"fixture/Host",name,descriptor:"()Lfixture/Host;"});
+    const bridge=(at,flags=0x1041)=>({name:"up",descriptor,accessFlags:flags,
+        code:{bytes:new Uint8Array([0x2a,0xb6,0,at,0xb0]),maxLocals:1,maxStack:1,exceptionTable:[]}});
+    const plan=(to,cp,about={returns:1,maker:null})=>ctx.plan({name:"fixture/Host",cp:[null,call("up")],methods:[bridge(1)]},
+        {name:"fixture/Host",cp,methods:[to]},[key,key,null],()=>about);
+    // The constant pools differ, what is called does not.
+    assert.equal(plan(bridge(2),[null,null,call("up")]).changed.length,0);
+    assert.deepEqual([...plan(bridge(1),[null,call("down")]).changed],[key]);
+    assert.deepEqual([...plan(bridge(1,1),[null,call("up")]).changed],[key]);
+});
