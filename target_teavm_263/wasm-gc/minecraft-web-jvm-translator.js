@@ -13955,6 +13955,8 @@ if(c&&c.parsed&&_IA(c.parsed.innerClasses)){
 for(let i=0;i<c.parsed.innerClasses.length;i++){
 const ic=c.parsed.innerClasses[i];
 if(ic&&ic.inner===n&&ic.outer)return _gco(ic.outer);}}
+// A stand-in has no class file; its name tells.
+else if(c&&!c.parsed&&!this._isPrimitive&&n.charCodeAt(0)!==91&&classKindOf(c,n)===1)return _gco(n.slice(0,n.lastIndexOf("$")));
 return null;},
 "getEnclosingClass()Ljava/lang/Class;"(){
 const c=getCls(this);
@@ -28016,13 +28018,61 @@ staticMethods:{
 "getInstance(Ljava/lang/String;)Ljava/security/KeyFactory;"(alg){return{__cls:"java/security/KeyFactory",_alg:_js(alg)||"RSA"};},
 "getInstance(Ljava/lang/String;Ljava/lang/String;)Ljava/security/KeyFactory;"(alg){return{__cls:"java/security/KeyFactory",_alg:_js(alg)||"RSA"};}}});
 const _cx="javax/crypto/",_cj=function(a,b){const o=new Uint8Array(a.length+b.length);o.set(a);o.set(b,a.length);return o;};
+// RSA as the JDK has it: the whole message at doFinal, with PKCS #1 v1.5 padding unless NoPadding is asked for.
+const _rsaKey=function(key){
+const der=u8FromJava(key._encoded||_iv(key,"getEncoded","()[B",_EA)),hidden=rt.isInstanceOf(key,"java/security/PrivateKey");
+const at=function(p){
+let n=der[p+1],q=p+2;
+if(n>127){let k=n&127;n=0;while(k-->0)n=n*256+der[q++];}
+return{tag:der[p],from:q,to:q+n};};
+const number=function(t){let h="0x0";for(let i=t.from;i<t.to;i++)h+=der[i].toString(16).padStart(2,"0");return BigInt(h);};
+// X.509: {algorithm, bits{n, e}}. PKCS #8: {version, algorithm, bytes{version, n, e, d, ...}}.
+let t=at(at(at(0).from).to);
+if(hidden)t=at(t.to);
+t=at(at(t.from+(hidden?0:1)).from);
+if(hidden)t=at(t.to);
+const n=number(t),e=at(t.to);
+return{n,x:number(hidden?at(e.to):e),hidden,size:Math.ceil(n.toString(16).length/2)};};
+const _rsaFinal=function(self,src){
+if(!self._rsa)throw _mEx(_ISE,"Cipher not initialized");
+const bad=function(m){return _mEx(_cx+"BadPaddingException",m);},k=self._rsa,enc=self._mode===1,most=k.size-(enc&&self._pad?11:0);
+if(src.length)self._cb.push(Uint8Array.from(src));
+let d=_cipherAll(self);
+self._cb=[];
+if(d.length>most)throw _mEx(_cx+"IllegalBlockSizeException","Data must not be longer than "+most+" bytes");
+if(enc&&self._pad){
+const b=new Uint8Array(k.size),end=k.size-d.length-1;
+b[1]=k.hidden?1:2;
+for(let i=2;i<end;i++){b[i]=255;if(!k.hidden)do globalThis.crypto.getRandomValues(b.subarray(i,i+1));while(b[i]===0);}
+b.set(d,end+1);
+d=b;}
+let v=0n,x=k.x,r=1n;
+for(const b of d)v=v<<8n|BigInt(b);
+if(v>=k.n)throw bad("Message is larger than modulus");
+for(;x>0n;x>>=1n){if(x&1n)r=r*v%k.n;v=v*v%k.n;}
+let o=new Uint8Array(k.size);
+for(let i=k.size-1;i>=0;i--){o[i]=Number(r&255n);r>>=8n;}
+if(!enc&&self._pad){
+const end=o.indexOf(0,2);
+let fits=o[0]===0&&o[1]===(k.hidden?2:1)&&end>=10;
+for(let i=2;fits&&!k.hidden&&i<end;i++)fits=o[i]===255;
+if(!fits)throw bad("Padding error in "+(k.hidden?"decryption":"verification"));
+o=o.subarray(end+1);}
+return toJavaBytes(o);};
 const _cipherOf=function(alg){
+const rsa=/^RSA(?:\/ECB\/(PKCS1|No)Padding)?$/i.exec(_js(alg)||"");
+if(rsa)return{__cls:_cx+"Cipher",_alg:_js(alg),_cm:"RSA",_pad:!rsa[1]||rsa[1].toLowerCase()!=="no",_mode:0,_rsa:null,_cb:[],_aad:[]};
 const name=_js(alg)||"",p=name.toUpperCase().split("/"),mode=p[1]||"ECB",pad=p[2]||"PKCS5PADDING";
 if(!/^AES(_(128|192|256))?$/.test(p[0])||!/^(ECB|CBC|CTR|GCM|CFB8)$/.test(mode))throw _mEx("java/security/NoSuchAlgorithmException","Cannot find any provider supporting "+name);
 if(!/^(NOPADDING|PKCS5PADDING)$/.test(pad)||(mode==="GCM"&&pad!=="NOPADDING"&&p.length>2))throw _mEx(_cx+"NoSuchPaddingException","Padding "+p[2]+" unknown.");
 return{__cls:_cx+"Cipher",_alg:name,_cm:mode,_pad:pad==="PKCS5PADDING"&&mode!=="GCM"&&mode!=="CTR"&&mode!=="CFB8",_mode:0,_ks:null,_cb:[],_aad:[]};};
 const _cipherInit=function(self,mode,key,spec){
 if(mode!==1&&mode!==2)throw _mEx("java/lang/UnsupportedOperationException","Cipher mode "+mode);
+if(self._cm==="RSA"){
+const a=key?String(_iv(key,"getAlgorithm","()Ljava/lang/String;",_EA)):"";
+if(a!=="RSA")throw _mEx("java/security/InvalidKeyException",key?"java.security.ProviderException: Unsupported algorithm "+a:"No installed provider supports this key: (null)");
+self._rsa=_rsaKey(key);self._mode=mode;self._cb=[];
+return;}
 const kb=key?u8FromJava(key._encoded||_iv(key,"getEncoded","()[B",_EA)):null;
 if(!kb||(kb.length!==16&&kb.length!==24&&kb.length!==32))throw _mEx("java/security/InvalidKeyException","Invalid AES key length: "+(kb?kb.length:0)+" bytes");
 self._mode=mode;self._ks=aesCore.expand(kb);self._cb=[];self._aad=[];self._tag=16;
@@ -28037,6 +28087,7 @@ const _cipherReady=function(self){if(!self._ks)throw _mEx(_ISE,"Cipher not initi
 const _cipherAll=function(self){let n=0;for(const b of self._cb)n+=b.length;const o=new Uint8Array(n);n=0;for(const b of self._cb){o.set(b,n);n+=b.length;}return o;};
 // Streams without blocks answer update at once; the others keep what they get until doFinal.
 const _cipherUpdate=function(self,src){
+if(self._cm==="RSA"&&self._rsa){self._cb.push(Uint8Array.from(src));return toJavaBytes(new Uint8Array(0));}
 _cipherReady(self);
 if(self._cm==="CTR"||self._cm==="CFB8"){
 const st=self._stream||(self._stream={iv:Uint8Array.from(self._ivb),used:0});
@@ -28052,6 +28103,7 @@ return toJavaBytes(o);}
 self._cb.push(Uint8Array.from(src));
 return null;};
 const _cipherFinal=function(self,src){
+if(self._cm==="RSA")return _rsaFinal(self,src);
 _cipherReady(self);
 const dec=self._mode===2;
 if(self._cm==="CTR"||self._cm==="CFB8"){const r=_cipherUpdate(self,src);self._stream=null;return r;}
@@ -28099,9 +28151,9 @@ regNew(_cx+"Cipher",{
 staticFields:{ENCRYPT_MODE:1,DECRYPT_MODE:2,WRAP_MODE:3,UNWRAP_MODE:4,PUBLIC_KEY:1,PRIVATE_KEY:2,SECRET_KEY:3},
 methods:{
 "getAlgorithm()Ljava/lang/String;"(){return this._alg;},
-"getBlockSize()I"(){return 16;},
+"getBlockSize()I"(){return this._cm==="RSA"?0:16;},
 "getIV()[B"(){return this._ivb?toJavaBytes(this._ivb):null;},
-"getOutputSize(I)I"(n){_cipherReady(this);let t=n|0;for(const b of this._cb)t+=b.length;return this._cm==="GCM"?(this._mode===1?t+this._tag:Math.max(0,t-this._tag)):this._pad&&this._mode===1?(t|15)+1:t;},
+"getOutputSize(I)I"(n){if(this._rsa)return this._rsa.size;_cipherReady(this);let t=n|0;for(const b of this._cb)t+=b.length;return this._cm==="GCM"?(this._mode===1?t+this._tag:Math.max(0,t-this._tag)):this._pad&&this._mode===1?(t|15)+1:t;},
 "init(ILjava/security/Key;)V"(m,k){_cipherInit(this,m|0,k,null);},
 "init(ILjava/security/Key;Ljava/security/SecureRandom;)V"(m,k){_cipherInit(this,m|0,k,null);},
 "init(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V"(m,k,s){_cipherInit(this,m|0,k,s);},

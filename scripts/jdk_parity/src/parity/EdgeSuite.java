@@ -136,8 +136,14 @@ public final class EdgeSuite {
 		line("arraycopy.null", t(() -> { System.arraycopy(null, 0, to, 0, 4); return 0; }).startsWith("!NullPointer") + "," + t(() -> { System.arraycopy(from, 0, null, 0, 4); return 0; }).startsWith("!NullPointer"));
 	}
 
+	private static void nested() {
+		for (final Class<?> c : new Class<?>[] { java.text.Format.Field.class, java.text.DateFormat.Field.class, Map.Entry.class, Locale.Builder.class, String.class, int.class, Map.Entry[].class })
+			line("nested." + c.getName(), c.getDeclaringClass() + "," + c.getEnclosingClass() + "," + c.isMemberClass());
+	}
+
 	public static void run(final Consumer<String> live) {
 		out = live;
+		nested();
 		strings();
 		builders();
 		ranges();
