@@ -30368,6 +30368,74 @@ regStruct(STB+"STBRPContext",[["width","i"],["height","i"],["align","i"],["init_
 const packers=new WeakMap();
 const packer=function(c){const p=packers.get(given(c));if(p===undefined)throw _mEx(_ISE,"stbrp_init_target was not called");return p;};
 const tell=function(c,n,v){_iv(c,n,"(I)V",[v]);};
+// stb_image_resize2 with its defaults: Catmull-Rom up, Mitchell down, edges repeated, colors weighted by their alpha.
+{const alphaAt={4:3,6:3,7:0,8:0,9:1,10:0},channels=function(l){return l===1?1:l===0||l===3?3:l===2||l===9||l===10||l===15||l===16?2:4;};
+const up=function(x){x=Math.abs(x);return x<1?1-x*x*(2.5-1.5*x):x<2?2-x*(4+x*(0.5*x-2.5)):0;};
+const down=function(x){x=Math.abs(x);return x<1?(16+x*x*(21*x-36))/18:x<2?(32+x*(-60+x*(36-7*x)))/18:0;};
+/** For each place of the result the first source place and the weights from there on. */
+const spans=function(from,to){
+const k=to/from,out=[];
+for(let i=0;i<to;i++){
+const c=(i+0.5)/k,r=k>=1?2:2/k,lo=Math.ceil(c-r-0.5),hi=Math.floor(c+r-0.5),w=[];
+let sum=0;
+for(let j=lo;j<=hi;j++){const v=k>=1?up(j+0.5-c):down((j+0.5-c)*k);w.push(v);sum+=v;}
+out.push([lo,w.map(function(v){return v/sum;})]);}
+return out;};
+const toLinear=new Float64Array(256);
+for(let i=0;i<256;i++){const v=i/255;toLinear[i]=v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);}
+const fromLinear=function(v){return v<=0.0031308?v*12.92:1.055*Math.pow(v,1/2.4)-0.055;};
+const resize=function(src,w,h,stride,dst,ow,oh,ostride,layout,srgb){
+const n=channels(layout),al=alphaAt[layout]===undefined?-1:alphaAt[layout],m=al<0?n:2*n,linear=al>=0?al:layout===11||layout===12?3:layout===13||layout===14?0:layout===15?1:layout===16?0:-1;
+stride=stride||w*n;ostride=ostride||ow*n;
+const at=function(j,size){return j<0?0:j>=size?size-1:j;},xs=spans(w,ow),ys=spans(h,oh),rows=new Map();
+// One source row, as wide as the result: with an alpha channel the weighted colors first, then the plain ones.
+const row=function(y){
+let r=rows.get(y);
+if(r!==undefined)return r;
+r=new Float64Array(ow*m);
+const line=new Float64Array(w*m);
+for(let x=0;x<w;x++){
+const p=y*stride+x*n,a=al<0?1:src[p+al]/255;
+for(let c=0;c<n;c++){
+const v=srgb&&c!==linear?toLinear[src[p+c]]:src[p+c]/255;
+line[x*m+c]=al>=0&&c!==al?v*a:v;
+if(al>=0)line[x*m+n+c]=v;}}
+for(let x=0;x<ow;x++){const lo=xs[x][0],ws=xs[x][1];for(let j=0;j<ws.length;j++){const p=at(lo+j,w)*m;for(let c=0;c<m;c++)r[x*m+c]+=ws[j]*line[p+c];}}
+rows.set(y,r);
+return r;};
+const sum=new Float64Array(ow*m);
+for(let y=0;y<oh;y++){
+const lo=ys[y][0],ws=ys[y][1];
+sum.fill(0);
+for(let j=0;j<ws.length;j++){const r=row(at(lo+j,h));for(let i=0;i<r.length;i++)sum[i]+=ws[j]*r[i];}
+for(const k of rows.keys())if(k<at(lo,h))rows.delete(k);
+for(let x=0;x<ow;x++)for(let c=0;c<n;c++){
+const p=x*m;
+let v=sum[p+c];
+if(al>=0&&c!==al)v=sum[p+al]<1e-9?sum[p+n+c]:v/sum[p+al];
+if(srgb&&c!==linear)v=fromLinear(Math.max(0,v));
+dst[y*ostride+x*n+c]=Math.min(255,Math.max(0,Math.floor(v*255+0.5)));}}};
+const size=function(w,h,stride,l){const line=w*channels(l);return(stride||line)*(h-1)+line;};
+const go=function(from,w,h,s,to,ow,oh,os,l,srgb){
+const n=size(ow,oh,os,l),out=rt._buffers.bytesOf(to,to._pos,n).slice();
+resize(rt._buffers.bytesOf(from,from._pos,size(w,h,s,l)),w,h,s,out,ow,oh,os,l,srgb);
+rt._buffers.putBytes(to,to._pos,out);},good=function(w,h,ow,oh){return w>0&&h>0&&ow>0&&oh>0;};
+const sm={},BB="Ljava/nio/ByteBuffer;",view=function(a,n){return _is(MEM,"memByteBuffer","(JI)"+BB,[a,n]);};
+for(const kind of["linear","srgb"]){
+sm["nstbir_resize_uint8_"+kind+"(JIIIJIIII)J"]=function(a,w,h,s,b,ow,oh,os,l){
+if(!good(w,h,ow,oh))return 0n;
+const own=Number(b)===0,to=own?_is(MEM,"nmemAlloc","(J)J",[BigInt(size(ow,oh,os,l))]):b;
+go(view(a,size(w,h,s,l)),w,h,s,view(to,size(ow,oh,os,l)),ow,oh,os,l,kind==="srgb");
+return to;};
+sm["stbir_resize_uint8_"+kind+"("+BB+"III"+BB+"IIII)"+BB]=function(from,w,h,s,to,ow,oh,os,l){
+if(!good(w,h,ow,oh))return null;
+const n=size(ow,oh,os,l);
+if(from._limit-from._pos<size(w,h,s,l)||to!==null&&to._limit-to._pos<n)throw _mEx(_IAE,"Number of remaining elements is too small");
+if(to===null)to=_is(MEM,"memAlloc","(I)"+BB,[n]);
+go(from,w,h,s,to,ow,oh,os,l,kind==="srgb");
+return to;};}
+regNew(STB+"STBImageResize",{staticMethods:sm,staticFields:{STBIR_1CHANNEL:1,STBIR_2CHANNEL:2,STBIR_RGB:3,STBIR_BGR:0,STBIR_4CHANNEL:5,STBIR_RGBA:4,STBIR_BGRA:6,STBIR_ARGB:7,STBIR_ABGR:8,STBIR_RA:9,STBIR_AR:10,
+STBIR_RGBA_PM:11,STBIR_BGRA_PM:12,STBIR_ARGB_PM:13,STBIR_ABGR_PM:14,STBIR_RA_PM:15,STBIR_AR_PM:16}});}
 regNew(STB+"STBRectPack",{staticMethods:{
 stbrp_init_target(c,w,h,nodes){
 const n=nodes._l-nodes._p,p=T.packer(w,h,n);
@@ -48540,6 +48608,18 @@ _reg(UM,{superName:_AM,interfaces:[_MAP,_SER],methods:{
 "compute(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;"(){throw ro();},
 "merge(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;"(){throw ro();}}});
 const imList=(items)=>({__cls:_JU+"ImmutableCollections$ListN",_items:items,_unmodifiable:true});
+// Collections.emptyList() and singletonList() are not List.of(): what changes nothing in them is allowed.
+const quietList=function(name,more){
+const own={};
+for(const k in more)own[k]=own[k.slice(0,k.indexOf("("))]=more[k];
+// remove(int) and remove(Object) share a name.
+delete own.remove;
+_reg(COLS+"$"+name,{superName:_JU+"AbstractList",interfaces:NC(_JU+"ImmutableCollections$ListN").interfaces.concat(_JU+"RandomAccess"),methods:_OA({},NC(_JU+"ImmutableCollections$ListN").methods,own)});
+return(items)=>({__cls:COLS+"$"+name,_items:items,_unmodifiable:true});};
+const noAdd=function(c){if(itemsOf(req(c)).length)throw ro();return 0;},none=function(c){req(c);return 0;};
+const emptyOf=quietList("EmptyList",{"sort(Ljava/util/Comparator;)V"(){},"replaceAll(Ljava/util/function/UnaryOperator;)V"(f){req(f);},"removeIf(Ljava/util/function/Predicate;)Z":none,"clear()V"(){},
+"remove(Ljava/lang/Object;)Z"(){return 0;},"removeAll(Ljava/util/Collection;)Z":none,"retainAll(Ljava/util/Collection;)Z":none,"addAll(Ljava/util/Collection;)Z":noAdd});
+const singleOf=quietList("SingletonList",{"sort(Ljava/util/Comparator;)V"(){}});
 const isStorageList=(l)=>l&&!userOwned(l)&&_IA(l._items||l._arr);
 let shuffleRnd=null;
 const setAt=(l,i,v)=>_ii(l,_LST,"set",_DIOO,[i,v]);
@@ -48549,8 +48629,8 @@ regStatics(COLS,{
 "unmodifiableSet(Ljava/util/Set;)Ljava/util/Set;"(s){return mkUV(US,s);},
 "unmodifiableList(Ljava/util/List;)Ljava/util/List;"(l){return mkUV(UL,l);},
 "unmodifiableMap(Ljava/util/Map;)Ljava/util/Map;"(m){return mkUV(UM,m);},
-"emptyList()Ljava/util/List;"(){return imList([]);},
-"singletonList(Ljava/lang/Object;)Ljava/util/List;"(v){return imList([v]);},
+"emptyList()Ljava/util/List;"(){return emptyOf([]);},
+"singletonList(Ljava/lang/Object;)Ljava/util/List;"(v){return singleOf([v]);},
 "nCopies(ILjava/lang/Object;)Ljava/util/List;"(n,v){n|=0;if(n<0)throw _mEx(_IAE,"List length = "+n);return imList(new Array(n).fill(v));},
 "frequency(Ljava/util/Collection;Ljava/lang/Object;)I"(c,o){const a=itemsOf(c);let n=0;for(let i=0;i<a.length;i++){if(jEqN(o,a[i]))n++;}return n;},
 "swap(Ljava/util/List;II)V"(l,i,j){req(l);setAt(l,i,setAt(l,j,_ii(l,_LST,"get",_DIO,[i])));},
@@ -86453,6 +86533,8 @@ const ats=_IA(a.values.at)?a.values.at:(a.values.at?[a.values.at]:[]);
 const targetsDesktopMenu=ms.some(function(s){const st=String(s||"");return st==="init"||st.startsWith("init(")||st==="createPauseMenu"||st.startsWith("createPauseMenu(")||st==="createNormalMenuOptions"||st.startsWith("createNormalMenuOptions(");});
 const targetsRemovedRealms=ats.some(function(at){const tg=String(at&&at.values&&at.values.target||"");return tg.indexOf("RealmsNotificationsScreen")>=0||tg.indexOf("RealmsMainScreen")>=0;});
 if(targetsRemovedRealms&&(tn.indexOf("org/spongepowered/asm/mixin/injection/Inject")>=0||tn.indexOf("org/spongepowered/asm/mixin/injection/ModifyArg")>=0||tn.indexOf("org/spongepowered/asm/mixin/injection/Redirect")>=0))return true;
+// The title screen here has no row of icon buttons for a mod's own to join; its settings stay in the mod list.
+if(targetsDesktopMenu&&ats.some(function(at){return String(at&&at.values&&at.values.target||"").indexOf("SpriteIconButton;setPosition(")>=0;}))return true;
 if(tn.indexOf("org/spongepowered/asm/mixin/injection/Redirect")>=0&&ms.some(function(s){const st=String(s||"");return st==="createPauseMenu"||st.startsWith("createPauseMenu(")||st==="createNormalMenuOptions"||st.startsWith("createNormalMenuOptions(");}))return true;
 if(tn.indexOf("org/spongepowered/asm/mixin/injection/Inject")>=0&&targetsDesktopMenu){
 if(String(md.descriptor||"").indexOf("net/minecraft/client/gui/layouts/LinearLayout;")>=0)return true;
