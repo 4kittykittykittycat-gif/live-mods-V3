@@ -30157,10 +30157,267 @@ regNew("org/lwjgl/system/MathUtil",{
 staticMethods:withBare({
 "mathHasZeroByte(I)Z"(v){const u=v>>>0;return(((u-0x01010101)&(~u)&0x80808080)!==0)?1:0;},
 "mathHasZeroByte(J)Z"(v){const u=BigInt.asUintN(64,v);return(((u-0x0101010101010101n)&(~u)&0x8080808080808080n)!==0n)?1:0;},
+"mathIsPoT(I)Z"(v){return v!==0&&(v&(v-1))===0?1:0;},
+"mathRoundPoT(I)I"(v){return 1<<32-Math.clz32(v-1|0);},
+"mathHasZeroShort(I)Z"(v){const u=v>>>0;return((u-0x00010001)&~u&0x80008000)!==0?1:0;},
+"mathHasZeroShort(J)Z"(v){const u=BigInt.asUintN(64,v);return((u-0x0001000100010001n)&~u&0x8000800080008000n)!==0n?1:0;},
 "mathMultiplyHighU64(JJ)J"(x,y){return _I64((BigInt.asUintN(64,x)*BigInt.asUintN(64,y))>>64n);},
 "mathMultiplyHighS64(JJ)J"(x,y){return _I64((_I64(x)*_I64(y))>>64n);},
 "mathDivideUnsigned(JJ)J"(a,b){const bd=BigInt.asUintN(64,b);if(bd===0n)throw _mEx(_JL+"ArithmeticException","/ by zero");return _I64(BigInt.asUintN(64,a)/bd);},
 "mathRemainderUnsigned(JJ)J"(a,b){const bd=BigInt.asUintN(64,b);if(bd===0n)throw _mEx(_JL+"ArithmeticException","/ by zero");return _I64(BigInt.asUintN(64,a)%bd);}})});
+/*icu-few-v1*/
+// The few of ICU's formatters mods call, over the browser's own ICU: Intl has the same locale data.
+{const icu="com/ibm/icu/text/",LOC="Ljava/util/Locale;";
+const tag=l=>{const t=_js(_iv(l||_is(_JU+"Locale","getDefault","()"+LOC,_EA),"toLanguageTag","()"+_LS,_EA));try{return Intl.getCanonicalLocales(t)[0]||"en-US";}catch(_e){return"en-US";}};
+const NF=icu+"NumberFormat",nfMake=l=>({__cls:NF,_loc:tag(l),_min:0,_max:3,_group:true});
+const nfText=(o,v)=>{
+if(typeof v==="number"&&!Number.isFinite(v))return Number.isNaN(v)?"NaN":v<0?"-\u221e":"\u221e";
+return new Intl.NumberFormat(o._loc,{minimumFractionDigits:o._min,maximumFractionDigits:o._max,useGrouping:o._group,roundingMode:"halfEven"}).format(v);};
+const here=function(){return nfMake(null);};
+regNew(NF,{superName:"java/text/Format",methods:{
+"setMaximumFractionDigits(I)V"(n){this._max=Math.max(0,n);this._min=Math.min(this._min,this._max);},
+"setMinimumFractionDigits(I)V"(n){this._min=Math.max(0,n);this._max=Math.max(this._min,this._max);},
+"getMaximumFractionDigits()I"(){return this._max;},"getMinimumFractionDigits()I"(){return this._min;},
+"setGroupingUsed(Z)V"(v){this._group=!!v;},"isGroupingUsed()Z"(){return this._group?1:0;},
+["format(D)"+_LS](v){return nfText(this,v);},["format(J)"+_LS](v){return nfText(this,v);}},
+staticMethods:{["getInstance()L"+NF+";"]:here,["getNumberInstance()L"+NF+";"]:here,["getInstance("+LOC+")L"+NF+";"]:nfMake,["getNumberInstance("+LOC+")L"+NF+";"]:nfMake}});
+const CO=icu+"Collator",RCO=icu+"RuleBasedCollator",coMake=l=>({__cls:RCO,_loc:tag(l),_str:2,_num:false});
+const coCmp=(o,a,b)=>{
+if(!o._f)o._f=new Intl.Collator(o._loc,{numeric:o._num,sensitivity:["base","accent","variant"][Math.min(2,o._str)]});
+return Math.sign(o._f.compare(a,b));};
+regNew(CO,{interfaces:[_JU+"Comparator",_JL+"Cloneable"],staticFields:{PRIMARY:0,SECONDARY:1,TERTIARY:2,QUATERNARY:3,IDENTICAL:15},methods:{
+"setStrength(I)V"(n){if(![0,1,2,3,15].includes(n))throw _mEx(_IAE,"Incorrect comparison level.");this._str=n;this._f=null;},"getStrength()I"(){return this._str;},
+["compare("+_LS+_LS+")I"](a,b){return coCmp(this,_js(a),_js(b));},["compare("+_LO+_LO+")I"](a,b){return coCmp(this,_jts(a,_LO),_jts(b,_LO));},
+["equals("+_LS+_LS+")Z"](a,b){return coCmp(this,_js(a),_js(b))===0?1:0;}},
+staticMethods:{["getInstance()L"+CO+";"](){return coMake(null);},["getInstance("+LOC+")L"+CO+";"]:coMake}});
+regNew(RCO,{superName:CO,methods:{"setNumericCollation(Z)V"(v){this._num=!!v;this._f=null;},"getNumericCollation()Z"(){return this._num?1:0;}}});
+const DG=icu+"DateTimePatternGenerator",dgMake=l=>({__cls:DG,_loc:tag(l)});
+// "j" is the hour as the locale writes it, the one skeleton that says 12 or 24 hours. Words some put behind it are left out.
+const hour=(l,wide)=>{
+const c=new Intl.DateTimeFormat(l,{hour:"numeric"}).resolvedOptions().hourCycle,k={h23:"H",h12:"h",h24:"k",h11:"K"}[c]||"H",n=wide||k==="H"&&/^\d\d/.test(new Intl.DateTimeFormat(l,{hour:"numeric"}).format(new Date(2020,0,1,1)))?k+k:k;
+return k==="h"||k==="K"?n+"\u202fa":n;};
+regNew(DG,{methods:{["getBestPattern("+_LS+")"+_LS](s){
+const k=_js(s);
+if(k!=="j"&&k!=="jj")throw _mEx(_UOE,"No date patterns in the browser for "+k);
+return hour(this._loc,k==="jj");}},
+staticMethods:{["getInstance()L"+DG+";"](){return dgMake(null);},["getInstance("+LOC+")L"+DG+";"]:dgMake}});
+const IB="com/ibm/icu/math/BigDecimal",JB="java/math/BigDecimal",ibOf=b=>({__cls:IB,_b:b}),ROUNDS=["UP","DOWN","CEILING","FLOOR","HALF_UP","HALF_DOWN","HALF_EVEN","UNNECESSARY"],ibF={};
+ROUNDS.forEach((n,i)=>ibF["ROUND_"+n]=i);
+const ibM={
+["<init>("+_LS+")V"](t){this._b=rt.newInstance(JB,"("+_LS+")V",[t]);},"<init>(D)V"(v){this._b=rt.newInstance(JB,"(D)V",[v]);},"<init>(I)V"(v){this._b=rt.newInstance(JB,"(I)V",[v]);},"<init>(J)V"(v){this._b=rt.newInstance(JB,"(J)V",[v]);},["<init>(L"+JB+";)V"](v){this._b=v;},
+["setScale(II)L"+IB+";"](n,r){
+if(r<0||r>7)throw _mEx(_IAE,"Bad round value "+r);
+return ibOf(_iv(this._b,"setScale","(ILjava/math/RoundingMode;)L"+JB+";",[n,rt.getStatic("java/math/RoundingMode",ROUNDS[r],"Ljava/math/RoundingMode;")]));},
+["setScale(I)L"+IB+";"](n){return ibM["setScale(II)L"+IB+";"].call(this,n,7);},
+["toBigDecimal()L"+JB+";"](){return this._b;},
+["compareTo(L"+IB+";)I"](o){return _iv(this._b,"compareTo","(L"+JB+";)I",[o._b]);},
+["equals"+_DOZ](o){return o&&o.__cls===IB&&_iv(this._b,"equals",_DOZ,[o._b])?1:0;}};
+for(const[n,d]of[["floatValue","()F"],["doubleValue","()D"],["intValue","()I"],["longValue","()J"],["scale","()I"],["signum","()I"],["hashCode","()I"],["toString","()"+_LS]])ibM[n+d]=function(){return _iv(this._b,n,d,_EA);};
+for(const n of["add","subtract","multiply"])ibM[n+"(L"+IB+";)L"+IB+";"]=function(o){return ibOf(_iv(this._b,n,"(L"+JB+";)L"+JB+";",[o._b]));};
+regNew(IB,{superName:_JL+"Number",interfaces:[_CMP,_SER],staticFields:ibF,methods:ibM});
+/** A message pattern as ICU reads it: text, {0}, {name}, number, plural, selectordinal, select and choice. An apostrophe
+    quotes only in front of a brace (or of # and | where these mean something); two are one. */
+const mfParse=(p,at,deep,mark)=>{
+const out=[];let t="",i=at;
+const text=()=>{if(t)out.push(t);t="";};
+for(;i<p.length;i++){
+const c=p[i];
+if(c==="'"){
+if(p[i+1]==="'"){t+="'";i++;continue;}
+if(i+1<p.length&&("{}"+mark).includes(p[i+1])){
+for(i++;i<p.length;i++){if(p[i]!=="'"){t+=p[i];continue;}if(p[i+1]==="'"){t+="'";i++;continue;}break;}
+continue;}
+t+=c;
+}else if(c==="{"){text();const r=mfArg(p,i+1);out.push(r.part);i=r.end;}
+else if(c==="}"&&deep)break;
+else if(c==="|"&&mark==="|")break;
+else if(c==="#"&&mark==="#"){text();out.push({hash:true});}
+else t+=c;}
+text();
+return{parts:out,end:i};};
+const bad=m=>_mEx(_IAE,m);
+const mfArg=(p,at)=>{
+const end=p.slice(at).search(/[,}]/);
+if(end<0)throw bad("Unmatched '{' braces in message \""+p+"\"");
+const name=p.slice(at,at+end).trim();
+let i=at+end;
+if(!/^[^\s{}',#|]+$/.test(name))throw bad("Bad argument syntax: [at pattern index "+at+"] \""+p.slice(at,at+20)+"\"");
+if(p[i]==="}")return{part:{name,src:p.slice(at-1,i+1)},end:i};
+const m=/^\s*([A-Za-z]+)\s*/.exec(p.slice(i+1));
+if(!m)throw bad("Bad argument syntax: [at pattern index "+at+"] \""+p.slice(at,at+20)+"\"");
+const type=m[1].toLowerCase(),part={name,type,style:"",cases:[],offset:0};
+i+=1+m[0].length;
+if(type==="choice"){
+i++;
+for(;;){
+const q=/^\s*(-?\u221e|[-+]?[\d.]+(?:[eE][-+]?\d+)?)\s*([#<\u2264])/.exec(p.slice(i));
+if(!q)throw bad("Bad choice pattern syntax: [at pattern index "+i+"]");
+const r=mfParse(p,i+q[0].length,true,"|");
+part.cases.push({from:q[1].endsWith("\u221e")?(q[1][0]==="-"?-Infinity:Infinity):Number(q[1]),open:q[2]==="<",parts:r.parts});
+i=r.end;
+if(p[i]==="|"){i++;continue;}
+break;}
+}else if(type==="plural"||type==="select"||type==="selectordinal"){
+i++;
+const off=/^\s*offset:\s*(\d+)/.exec(p.slice(i));
+if(off&&type!=="select"){part.offset=Number(off[1]);i+=off[0].length;}
+for(let q;(q=/^\s*([^\s{}]+)\s*\{/.exec(p.slice(i)));){const r=mfParse(p,i+q[0].length,true,type==="select"?"":"#");if(p[r.end]!=="}")throw bad("Unmatched '{' braces in message \""+p+"\"");part.cases.push({key:q[1],parts:r.parts});i=r.end+1;}
+if(!part.cases.some(c=>c.key==="other"))throw bad("Missing 'other' keyword in plural/select pattern in \""+p+"\"");
+i+=/^\s*/.exec(p.slice(i))[0].length;
+}else if(p[i]===","){let d=0,from=i+1;for(i++;i<p.length&&(d||p[i]!=="}");i++)d+=p[i]==="{"?1:p[i]==="}"?-1:0;part.style=p.slice(from,i).trim();}
+if(p[i]!=="}")throw bad("Unmatched '{' braces in message \""+p+"\"");
+return{part,end:i};};
+const isNum=v=>typeof v==="number"||typeof v==="bigint"||v!=null&&v.__cls&&_iio(v,_JL+"Number");
+const numOf=v=>typeof v==="number"||typeof v==="bigint"?v:/^java\/lang\/(Long|Integer|Short|Byte)$/.test(v.__cls)?_iv(v,"longValue","()J",_EA):_iv(v,"doubleValue","()D",_EA);
+const mfRun=(parts,arg,loc,hash)=>{
+let out="";
+const num=(v,o)=>nfText({_loc:loc,_min:0,_max:3,_group:true,...o},v);
+for(const p of parts){
+if(typeof p==="string"){out+=p;continue;}
+if(p.hash){out+=num(hash);continue;}
+const a=arg(p.name);
+if(a===undefined){out+="{"+p.name+"}";continue;}
+if(a===null){out+="null";continue;}
+if(!p.type){out+=isNum(a)?num(numOf(a)):_jts(a,_LO);continue;}
+if(p.type==="select"){const k=_jts(a,_LO);out+=mfRun((p.cases.find(c=>c.key===k)||p.cases.find(c=>c.key==="other")).parts,arg,loc,hash);continue;}
+if(p.type==="number"||p.type==="choice"||p.type.startsWith("plural")||p.type==="selectordinal"){
+if(!isNum(a))throw bad("'"+_jts(a,_LO)+"' is not a Number");
+const v=numOf(a),n=Number(v);
+if(p.type==="choice"){let c=p.cases[0];for(const o of p.cases)if(o.open?n>o.from:n>=o.from)c=o;else break;out+=mfRun(c.parts,arg,loc,hash);}
+else if(p.type==="number"){
+if(!p.style)out+=num(v);else if(p.style==="integer")out+=num(v,{_max:0});else if(p.style==="percent")out+=num(n*100,{_max:0})+"%";
+else out+=_js(_iv(rt.newInstance("java/text/DecimalFormat","("+_LS+")V",[p.style]),"format","(D)"+_LS,[n]));}
+else{const r=n-p.offset,rule=new Intl.PluralRules(loc,{type:p.type==="plural"?"cardinal":"ordinal"}).select(r);
+out+=mfRun((p.cases.find(c=>c.key[0]==="="&&Number(c.key.slice(1))===n)||p.cases.find(c=>c.key===rule)||p.cases.find(c=>c.key==="other")).parts,arg,loc,r);}
+continue;}
+throw _mEx(_UOE,"No "+p.type+" formats in the browser's messages");}
+return out;};
+regNew(icu+"MessageFormat",{superName:"java/text/Format",staticMethods:{
+["format("+_LS+"["+_LO+")"+_LS](p,args){
+const{parts}=mfParse(_js(p),0,false,"");
+return mfRun(parts,n=>/^\d+$/.test(n)&&args&&Number(n)<args.length?(args[Number(n)]===undefined?null:args[Number(n)]):undefined,tag(null),0);}}});}
+/*sdl-few-v1*/
+// What mods ask SDL about beside the window: its version, and gamepads, of which a page's SDL sees none.
+{const sdl="org/lwjgl/sdl/",num=(a,b,c)=>a*1000000+b*1000+c,ver=num(3,4,14),none=function(){return null;},p0=function(){return 0n;};
+regNew(sdl+"SDLVersion",{staticFields:{SDL_MAJOR_VERSION:3,SDL_MINOR_VERSION:4,SDL_MICRO_VERSION:14,SDL_VERSION:ver},staticMethods:withBare({
+"SDL_GetVersion()I"(){return ver;},"SDL_VERSIONNUM(III)I":num,["SDL_GetRevision()"+_LS](){return"";},
+"SDL_VERSIONNUM_MAJOR(I)I"(v){return v/1000000|0;},"SDL_VERSIONNUM_MINOR(I)I"(v){return(v/1000|0)%1000;},"SDL_VERSIONNUM_MICRO(I)I"(v){return v%1000;},
+"SDL_VERSION_ATLEAST(III)Z"(a,b,c){return ver>=num(a,b,c)?1:0;}})});
+regNew(sdl+"SDLGamepad",{staticMethods:withBare({
+"SDL_HasGamepad()Z":_RET0,"SDL_GetGamepads()Ljava/nio/IntBuffer;"(){return _is("org/lwjgl/BufferUtils","createIntBuffer","(I)Ljava/nio/IntBuffer;",[0]);},
+"SDL_OpenGamepad(I)J":p0,"SDL_CloseGamepad(J)V":_NOOP,["SDL_GetGamepadName(J)"+_LS]:none,["SDL_GetGamepadNameForID(I)"+_LS]:none,
+"SDL_GetGamepadTypeForID(I)I":_RET0,"SDL_GetGamepadType(J)I":_RET0,"SDL_GetGamepadAxis(JI)S":_RET0,"SDL_GetGamepadButton(JI)Z":_RET0,"SDL_GetGamepadButtonLabel(JI)I":_RET0,"SDL_GamepadConnected(J)Z":_RET0})});}
+/*stb-image-write-v1*/
+// stb_image_write: PNG, BMP, TGA and JPEG files of 1 to 4 channels, to a path or in pieces to a callback.
+{const STB="org/lwjgl/stb/",MEM="org/lwjgl/system/MemoryUtil",BB="Ljava/nio/ByteBuffer;",CS="Ljava/lang/CharSequence;",CB=STB+"STBIWriteCallback",CBI=CB+"I";
+let flip=false,nextCb=0x5b1c0000n;
+const callbacks=new Map(),at=b=>rt._buffers.bytesOf(b,b._pos,b._limit-b._pos);
+const raw=(p,n)=>at(_is(MEM,"memByteBuffer","(JI)"+BB,[p,n]));
+const join=parts=>{let n=0;for(const p of parts)n+=p.length;const o=new Uint8Array(n);n=0;for(const p of parts){o.set(p,n);n+=p.length;}return o;};
+const be=v=>[v>>>24,v>>>16&255,v>>>8&255,v&255],le=v=>[v&255,v>>>8&255,v>>>16&255,v>>>24],le2=v=>[v&255,v>>>8&255];
+const rowsOf=(d,w,h,c,stride)=>Array.from({length:h},(_x,y)=>{const o=(flip?h-1-y:y)*stride;return d.subarray(o,o+w*c);});
+const deflate=u8=>{
+const D=_JU+"zip/Deflater",z=_ni(D,_EA),arr=rt._newPrimitiveArray(8,u8.length),out=rt._newPrimitiveArray(8,65536),parts=[];
+arr.set(u8);
+_iv(z,"setInput","([B)V",[arr]);_iv(z,"finish","()V",_EA);
+while(!_iv(z,"finished","()Z",_EA)){const n=_iv(z,"deflate","([B)I",[out]);parts.push(Uint8Array.from(out.subarray(0,n)));}
+_iv(z,"end","()V",_EA);
+return join(parts);};
+const crc=(a)=>{const c=_ni(_JU+"zip/CRC32",_EA),b=rt._newPrimitiveArray(8,a.length);b.set(a);_iv(c,"update","([B)V",[b]);return Number(BigInt.asUintN(32,BigInt(_iv(c,"getValue","()J",_EA))));};
+const chunk=(type,data)=>{const body=join([Uint8Array.from(type,x=>x.charCodeAt(0)),data]);return join([be(data.length),body,be(crc(body))]);};
+const png=(w,h,c,d,stride)=>{
+const px=new Uint8Array((w*c+1)*h);
+// Every row takes the filter with the smallest sum, as stb picks it.
+rowsOf(d,w,h,c,stride||w*c).forEach((row,y,rows)=>{
+const up=y?rows[y-1]:null,o=y*(w*c+1);
+let best=Infinity,line=null,kind=0;
+for(let f=0;f<5;f++){
+const t=new Uint8Array(w*c);let sum=0;
+for(let i=0;i<t.length;i++){
+const a=i>=c?row[i-c]:0,b=up?up[i]:0,q=i>=c&&up?up[i-c]:0;
+let p=0;
+if(f===1)p=a;else if(f===2)p=b;else if(f===3)p=a+b>>1;else if(f===4){const e=a+b-q,pa=Math.abs(e-a),pb=Math.abs(e-b),pc=Math.abs(e-q);p=pa<=pb&&pa<=pc?a:pb<=pc?b:q;}
+t[i]=row[i]-p;sum+=Math.abs(t[i]<<24>>24);}
+if(sum<best){best=sum;line=t;kind=f;}}
+px[o]=kind;px.set(line,o+1);});
+return join([[137,80,78,71,13,10,26,10],chunk("IHDR",Uint8Array.from([...be(w),...be(h),8,[0,0,4,2,6][c],0,0,0])),chunk("IDAT",deflate(px)),chunk("IEND",new Uint8Array(0))]);};
+/** Blue first, rows from the bottom; grey as it is or spread over three. */
+const bgr=(rows,w,c,out,gray)=>rows.map(row=>{const o=new Uint8Array(w*out);for(let x=0;x<w;x++){const i=x*c,k=x*out,g=c<3;
+if(gray){o[k]=row[i];if(c===2)o[k+1]=row[i+1];}else{o[k]=row[g?i:i+2];o[k+1]=row[g?i:i+1];o[k+2]=row[i];if(out===4)o[k+3]=row[i+3];}}return o;});
+const bmp=(w,h,c,d)=>{
+const rows=rowsOf(d,w,h,c,w*c).reverse(),pad=-w*3&3;
+if(c!==4)return join([[66,77],le(54+(w*3+pad)*h),le(0),le(54),le(40),le(w),le(h),le2(1),le2(24),new Uint8Array(24),...bgr(rows,w,c,3,false).flatMap(r=>[r,new Uint8Array(pad)])]);
+return join([[66,77],le(122+w*h*4),le(0),le(122),le(108),le(w),le(h),le2(1),le2(32),le(3),new Uint8Array(20),le(0xff0000),le(0xff00),le(0xff),le(0xff000000),new Uint8Array(52),...bgr(rows,w,c,4,false)]);};
+const tga=(w,h,c,d)=>{const gray=c<3,alpha=c===2||c===4,out=(gray?1:3)+(alpha?1:0);
+return join([[0,0,gray?3:2,0,0,0,0,0,0,0,0,0],le2(w),le2(h),[out*8,alpha?8:0],...bgr(rowsOf(d,w,h,c,w*c).reverse(),w,c,out,gray)]);};
+// Baseline JPEG with the tables of the standard's annex K, scaled by the quality.
+const ZZ=[0,1,8,16,9,2,3,10,17,24,32,25,18,11,4,5,12,19,26,33,40,48,41,34,27,20,13,6,7,14,21,28,35,42,49,56,57,50,43,36,29,22,15,23,30,37,44,51,58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63];
+const QY=[16,11,10,16,24,40,51,61,12,12,14,19,26,58,60,55,14,13,16,24,40,57,69,56,14,17,22,29,51,87,80,62,18,22,37,56,68,109,103,77,24,35,55,64,81,104,113,92,49,64,78,87,103,121,120,101,72,92,95,98,112,100,103,99];
+const QC=[17,18,24,47,99,99,99,99,18,21,26,66,99,99,99,99,24,26,56,99,99,99,99,99,47,66,99,99,99,99,99,99,...new Array(32).fill(99)];
+const hx=s=>Uint8Array.from(s.match(/../g),x=>parseInt(x,16)),dcV=[0,1,2,3,4,5,6,7,8,9,10,11];
+const HT=[[[0,1,5,1,1,1,1,1,1,0,0,0,0,0,0,0],dcV],[[0,2,1,3,3,2,4,3,5,5,4,4,0,0,1,125],hx("01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9fa")],
+[[0,3,1,1,1,1,1,1,1,1,1,0,0,0,0,0],dcV],[[0,2,1,2,4,4,3,4,7,5,4,4,0,1,2,119],hx("000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9fa")]];
+const codes=([bits,vals])=>{const m=[];let code=0,k=0;for(let l=1;l<=16;l++){for(let i=0;i<bits[l-1];i++)m[vals[k++]]=[code++,l];code<<=1;}return m;};
+const cos=Array.from({length:64},(_x,i)=>Math.cos(((i&7)*2+1)*(i>>3)*Math.PI/16)*((i>>3)===0?Math.SQRT1_2:1)/2);
+const jpg=(w,h,c,d,quality)=>{
+const q=Math.min(100,Math.max(1,quality||90)),sc=q<50?5000/q|0:200-q*2,qt=[QY,QC].map(t=>t.map(v=>Math.min(255,Math.max(1,(v*sc+50)/100|0)))),huff=HT.map(codes),body=[];
+let acc=0,have=0;
+const put=(v,n)=>{for(let i=n-1;i>=0;i--){acc=acc<<1|v>>i&1;if(++have===8){body.push(acc);if(acc===255)body.push(0);acc=have=0;}}};
+const value=v=>{const a=Math.abs(v),n=32-Math.clz32(a);return[v<0?v+(1<<n)-1:v,n];};
+const rows=rowsOf(d,w,h,c,w*c),last=[0,0,0],block=new Float64Array(64),tmp=new Float64Array(64),g=c<3;
+for(let by=0;by<h;by+=8)for(let bx=0;bx<w;bx+=8)for(let k=0;k<3;k++){
+for(let i=0;i<64;i++){
+const row=rows[Math.min(h-1,by+(i>>3))],p=Math.min(w-1,bx+(i&7))*c,R=row[p],G=row[g?p:p+1],B=row[g?p:p+2];
+block[i]=k===0?.299*R+.587*G+.114*B-128:k===1?-.168736*R-.331264*G+.5*B:.5*R-.418688*G-.081312*B;}
+for(let y=0;y<8;y++)for(let u=0;u<8;u++){let s=0;for(let x=0;x<8;x++)s+=block[y*8+x]*cos[u*8+x];tmp[y*8+u]=s;}
+const z=ZZ.map(i=>{let s=0;for(let y=0;y<8;y++)s+=tmp[y*8+(i&7)]*cos[(i>>3)*8+y];return Math.round(s/qt[k?1:0][i]);});
+const t=k?2:0,[dv,dn]=value(z[0]-last[k]);
+last[k]=z[0];
+put(...huff[t][dn]);put(dv,dn);
+let end=63,run=0;
+while(end>0&&z[end]===0)end--;
+for(let i=1;i<=end;i++){
+if(z[i]===0){run++;continue;}
+for(;run>15;run-=16)put(...huff[t+1][0xf0]);
+const[v,n]=value(z[i]);
+put(...huff[t+1][run<<4|n]);put(v,n);run=0;}
+if(end<63)put(...huff[t+1][0]);}
+if(have)put((1<<8-have)-1,8-have);
+const seg=(m,...p)=>{const b=join(p);return[[255,m,b.length+2>>8,b.length+2&255],b];};
+return join([[255,216],...seg(0xe0,[74,70,73,70,0,1,1,0,0,1,0,1,0,0]),...seg(0xdb,[0],ZZ.map(i=>qt[0][i]),[1],ZZ.map(i=>qt[1][i])),
+...seg(0xc0,[8,h>>8,h&255,w>>8,w&255,3,1,0x11,0,2,0x11,1,3,0x11,1]),...seg(0xc4,...HT.flatMap(([b,v],i)=>[[[0,0x10,1,0x11][i]],b,v])),...seg(0xda,[3,1,0,2,0x11,3,0x11,0,63,0]),body,[255,217]]);};
+const KINDS={png,bmp,tga,jpg},args={png:"I",bmp:"",tga:"",jpg:"I"};
+const made=(kind,w,h,c,bytes,x)=>w<1||h<1||c<1||c>4?null:KINDS[kind](w,h,c,bytes,x);
+const size=(kind,w,h,c,x)=>kind==="png"&&x?x*(h-1)+w*c:w*h*c;
+const save=(path,out)=>{
+if(!out)return 0;
+const a=rt._newPrimitiveArray(8,out.length);a.set(out);
+try{_is("java/nio/file/Files","write","(Ljava/nio/file/Path;[B[Ljava/nio/file/OpenOption;)Ljava/nio/file/Path;",[_is("java/nio/file/Path","of","("+_LS+"["+_LS+")Ljava/nio/file/Path;",[path,_oa(_STR,0)]),a,_oa("java/nio/file/OpenOption",0)]);return 1;}
+catch(e){if(e&&e.__cls&&_iio(e,_JI+"IOException"))return 0;throw e;}};
+const call=(f,user,out)=>{
+if(!out||!f)return 0;
+const b=_is(MEM,"memAlloc","(I)"+BB,[out.length]);
+rt._buffers.putBytes(b,0,out);
+try{_ii(f,CBI,"invoke","(JJI)V",[user,_is(MEM,"memAddress","("+BB+")J",[b]),out.length]);}
+finally{_is(MEM,"memFree","("+BB+")V",[b]);}
+return 1;};
+const utf=b=>_is(MEM,"memUTF8","("+BB+")"+_LS,[b]),st={
+"stbi_flip_vertically_on_write(Z)V"(v){flip=!!v;},"nstbi_flip_vertically_on_write(I)V"(v){flip=v!==0;}};
+for(const k of Object.keys(KINDS)){
+const X=args[k],n="stbi_write_"+k;
+st[n+"("+CS+"III"+BB+X+")Z"]=function(p,w,h,c,d,x){return save(_jts(p,_LO),made(k,w,h,c,at(d),x));};
+st[n+"("+BB+"III"+BB+X+")Z"]=function(p,w,h,c,d,x){return save(utf(p),made(k,w,h,c,at(d),x));};
+st["n"+n+"(JIIIJ"+X+")I"]=function(p,w,h,c,d,x){return save(_is(MEM,"memUTF8","(J)"+_LS,[p]),made(k,w,h,c,raw(d,size(k,w,h,c,x)),x));};
+st[n+"_to_func(L"+CBI+";JIII"+BB+X+")"+(k==="jpg"?"I":"Z")]=function(f,u,w,h,c,d,x){return call(f,u,made(k,w,h,c,at(d),x));};
+st["n"+n+"_to_func(JJIIIJ"+X+")I"]=function(f,u,w,h,c,d,x){return call(callbacks.get(BigInt(f)),u,made(k,w,h,c,raw(d,size(k,w,h,c,x)),x));};}
+regNew(STB+"STBImageWrite",{staticMethods:st});
+regNew(CBI,{isInterface:true});
+const mkCb=function(f){if(_iio(f,CB))return f;const o=_ni(CB,_EA);o._f=f;return o;},data=function(p,n){return _is(MEM,"memByteBuffer","(JI)"+BB,[p,n]);},byAddr=function(p){return callbacks.get(BigInt(p))||null;};
+regNew(CB,{interfaces:[CBI,_JL+"AutoCloseable"],methods:{
+"<init>()V"(){this._addr=nextCb;nextCb+=16n;callbacks.set(this._addr,this);},
+"address()J"(){return this._addr;},"free()V"(){callbacks.delete(this._addr);},"close()V"(){callbacks.delete(this._addr);},
+"invoke(JJI)V"(u,d,n){_ii(this._f,CBI,"invoke","(JJI)V",[u,d,n]);}},
+staticMethods:{["create(J)L"+CB+";"]:byAddr,["createSafe(J)L"+CB+";"]:byAddr,["create(L"+CBI+";)L"+CB+";"]:mkCb,["getData(JI)"+BB]:data}});}
 {
 let _stbiLastErr=null,_stbiFlip=false;
 const _stbiSetInt=function(buf,val){if(buf!=null)_iv(buf,"put","(II)Ljava/nio/IntBuffer;",[0,val|0]);};
@@ -30197,6 +30454,13 @@ if(img!=null){try{_iv(img,"close","()V",_EA);}catch(_c){}}}};
 regNew("org/lwjgl/stb/STBImage",{
 staticMethods:withBare({
 "stbi_load_from_memory(Ljava/nio/ByteBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;I)Ljava/nio/ByteBuffer;"(buf,x,y,comp,req){return _stbiLoad(buf,x,y,comp,req);},
+"stbi_load(Ljava/lang/CharSequence;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;I)Ljava/nio/ByteBuffer;"(path,x,y,comp,req){
+let file;
+try{file=_is("java/nio/file/Files","readAllBytes","(Ljava/nio/file/Path;)[B",[_is("java/nio/file/Path","of","("+_LS+"["+_LS+")Ljava/nio/file/Path;",[_jts(path,_LO),_oa(_STR,0)])]);}
+catch(e){if(!(e&&e.__cls&&_iio(e,_JI+"IOException")))throw e;_stbiLastErr="can't fopen";return null;}
+const b=_is("org/lwjgl/system/MemoryUtil","memAlloc","(I)Ljava/nio/ByteBuffer;",[file.length]);
+rt._buffers.putBytes(b,0,file);
+try{return _stbiLoad(b,x,y,comp,req);}finally{_is("org/lwjgl/system/MemoryUtil","memFree","(Ljava/nio/ByteBuffer;)V",[b]);}},
 "stbi_info_from_memory(Ljava/nio/ByteBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;Ljava/nio/IntBuffer;)Z"(buf,x,y,comp){
 if(buf==null){_stbiLastErr="null buffer";return 0;}
 let img=null;
@@ -31603,7 +31867,7 @@ _reg(_mlu,{fallbackOnly:true,interfaces:[_slu],methods:{
 const _ssbRep=function(s){return s==null?null:_l4jSubst(this,_js(s));};
 _reg(_ssb,{fallbackOnly:true,methods:{
 "<init>()V"(){this._resolver=null;},
-"<init>(Ljava/util/Map;)V"(m){this._resolver=_ni(_mlu,"(Ljava/util/Map;)V",[m]);},
+"<init>(Ljava/util/Map;)V"(m){this._resolver=rt.newInstance(_mlu,"(Ljava/util/Map;)V",[m]);},
 "<init>(Lorg/apache/logging/log4j/core/lookup/StrLookup;)V"(r){this._resolver=r;},
 getVariableResolver(){return this._resolver;},
 setVariableResolver(r){this._resolver=r;},
@@ -76618,6 +76882,26 @@ fresh(SQV,AMVC,[SQCOL,COL,ITB],bare(sqvM));
 fresh(TS,AST,[...SQALL,CLN,SER],withBare(Object.assign(kTS,tsM)));
 fresh(SLM,AM,[CNMAP,CMAP,NMAP,SMAP,SQMAP,MAP,CLN,SER],withBare(Object.assign(kSLM,slM)));
 fresh(SLSM,AM,[CNMAP,CMAP,NMAP,SMAP,SQMAP,MAP,SER],bare(smM));
+// The ends of a SequencedMap that has no answer of its own, as LinkedHashMap: from its entrySet, as the interface's
+// default methods do. The entry is a copy that takes no value.
+const KVH="jdk/internal/util/NullableKeyValueHolder";
+rt.registerNativeClass(KVH,{interfaces:[ENT],methods:withBare({
+["getKey"+DO](){return this._k;},["getValue"+DO](){return this._v;},
+["setValue"+DOO](){throw ex(JL+"UnsupportedOperationException","not supported");},
+["equals"+DOZ](o){return isEnt(o)&&oeq(this._k,entK(o))&&oeq(this._v,entV(o))?1:0;},
+["hashCode"+DI](){return hashOf(this._k)^hashOf(this._v);},
+["toString()L"+STR+";"](){return sOf(this._k)+"="+sOf(this._v);}})});
+const mapEnd=(m,last,poll)=>{
+const es=ii(iv(m,"entrySet",DSET,[]),ITB,"iterator",DIT);
+if(!hasNx(es))return null;
+let e=nextOf(es);
+while(last&&hasNx(es))e=nextOf(es);
+const r={__cls:KVH,_k:entK(e),_v:entV(e)};
+if(poll)ii(es,ITER,"remove",DV);
+return r;};
+rt.registerNativeClass(SQMAP,{isInterface:true,methods:{
+["firstEntry"+DENT](){return mapEnd(this,false,false);},["lastEntry"+DENT](){return mapEnd(this,true,false);},
+["pollFirstEntry"+DENT](){return mapEnd(this,false,true);},["pollLastEntry"+DENT](){return mapEnd(this,true,true);}}});
 fresh(SLKS,AST,SQALL,bare(slKsM));
 fresh(SLVS,AC,[COL,ITB],bare(slValsM));
 fresh(SLES,AST,[SET,COL,ITB],bare(slEsM));
@@ -81149,6 +81433,7 @@ const up=c.superName;
 if(up==="io/netty/buffer/AbstractByteBufAllocator"){
 // The port's allocators have no pools: what makes a buffer is a default method of its interface.
 c.superName=_OBJ;
+if(!c.interfaces.includes("io/netty/buffer/ByteBufAllocator"))c.interfaces.push("io/netty/buffer/ByteBufAllocator");
 }else if(up&&up.startsWith(ENGINE_PORT)&&!classNo.has(up)){
 // A class of the port nobody here knows: the engine answers what its objects are.
 c.superName=_OBJ;
@@ -81182,6 +81467,11 @@ const T="Lio/netty/buffer/CompositeByteBuf;",D="(Lio/netty/buffer/ByteBufAllocat
 for(const n of["compositeBuffer","compositeHeapBuffer","compositeDirectBuffer"])for(const d of["()","(I)"]){
 c.methodDefs[n+d+T]={name:n,descriptor:d+T,accessFlags:ACC_PUBLIC,code:null};
 answer(c.name,n+d+T,function(r,self,max){return r.newInstance("io/netty/buffer/CompositeByteBuf",D,[self,0,max===undefined?16:max]);});}}
+// The port's clipboard takes a string, the raw call the address of one.
+if(c.name==="org/lwjgl/sdl/SDLClipboard"){
+const k="nSDL_SetClipboardText(J)Z";
+if(!c.methodDefs[k])c.methodDefs[k]={name:"nSDL_SetClipboardText",descriptor:"(J)Z",accessFlags:ACC_PUBLIC|ACC_STATIC,code:null};
+answer(c.name,k,function(r,p){return r.invokeStatic(c.name,"SDL_SetClipboardText","(Ljava/lang/CharSequence;)Z",[r.invokeStatic("org/lwjgl/system/MemoryUtil","memUTF8","(J)Ljava/lang/String;",[p])]);});}
 // The engine owns SDL's mouse and surface classes. Keep their real input,
 // memory and window methods, and route image cursors to the browser encoder.
 if(c.name==="org/lwjgl/sdl/SDLMouse"&&rt.__bridgeCtx){

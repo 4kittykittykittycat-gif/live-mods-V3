@@ -8597,6 +8597,7 @@ newInputStream:function(ch){if(!ch){throw rt.makeException(_JL+"NullPointerExcep
 "newInputStream(Ljava/nio/channels/ReadableByteChannel;)Ljava/io/InputStream;":function(ch){if(!ch){throw rt.makeException(_JL+"NullPointerException","channel is null");}return _O(_JN+"channels/Channels$ChannelInputStream",{_ch:ch});}}});
 _R("org/lwjgl/BufferUtils",{
 staticMethods:{
+zeroBuffer(b){rt._buffers.putBytes(b,b._pos,new Uint8Array(rt._buffers.bytesOf(b,b._pos,b._limit-b._pos).length));},
 createByteBuffer(c){return makeTypedBufObj(_JN+"ByteBuffer",new ArrayBuffer(Math.max(0,toInt(c))),0,Math.max(0,toInt(c)),1,HOST_LE,true,null,0,null);},
 createShortBuffer(c){var n=Math.max(0,toInt(c));return makeTypedBufObj(_JN+"ShortBuffer",new ArrayBuffer(n*2),0,n,2,HOST_LE,true,null,0,null);},
 createIntBuffer(c){var n=Math.max(0,toInt(c));return makeTypedBufObj(_JN+"IntBuffer",new ArrayBuffer(n*4),0,n,4,HOST_LE,true,null,0,null);},
