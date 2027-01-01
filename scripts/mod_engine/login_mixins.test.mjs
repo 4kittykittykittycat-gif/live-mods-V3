@@ -19,7 +19,7 @@ test("Mixin does not see the login mixins that are listed as no loss", () => {
 	const rt = {
 		_engine: { options: {}, isTable: () => false, restoreCallers() {}, classBytes: () => Uint8Array.of(1), answer() {} }, nativeClasses: new Map(), _registerServiceProvider() {},
 		addMethod(c, name, d, f) { host[name] = f; }, _invalidateCaches() {}, _resolveClassNoInit() {}, _classExists: () => false, newInstance: () => ({}), isAuthProtectedClass: (n) => n.endsWith("/Guarded"),
-		getResourceBytes: (p) => files[p] || null, asJsString: String, wrapException: (x) => x, invokeStatic: (o, m, d, a) => m === "packages" || m === "targets" ? [] : m === "transform" ? a[1] : null,
+		getResourceBytes: (p) => files[p] || null, asJsString: String, getStatic: () => null, wrapException: (x) => x, invokeStatic: (o, m, d, a) => m === "packages" || m === "targets" ? [] : m === "transform" ? a[1] : null,
 	};
 	const mixins = ctx.createEngineMixins(rt, { side: "client", configs: [{ name: "a.json", mod: { id: "sounds", errors: [] }, level: 0 }], say() {} });
 	mixins.arm();

@@ -87508,10 +87508,11 @@ return false;}
 function readMixinConfig(c){
 if(c.json!==undefined)return c.json;
 const m=c.mod,b=rt.getResourceBytes(c.name)||(m&&m.dir&&m.dir.entries.has(c.name)?extractZipEntry(m.dir,m.dir.entries.get(c.name),false):null);
-return c.json=b?JSON.parse(decodeUtf8Bytes(b)):null;}
+// Mixin reads these files with a lenient Gson: comments and trailing commas are fine.
+return c.json=b?parseLenientJson(decodeUtf8Bytes(b)):null;}
 function readMixinConfigByName(cfgName,mod){
 const b=rt.getResourceBytes(cfgName)||(mod&&mod.dir&&mod.dir.entries.has(cfgName)?extractZipEntry(mod.dir,mod.dir.entries.get(cfgName),false):null);
-return b?JSON.parse(decodeUtf8Bytes(b)):null;}
+return b?parseLenientJson(decodeUtf8Bytes(b)):null;}
 // Resolves static parent mixin configs (e.g. adventure-platform-mod-shared.parent.mixins.json)
 // that only provide default settings without plugins or extra mixin lists.
 function staticParentSafe(cfg,mod,allowPurePlugin,seen){
@@ -88093,7 +88094,7 @@ return false;}
 const guarded=new Set();
 function filterMixinConfigJson(cfgName,rawBytes,modObj){
 try{
-const cfg=JSON.parse(decodeUtf8Bytes(rawBytes));
+const cfg=parseLenientJson(decodeUtf8Bytes(rawBytes));
 const pkg=String(cfg.package||"").replace(/\./g,"/");
 let changed=false;
 const filterArr=function(arr){
@@ -88134,6 +88135,23 @@ if(_IA(cfg.server))cfg.server=filterArr(cfg.server);
 return changed?encodeUtf8Bytes(JSON.stringify(cfg)):rawBytes;
 }catch(_eF){return rawBytes;}}
 const mixinConfigNames=new Map();
+// A config no fabric.mod.json names: a mod's plugin may add more of them with Mixins.addConfiguration.
+function mixinConfigIn(bytes){
+try{const j=parseLenientJson(decodeUtf8Bytes(bytes));return!!j&&typeof j.package==="string"&&(_IA(j.mixins)||_IA(j.client)||_IA(j.server));}catch(_e){return false;}}
+function ownerOfFile(p){
+for(const c of o.configs)if(c.mod&&c.mod.dir&&c.mod.dir.entries.has(p))return c.mod;
+return null;}
+function adoptAddedConfigs(seen){
+const ext="org/spongepowered/asm/mixin/extensibility/IMixinConfig",all=rt.getStatic("org/spongepowered/asm/mixin/transformer/Config","allConfigs","Ljava/util/Map;");
+if(!all)return;
+const known=rt.getStatic(WM,"CONFIGS","Ljava/util/List;");
+for(const x of rt.invokeInterface(rt.invokeInterface(all,_MAP,"values","()Ljava/util/Collection;",_EA),_COL,"toArray","()[Ljava/lang/Object;",_EA)){
+const c=rt.invokeVirtual(x,"getConfig","()L"+ext+";",_EA),name=rt.asJsString(rt.invokeInterface(c,ext,"getName",_DS,_EA)),m=seen.has(name)?null:ownerOfFile(name);
+if(!m)continue;
+seen.add(name);modOf.set(name,m.id);
+o.configs.push({name,mod:m,level:engineMixinLevel(m.json)});
+rt.invokeInterface(c,ext,"decorate","(Ljava/lang/String;Ljava/lang/Object;)V",[rt.getStatic("org/spongepowered/asm/mixin/FabricUtil","KEY_MOD_ID","Ljava/lang/String;"),m.id]);
+if(!rt.invokeInterface(known,_COL,"contains",_DOZ,[c]))rt.invokeInterface(known,_COL,"add",_DOZ,[c]);}}
 for(let ci=0;ci<o.configs.length;ci++)mixinConfigNames.set(o.configs[ci].name,o.configs[ci].mod);
 /** What the port changed in one of Mojang's classes; null for all others. */
 const portOf=function(n){const p=rt.isAuthProtectedClass(n)?null:EM.portOf(n);return p===null||p[3]!==0?null:p;};
@@ -88180,6 +88198,7 @@ for(let i=0;i<a.length;i++)a[i]=names[i];
 return a;});
 rt.addMethod(HN,"resource","(Ljava/lang/String;)[B",function(p){
 let b=rt.getResourceBytes(p);
+if(b&&p&&!mixinConfigNames.has(p)&&p.endsWith(".json")&&mixinConfigIn(b)){const m=ownerOfFile(p);if(m)mixinConfigNames.set(p,m);}
 if(b&&p&&mixinConfigNames.has(p)){
 b=filterMixinConfigJson(p,b,mixinConfigNames.get(p));}
 if(b&&(INTERMEDIARY_CLASSES.size>0||SRG_METHODS.size>0)&&p&&p.endsWith("refmap.json")){
@@ -88531,7 +88550,8 @@ c.mod.errors.push("Mixin config "+c.name+": "+reasonOf(x));
 o.say("Mixin config "+c.name+" of "+c.mod.id+" cannot be read",x);}}
 java("finish","()V",_EA);
 const first="net/minecraft/SharedConstants";
-java("transform","(Ljava/lang/String;[B)[B",[first.replace(/\//g,"."),signed(EM.classBytes(first))]);}
+java("transform","(Ljava/lang/String;[B)[B",[first.replace(/\//g,"."),signed(EM.classBytes(first))]);
+adoptAddedConfigs(seen);}
 function getEdits(){return lastCacheRec!==undefined?(lastCacheRec?lastCacheRec.edits:null):java("edits","()[Ljava/lang/String;",_EA);}
 function getBase(){
 if(lastCacheRec!==undefined)return lastCacheRec?lastCacheRec.base:null;
@@ -89564,7 +89584,7 @@ if(cfgEnv==="client"){hasClientHook=true;continue;}
 const meta=m.dir&&m.dir.entries&&m.dir.entries.get(cfgName.replace(/^\/+/,""));
 if(!meta)return true;
 try{
-const parsed=JSON.parse(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
+const parsed=parseLenientJson(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
 if(parsed.parent||(typeof parsed.plugin==="string"&&parsed.plugin.trim()))return true;
 if((_IA(parsed.mixins)&&parsed.mixins.length>0)||(_IA(parsed.server)&&parsed.server.length>0))return true;
 if(_IA(parsed.client)&&parsed.client.length>0)hasClientHook=true;
@@ -89773,7 +89793,7 @@ if(cfgEnv==="client")continue;
 const meta=m.dir.entries.get(cfgName.replace(/^\/+/,""));
 if(!meta)continue;
 try{
-const parsed=JSON.parse(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
+const parsed=parseLenientJson(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
 if((_IA(parsed.mixins)&&parsed.mixins.length>0)||(_IA(parsed.server)&&parsed.server.length>0))
 return true;
 }catch(_e){return true;}}
@@ -90622,7 +90642,7 @@ let cfgRec=droppedCfgCache.get(d.config);
 if(cfgRec===undefined){
 let pkg="",cj=null;
 const cfgB=rt.getResourceBytes(d.config)||(m&&m.dir&&m.dir.entries.has(d.config)?extractZipEntry(m.dir,m.dir.entries.get(d.config),false):null);
-if(cfgB){try{cj=JSON.parse(decodeUtf8Bytes(cfgB));if(cj&&typeof cj.package==="string")pkg=cj.package.replace(/\./g,"/");}catch(_eCj){}}
+if(cfgB){try{cj=parseLenientJson(decodeUtf8Bytes(cfgB));if(cj&&typeof cj.package==="string")pkg=cj.package.replace(/\./g,"/");}catch(_eCj){}}
 cfgRec={pkg,cj};
 droppedCfgCache.set(d.config,cfgRec);}
 const pkg=cfgRec.pkg,cj=cfgRec.cj;
