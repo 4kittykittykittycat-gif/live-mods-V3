@@ -41,7 +41,7 @@ function zip(entries) {
 }
 const jar = (id, minecraft, parts = {}, depends = {}) => zip({
 	"fabric.mod.json": JSON.stringify({ schemaVersion: 1, id, version: "1.0.0", depends: { minecraft, ...depends }, jars: Object.keys(parts).map((file) => ({ file })) }), ...parts });
-const loaded = (bytes) => { const l = ctx.createEngineLoader(null); l.plan([{ filename: "m.jar", bytes: here(bytes) }], { side: "client" }); return Array.from(l.mods, (m) => m.id).sort(); };
+const loaded = (bytes) => { const l = ctx.createEngineLoader(null); l.plan([{ filename: "m.jar", bytes: here(bytes) }], { side: "client" }); return [...Array.from(l.mods, (m) => m.id).sort(), ...Array.from(l.aside ? l.aside.values() : [], (m) => "aside " + m.id)]; };
 
 test("only the part for the running version starts", () => {
 	const parts = { "a.jar": jar("m-old", ">=26.1 <=26.1.2"), "b.jar": jar("m-now", ["26.2", "26.3"]), "c.jar": jar("m-next", ["26.4"]), "d.jar": jar("m-lib", ">=26.1") };

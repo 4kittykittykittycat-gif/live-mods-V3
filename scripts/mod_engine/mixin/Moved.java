@@ -221,8 +221,8 @@ final class Moved {
 	}
 
 	private static ITargetSelector parse(String selector) {
-		if (selector.startsWith("@")) { // a dynamic selector means nothing without its mixin
-			return null;
+		if (selector.startsWith("@")) {
+			return null; // a mod's own kind of selector, which needs the handler
 		}
 		try {
 			return TargetSelector.parse(selector, null);

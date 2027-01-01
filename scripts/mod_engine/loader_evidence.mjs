@@ -1,5 +1,11 @@
 // Serialized into the browser. Empty Fabric metadata sections are common in
 // pack wrappers. Require a data file and independently check the archive.
+/** The pack the page makes of a mod's data where no Fabric API adds it: ModJarInspector.stemForPack. */
+export function dataPack(file) {
+    const stem = file.replace(/\.[^.]*$/, "").toLowerCase().replace(/[^a-z0-9_-]+/g, (x,at) => at ? "-" : "").replace(/-+$/, "");
+    return "file/mod_" + stem.slice(0,40) + "_data.zip";
+}
+
 export function isDataOnly(mod) {
     if (!mod?.json || mod.errors.length) return false;
     const {entrypoints, languageAdapters, mixins, jars, accessWidener, initializer, initializers} = mod.json;

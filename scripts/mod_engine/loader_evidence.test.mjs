@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {runInNewContext} from "node:vm";
-import {eventEvidence, isDataOnly, loaderEvidence, logEvidence, stoppedSession} from "./loader_evidence.mjs";
+import {dataPack, eventEvidence, isDataOnly, loaderEvidence, logEvidence, stoppedSession} from "./loader_evidence.mjs";
 
 test("only classless packs with data and no executable declarations can skip class evidence", () => {
     const check = runInNewContext("("+isDataOnly+")");
@@ -205,4 +205,9 @@ test("recovered worlds retain prewarm failures, data pack loss and crashes", () 
     assert.equal(events.serializationFailures.length,2);
     for (const k of ["workerCrashes","meshFailures","dropped","missingResources","shaderFailures","shaderWarmup","retries"])
         assert.equal(events[k].length,1,k);
+});
+
+test("the data pack of a mod is named after its jar", () => {
+    assert.equal(dataPack("Incendium_26.3_v5.5.4+26.3.jar"),"file/mod_incendium_26-3_v5-5-4-26-3_data.zip");
+    assert.equal(dataPack("+A"+"b".repeat(50)+".jar"),"file/mod_a"+"b".repeat(39)+"_data.zip");
 });
