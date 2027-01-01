@@ -62,7 +62,7 @@ function loadModrinth() {
 	return ctx.MinecraftWebModrinth;
 }
 
-/** Build a minimal valid TTF binary with head, hhea, maxp, hmtx, and cmap format 4. */
+/** Build a minimal valid TTF binary with head, hhea, maxp, hmtx, cmap format 4 and two empty outlines (stb_truetype refuses a font without). */
 function buildMinimalTtf({ unitsPerEm = 1000, ascent = 800, descent = -200, lineGap = 0, codepoint = 65, glyphId = 1, advance = 600, lsb = 40 } = {}) {
 	const cmapSub = Buffer.alloc(32);
 	cmapSub.writeUInt16BE(4, 0); // format 4
@@ -110,9 +110,11 @@ function buildMinimalTtf({ unitsPerEm = 1000, ascent = 800, descent = -200, line
 
 	const tables = [
 		["cmap", cmap],
+		["glyf", Buffer.alloc(4)],
 		["head", head],
 		["hhea", hhea],
 		["hmtx", hmtx],
+		["loca", Buffer.alloc(6)],
 		["maxp", maxp],
 	];
 	const headerLen = 12 + tables.length * 16;

@@ -1410,6 +1410,90 @@ var child=slash>=0?rest.slice(0,slash):rest;
 if(child){seen[child]=true;}}}
 return Object.keys(seen).sort();}};}
 var VFS=createVirtualFs();
+function parseZipCdEntries(u8){
+var map=Object.create(null);
+if(!u8||u8.length<22){return map;}
+var dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength);
+var eocd=-1,minP=Math.max(0,u8.length-65557);
+for(var i=u8.length-22;i>=minP;i--){
+if(dv.getUint32(i,true)===0x06054b50){eocd=i;break;}}
+if(eocd<0){return map;}
+var cdCnt=dv.getUint16(eocd+10,true);
+var cdOff=dv.getUint32(eocd+16,true);
+var p=cdOff;
+for(var ei=0;ei<cdCnt&&p+46<=u8.length;ei++){
+if(dv.getUint32(p,true)!==0x02014b50){break;}
+var method=dv.getUint16(p+10,true);
+var csz=dv.getUint32(p+20,true);
+var usz=dv.getUint32(p+24,true);
+var nlen=dv.getUint16(p+28,true);
+var elen=dv.getUint16(p+30,true);
+var clen=dv.getUint16(p+32,true);
+var lhOff=dv.getUint32(p+42,true);
+var name=VFS.decodeUtf8(u8.subarray(p+46,p+46+nlen));
+map[name]={name:name,method:method,csz:csz,usz:usz,lhOff:lhOff,dos:dv.getUint32(p+12,true)};
+p+=46+nlen+elen+clen;}
+return map;}
+// An open zip file system is a tree of its own below /_zipfs/<number>, held here until it is closed. Paths in it carry
+// their zip in _zfs; what they name in VFS comes from pStr. No list of a real folder ever shows it.
+var zipMounts=Object.create(null),ZIP_ROOT="/_zipfs/";
+function zipAt(p){
+if(typeof p!=="string"||p.indexOf(ZIP_ROOT)!==0){return null;}
+var n=VFS.normalize(p),e=n.indexOf("/",ZIP_ROOT.length),id=e<0?n.slice(ZIP_ROOT.length):n.slice(ZIP_ROOT.length,e);
+var z=zipMounts[id];
+if(!z){throw z===undefined?rt_zipEx("NoSuchFileException",n):rt_zipEx("ClosedFileSystemException",null);}
+return{z:z,p:e<0?"/":n.slice(e)};}
+var rt_zipEx=function(kind,m){return new Error(kind+": "+m);};
+function zipUp(p){var i=p.lastIndexOf("/");return i<=0?"/":p.slice(0,i);}
+function zipPut(a,b,ms){
+if(a.z.ro){throw rt_zipEx("ReadOnlyFileSystemException",null);}
+if(a.z.nodes.get(zipUp(a.p))===undefined||a.z.nodes.get(zipUp(a.p)).dir!==true){throw rt_zipEx("NoSuchFileException",zipUp(a.p));}
+a.z.nodes.set(a.p,{b:b,ms:ms===undefined?Date.now():ms});a.z.dirty=true;a.z.n++;}
+(function(){
+var own={};
+function on(name,fn){own[name]=VFS[name];VFS[name]=function(p,x,y){var a=zipAt(p);return a===null?own[name].apply(VFS,arguments):fn(a,x,y);};}
+function node(a){return a.z.nodes.get(a.p);}
+function read(a){var n=node(a);return!n||n.dir?null:n.b!==undefined?n.b:n.b=n.get();}
+function toU8(v){var s=unwrapArray(v)||[],u=new Uint8Array(s.length);for(var i=0;i<s.length;i++){u[i]=s[i]&0xff;}return u;}
+function put(a,u8,append){
+var old=append?read(a):null;
+if(old&&old.length){var m=new Uint8Array(old.length+u8.length);m.set(old,0);m.set(u8,old.length);u8=m;}
+zipPut(a,u8);return true;}
+on("exists",function(a){return!!node(a);});
+on("isFile",function(a){var n=node(a);return!!n&&!n.dir;});
+on("isDirectory",function(a){var n=node(a);return!!n&&!!n.dir;});
+on("size",function(a){var n=node(a);return!n||n.dir?-1:n.b!==undefined?n.b.length:n.size;});
+on("modified",function(a){var n=node(a);return n?n.ms:0;});
+on("setModified",function(a,ms){var n=node(a);if(!n){return false;}if(a.z.ro){throw rt_zipEx("ReadOnlyFileSystemException",null);}n.ms=ms;a.z.dirty=true;return true;});
+on("changes",function(a){return a.z.n;});
+on("owned",function(a){return!a.z.ro;});
+on("readBytes",function(a){var b=read(a);return b===null?null:b.slice();});
+on("readString",function(a){var b=read(a);return b===null?null:VFS.decodeUtf8(b);});
+on("writeBytes",function(a,b,append){return put(a,toU8(b),append);});
+on("writeString",function(a,t,append){put(a,VFS.encodeUtf8(String(t==null?"":t)),append);});
+on("mkdirs",function(a){
+if(a.z.ro){throw rt_zipEx("ReadOnlyFileSystemException",null);}
+var parts=a.p.split("/"),cur="";
+for(var i=1;i<parts.length;i++){if(parts[i]){cur+="/"+parts[i];if(!a.z.nodes.has(cur)){a.z.nodes.set(cur,{dir:true,ms:Date.now()});a.z.dirty=true;}}}
+return true;});
+on("deleteEntry",function(a){
+if(a.z.ro){throw rt_zipEx("ReadOnlyFileSystemException",null);}
+if(a.p==="/"||!a.z.nodes.delete(a.p)){return false;}
+a.z.dirty=true;a.z.n++;return true;});
+on("list",function(a){
+var pre=a.p==="/"?"/":a.p+"/",out=[];
+a.z.nodes.forEach(function(n,k){if(k.length>pre.length&&k.indexOf(pre)===0&&k.indexOf("/",pre.length)<0){out.push(k.slice(pre.length));}});
+return out.sort();});
+// Into, out of or within a zip: the bytes go over, a move keeps the time.
+["copyRaw","renameRaw"].forEach(function(name){
+own[name]=VFS[name];
+VFS[name]=function(from,to){
+if(zipAt(from)===null&&zipAt(to)===null){return own[name].call(VFS,from,to);}
+var b=VFS.readBytes(from),ms=VFS.modified(from);
+if(b===null||VFS.writeBytes(to,b,false)===false){return false;}
+if(name==="renameRaw"){VFS.setModified(to,ms);VFS.deleteEntry(from);}
+return true;};});
+})();
 var GLFW_KEYS={
 GLFW_RELEASE:0,GLFW_PRESS:1,GLFW_REPEAT:2,
 GLFW_MOD_SHIFT:1,GLFW_MOD_CONTROL:2,GLFW_MOD_ALT:4,GLFW_MOD_SUPER:8,
@@ -6619,6 +6703,26 @@ pathMethods.register=function(){return _O(_JN+"file/WatchKey",{_path:this});};
 pathMethods.toString=function(){return this._path!==undefined?this._path:"/";};
 pathMethods.equals=_B(function(o){return!!(o&&o._path===this._path&&!!o._relative===!!this._relative);});
 pathMethods.hashCode=function(){return javaStringHash(this._path||"");};
+// What a path of a zip gives is a path of that zip; a path of another file system does not mix with it.
+function pathIs(o){return!!(o&&typeof o==="object"&&o._path!==undefined);}
+["resolve","resolveSibling","getParent","getFileName","normalize","toAbsolutePath","toRealPath","getRoot","getName","subpath","relativize"].forEach(function(n){
+var f=pathMethods[n];
+pathMethods[n]=function(o){
+if(pathIs(o)&&o._zfs!==this._zfs&&(n==="resolve"||n==="resolveSibling"||n==="relativize")){throw rt.makeException(_JN+"file/ProviderMismatchException",null);}
+var r=f.apply(this,arguments);
+if(this._zfs&&r&&r!==this&&r!==o){r._zfs=this._zfs;}
+return r;};});
+["iterator","spliterator"].forEach(function(n){
+var f=pathMethods[n];
+pathMethods[n]=function(){var r=f.call(this),z=this._zfs;if(z){r._arr.forEach(function(p){p._zfs=z;});}return r;};});
+["startsWith","endsWith","equals"].forEach(function(n){
+var f=pathMethods[n];
+pathMethods[n]=_B(function(o){return(!pathIs(o)||o._zfs===this._zfs)&&!!f.call(this,o);});});
+["toFile","register"].forEach(function(n){
+var f=pathMethods[n];
+pathMethods[n]=function(){if(this._zfs){throw rt.makeException(_JL+"UnsupportedOperationException",null);}return f.apply(this,arguments);};});
+var fsOfPath=pathMethods.getFileSystem;
+pathMethods.getFileSystem=function(){return this._zfs?this._zfs.fs:fsOfPath.call(this);};
 _R(_JN+"file/WatchEvent$Kind",{isInterface:true,methods:{name(){return this._name||"ENTRY_MODIFY";}}});
 _R(_JN+"file/StandardWatchEventKinds",{
 statics:{
@@ -6653,7 +6757,9 @@ _R(_JN+"file/Paths",{
 staticMethods:{
 get:joinPathArgs}});
 var filesStatics={};
-function pStr(p){return(p&&p._path!==undefined)?VFS.normalize(p._path):VFS.normalize(toJsStr(p));}
+function pStr(p){
+if(p&&p._zfs){return p._zfs.at(p._path);}
+return(p&&p._path!==undefined)?VFS.normalize(p._path):VFS.normalize(toJsStr(p));}
 function jarResBytes(p){
 if(!rt){return null;}
 if(p&&p._jarRes){
@@ -7062,6 +7168,131 @@ var n=toJsStr(a);
 if(!/^(total|usable|unallocated)Space$/.test(n)){throw rt.makeException(_JL+"UnsupportedOperationException","'"+n+"' not recognized");}
 return makeLong(ctx,VFS.space()[n==="totalSpace"?"total":"free"]);},
 toString(){return"/ (browser storage)";}}});
+function zEx(kind,m){return rt.makeException(_JN+"file/"+kind,m===undefined?null:m);}
+rt_zipEx=zEx;
+function zipOpen(fs){if(fs._zip&&!zipMounts[fs._zip.id]){throw zEx("ClosedFileSystemException");}return fs._zip;}
+_R(_JN+"file/FileSystem",{
+methods:{
+getSeparator(){return "/";},
+isOpen:_B(function(){return!this._zip||!!zipMounts[this._zip.id];}),
+isReadOnly:_B(function(){return!!this._zip&&this._zip.ro;}),
+getPath(first,more){
+var p=joinPathArgs(first,more);
+if(this._zip){p._zfs=this._zip;}
+return p;},
+supportedFileAttributeViews(){return makeJavaSet(ctx,["basic"]);},
+getRootDirectories(){var p=makePathObj("/");if(this._zip){p._zfs=zipOpen(this);}return makeJavaList(ctx,[p]);},
+getFileStores(){return makeJavaList(ctx,[ctx._fileStore]);},
+getUserPrincipalLookupService(){throw rt.makeException(_JL+"UnsupportedOperationException",null);},
+newWatchService(){if(this._zip){throw rt.makeException(_JL+"UnsupportedOperationException",null);}return _O(_JN+"file/WatchService",{});},
+toString(){return this._zip?this._zip.shown:"sun.nio.fs.LinuxFileSystem@1";},
+close(){
+var z=this._zip;
+if(!z){throw rt.makeException(_JL+"UnsupportedOperationException",null);}
+if(!zipMounts[z.id]){return;}
+try{if(z.dirty){VFS.writeBytes(z.host,zipBytes(z),false);}}
+finally{zipMounts[z.id]=null;if(zipUris[z.host]===z){delete zipUris[z.host];}}}}});
+var defaultFs=_O(_JN+"file/FileSystem",{});
+// Zip file systems opened by URI, by the path of their file: the ones FileSystems.getFileSystem finds.
+var zipUris=Object.create(null),zipCount=0;
+function zipBytes(z){
+var bos=rt.newInstance(_JI+"ByteArrayOutputStream","()V",[]),ZO=_JU+"zip/ZipOutputStream",ZE=_JU+"zip/ZipEntry";
+var out=rt.newInstance(ZO,"(Ljava/io/OutputStream;)V",[bos]);
+z.nodes.forEach(function(n,k){
+if(k==="/"){return;}
+var e=rt.newInstance(ZE,"(Ljava/lang/String;)V",[k.slice(1)+(n.dir?"/":"")]),b=n.dir?null:VFS.readBytes(z.at(k));
+if(n.ms>0){rt.invokeVirtual(e,"setTime","(J)V",[BigInt(Math.floor(n.ms))]);}
+rt.invokeVirtual(out,"putNextEntry","(Ljava/util/zip/ZipEntry;)V",[e]);
+if(b){rt.invokeVirtual(out,"write","([BII)V",[makeByteArray(rt,b),0,b.length]);}
+rt.invokeVirtual(out,"closeEntry","()V",[]);});
+rt.invokeVirtual(out,"close","()V",[]);
+return rt.invokeVirtual(bos,"toByteArray","()[B",[]);}
+function zipNodes(u8,ms){
+var map=parseZipCdEntries(u8),dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength),nodes=new Map();
+nodes.set("/",{dir:true,ms:ms});
+Object.keys(map).forEach(function(name){
+var r=map[name],dir=name.slice(-1)==="/",k=VFS.normalize("/"+name),d=r.dos>>>16,t=r.dos&65535;
+var at=d?new Date((d>>>9)+1980,((d>>>5)&15)-1,d&31,t>>>11,(t>>>5)&63,(t&31)*2).getTime():ms;
+if(k==="/"){return;}
+for(var i=k.indexOf("/",1);i>0;i=k.indexOf("/",i+1)){if(!nodes.has(k.slice(0,i))){nodes.set(k.slice(0,i),{dir:true,ms:at});}}
+if(dir){nodes.set(k,{dir:true,ms:at});return;}
+nodes.set(k,{ms:at,size:r.usz,get(){
+var o=r.lhOff;
+if(o+30>u8.length||dv.getUint32(o,true)!==0x04034b50){throw rt.makeException(_JU+"zip/ZipException","loc: wrong sig");}
+var s=o+30+dv.getUint16(o+26,true)+dv.getUint16(o+28,true),c=u8.subarray(s,s+r.csz);
+if(r.method===0){return c.slice();}
+if(r.method!==8){throw rt.makeException(_JU+"zip/ZipException","invalid compression method");}
+return new Uint8Array(root.MinecraftWebJvmTranslator.inflateRaw(c,r.usz));}});});
+return nodes;}
+function isZip(u8){
+for(var i=u8.length-22,m=Math.max(0,i-65535);i>=m;i--){if(u8[i]===80&&u8[i+1]===75&&u8[i+2]===5&&u8[i+3]===6){return true;}}
+return false;}
+function zipEnv(env,key){
+if(env===null||env===undefined){return false;}
+var v=rt.invokeInterface(env,_JU+"Map","get","(Ljava/lang/Object;)Ljava/lang/Object;",[key]);
+return v===null||v===undefined?null:String(toJsStr(rt.invokeVirtual(v,"toString","()Ljava/lang/String;",[])));}
+function zipMount(p,env){
+var k=pKind(p),host=pStr(p),create=zipEnv(env,"create")==="true",u8=null;
+if(k===2){throw rt.makeException(_JL+"UnsupportedOperationException",null);}
+if(k===0){
+if(!create){throw fsEx("NoSuchFileException",p);}
+pNeedParent(p);}
+else{
+u8=VFS.readBytes(host)||jarResBytes(p);
+if(!isZip(u8)){throw rt.makeException(_JU+"zip/ZipException","zip END header not found");}}
+var z={id:String(++zipCount),host:host,shown:pMsg(p),dirty:k===0,n:0,
+ro:k!==0&&!(VFS.exists(host)&&VFS.owned(host))||zipEnv(env,"accessMode")==="readOnly",
+nodes:u8?zipNodes(u8,pTime(p)):new Map([["/",{dir:true,ms:Date.now()}]]),
+at(q){if(!zipMounts[z.id]){throw zEx("ClosedFileSystemException");}var n=VFS.normalize(q||"/");return ZIP_ROOT+z.id+(n==="/"?"":n);}};
+z.fs=_O(_JN+"file/FileSystem",{_zip:z});
+if(k===0){VFS.writeBytes(host,zipBytes(z),false);}
+zipMounts[z.id]=z;
+return z;}
+// jar:file:///a.zip!/b names b in a.zip; without a zip it is no such URI.
+function zipUri(uri){
+if(uri===null||uri===undefined){throw rt.makeException(_JL+"NullPointerException",null);}
+var s=toJsStr(rt.invokeVirtual(uri,"toString","()Ljava/lang/String;",[])),m=/^([^:]+):(.*)$/.exec(s);
+if(!m||m[1].toLowerCase()!=="jar"){return null;}
+var cut=m[2].indexOf("!/"),inner=cut<0?m[2]:m[2].slice(0,cut);
+var file=rt.invokeStatic(_JN+"file/Path","of","(Ljava/net/URI;)Ljava/nio/file/Path;",[rt.invokeStatic("java/net/URI","create","(Ljava/lang/String;)Ljava/net/URI;",[inner])]);
+return{file:file,inside:cut<0?null:decodeURIComponent(m[2].slice(cut+1))};}
+var zipFs=rt._zipFs={
+byUri(uri,env){
+var u=zipUri(uri);
+if(!u){return null;}
+if(zipUris[pStr(u.file)]){throw zEx("FileSystemAlreadyExistsException");}
+var z=zipMount(u.file,env);
+zipUris[z.host]=z;
+return z.fs;},
+find(uri){
+var u=zipUri(uri);
+if(!u){return null;}
+var z=zipUris[pStr(u.file)];
+if(!z){throw zEx("FileSystemNotFoundException");}
+return z.fs;},
+path(uri){
+var u=zipUri(uri);
+if(!u){return null;}
+if(u.inside===null){throw rt.makeException(_JL+"IllegalArgumentException","URI: "+toJsStr(rt.invokeVirtual(uri,"toString","()Ljava/lang/String;",[]))+" does not contain path info ex. jar:file:/c:/foo.zip!/BAR");}
+var p=makePathObj(u.inside);p._zfs=zipFs.find(uri)._zip;
+return p;},
+// A file of any other name that is no zip has no provider; a broken .zip or .jar says so.
+byPath(p,env,own){
+if(p===null||p===undefined){throw rt.makeException(_JL+"NullPointerException",null);}
+try{return zipMount(p,env).fs;}
+catch(e){
+var c=e&&(e.javaThrowable||e).__cls;
+if(own||!(c===_JL+"UnsupportedOperationException"||c===_JU+"zip/ZipException"&&!/\.(zip|jar)$/i.test(pMsg(p)))){throw e;}
+throw zEx("ProviderNotFoundException","Provider not found");}}};
+function noScheme(uri){
+var s=toJsStr(rt.invokeVirtual(uri,"toString","()Ljava/lang/String;",[])).split(":")[0];
+return s==="file"?zEx("FileSystemAlreadyExistsException"):zEx("ProviderNotFoundException",'Provider "'+s+'" not found');}
+var PFS=")Ljava/nio/file/FileSystem;",fsStatics={getDefault(){return defaultFs;}};
+["Ljava/net/URI;Ljava/util/Map;","Ljava/net/URI;Ljava/util/Map;Ljava/lang/ClassLoader;"].forEach(function(d){
+fsStatics["newFileSystem("+d+PFS]=function(uri,env){var f=zipFs.byUri(uri,env);if(!f){throw noScheme(uri);}return f;};});
+fsStatics["newFileSystem(Ljava/nio/file/Path;"+PFS]=fsStatics["newFileSystem(Ljava/nio/file/Path;Ljava/lang/ClassLoader;"+PFS]=function(p){return zipFs.byPath(p,null);};
+fsStatics["newFileSystem(Ljava/nio/file/Path;Ljava/util/Map;"+PFS]=fsStatics["newFileSystem(Ljava/nio/file/Path;Ljava/util/Map;Ljava/lang/ClassLoader;"+PFS]=function(p,env){return zipFs.byPath(p,env);};
+_R(_JN+"file/FileSystems",{staticMethods:fsStatics});
 _R("java/security/Principal",{isInterface:true});
 _R(_JN+ATTR+"UserPrincipal",{isInterface:true,interfaces:["java/security/Principal"]});
 _R(_JN+ATTR+"GroupPrincipal",{isInterface:true,interfaces:[_JN+ATTR+"UserPrincipal"]});
@@ -11617,27 +11848,6 @@ _R(_JU+"regex/Pattern",{
 statics:{UNIX_LINES:1,CASE_INSENSITIVE:2,COMMENTS:4,MULTILINE:8,LITERAL:16,DOTALL:32,UNICODE_CASE:64,CANON_EQ:128,UNICODE_CHARACTER_CLASS:256},
 methods:patternMethods,
 staticMethods:patternStatics});
-_R(_JN+"file/FileSystem",{
-methods:{
-getSeparator(){return "/";},
-isOpen(){return true;},"isOpen()Z":RET_TRUE,
-isReadOnly(){return false;},"isReadOnly()Z":RET_FALSE,
-getPath(first,more){
-var p=toJsStr(first||"/");
-var arr=unwrapArray(more);
-if(arr&&arr.length){for(var i=0;i<arr.length;i++){p=p+"/"+toJsStr(arr[i]);}}
-return _O(_JN+"file/Path",{_path:p.replace(/\/+/g,"/")});},
-supportedFileAttributeViews(){return makeJavaSet(ctx,["basic"]);},
-getRootDirectories(){return makeJavaList(ctx,[rt.invokeStatic(_JN+"file/Paths","get","(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;",["/",[]])]);},
-getFileStores(){return makeJavaList(ctx,[ctx._fileStore]);},
-getUserPrincipalLookupService(){throw rt.makeException(_JL+"UnsupportedOperationException",null);},
-newWatchService(){return _O(_JN+"file/WatchService",{});},
-close:NOOP_FN}});
-var defaultFs=_O(_JN+"file/FileSystem",{});
-_R(_JN+"file/FileSystems",{
-staticMethods:{
-getDefault(){return defaultFs;},
-newFileSystem(){return defaultFs;}}});
 // java.util.EnumSet as the JDK has it: one element type, elements kept in ordinal order (iteration,
 // toString and toArray follow it), a type check on every add, and complementOf/range over the enum's
 // own constants.
@@ -27064,30 +27274,6 @@ getSize(){return makeLong(ctx,this._size!==undefined?this._size:-1);},
 getCompressedSize(){return makeLong(ctx,this._csize!==undefined?this._csize:-1);},
 isDirectory:_B(function(){return!!this._dir;}),
 toString(){return this._name||"";}}});
-function parseZipCdEntries(u8){
-var map=Object.create(null);
-if(!u8||u8.length<22){return map;}
-var dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength);
-var eocd=-1,minP=Math.max(0,u8.length-65557);
-for(var i=u8.length-22;i>=minP;i--){
-if(dv.getUint32(i,true)===0x06054b50){eocd=i;break;}}
-if(eocd<0){return map;}
-var cdCnt=dv.getUint16(eocd+10,true);
-var cdOff=dv.getUint32(eocd+16,true);
-var p=cdOff;
-for(var ei=0;ei<cdCnt&&p+46<=u8.length;ei++){
-if(dv.getUint32(p,true)!==0x02014b50){break;}
-var method=dv.getUint16(p+10,true);
-var csz=dv.getUint32(p+20,true);
-var usz=dv.getUint32(p+24,true);
-var nlen=dv.getUint16(p+28,true);
-var elen=dv.getUint16(p+30,true);
-var clen=dv.getUint16(p+32,true);
-var lhOff=dv.getUint32(p+42,true);
-var name=VFS.decodeUtf8(u8.subarray(p+46,p+46+nlen));
-map[name]={name:name,method:method,csz:csz,usz:usz,lhOff:lhOff};
-p+=46+nlen+elen+clen;}
-return map;}
 _R(_JU+"zip/ZipFile",{
 interfaces:[_JI+"Closeable",_JL+"AutoCloseable"],
 methods:{

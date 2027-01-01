@@ -70,6 +70,7 @@ public final class GlslEs {
 		}
 		source = lowerTextureBuffers(source);
 		source = addExplicitIntToFloatCasts(source);
+		source = lowerStructChoices(source);
 		String body;
 		int versionLineEnd;
 		if (source.contains("version")) {
@@ -107,9 +108,78 @@ public final class GlslEs {
 		return body.substring(0, insertAt) + precision + body.substring(insertAt);
 	}
 
+	private static final Pattern STRUCT_NAME = Pattern.compile("\\bstruct\\s+(\\w+)");
+
+	/** WebGL2 has no ?: between structs: return c ? a : b; and S s = c ? a : b; become an if. */
+	static String lowerStructChoices(String source) {
+		if (!source.contains("struct") || source.indexOf('?') < 0) {
+			return source;
+		}
+		Matcher names = STRUCT_NAME.matcher(source);
+		java.util.LinkedHashSet<String> structs = new java.util.LinkedHashSet<>();
+		while (names.find()) {
+			structs.add(names.group(1));
+		}
+		for (String struct : structs) {
+			Matcher function = Pattern.compile("\\b" + struct + "\\s+\\w+\\s*\\([^;{}]*\\)\\s*\\{").matcher(source);
+			for (int from = 0; function.find(from); ) {
+				int end = matchBrace(source, function.end() - 1);
+				String body = source.substring(function.end(), end);
+				String lowered = lowerChoices(body, Pattern.compile("\\b()()return\\b(?=[^;]*\\?)"));
+				source = source.substring(0, function.end()) + lowered + source.substring(end);
+				from = function.end() + lowered.length();
+				function.reset(source);
+			}
+			source = lowerChoices(source, Pattern.compile("\\b(" + struct + ")\\s+(\\w+)\\s*=(?=[^;]*\\?)"));
+		}
+		return source;
+	}
+
+	private static int matchBrace(String source, int open) {
+		int depth = 0;
+		for (int i = open; i < source.length(); i++) {
+			char c = source.charAt(i);
+			if (c == '{') depth++;
+			else if (c == '}' && --depth == 0) return i;
+		}
+		return source.length();
+	}
+
+	private static String lowerChoices(String source, Pattern statement) {
+		Matcher m = statement.matcher(source);
+		int from = 0;
+		while (m.find(from)) {
+			from = m.end();
+			int depth = 0, question = -1, colon = -1, nested = 0, end = -1;
+			for (int i = m.end(); i < source.length() && end < 0; i++) {
+				char c = source.charAt(i);
+				if (c == '(' || c == '[') depth++;
+				else if (c == ')' || c == ']') depth--;
+				else if (depth == 0 && c == ';') end = i;
+				else if (depth == 0 && c == '?') {
+					if (question < 0) question = i;
+					else if (colon < 0) nested++;
+				} else if (depth == 0 && c == ':' && colon < 0 && nested-- == 0) colon = i;
+			}
+			if (question < 0 || colon < 0 || end < 0) {
+				continue;
+			}
+			String condition = source.substring(m.end(), question).trim();
+			String yes = source.substring(question + 1, colon).trim(), no = source.substring(colon + 1, end).trim();
+			String name = m.group(2);
+			String lowered = name.isEmpty()
+				? "{ if (" + condition + ") return " + yes + "; return " + no + "; }"
+				: m.group(1) + " " + name + "; if (" + condition + ") { " + name + " = " + yes + "; } else { " + name + " = " + no + "; }";
+			from = m.start() + 1;
+			source = source.substring(0, m.start()) + lowered + source.substring(end + 1);
+			m.reset(source);
+		}
+		return source;
+	}
+
 	private static final Pattern LIGHTMAP_UV_DIV = Pattern.compile("\\buv\\s*/\\s*256\\.0");
 	private static final Pattern VERTEX_ID_DIV = Pattern.compile(
-		"\\(\\s*gl_VertexID\\s*(>>|<<|[-+*])\\s*(\\w+)\\s*\\)\\s*/\\s*(\\d+\\.\\d*)"
+		"(?<!float)\\(\\s*gl_VertexID\\s*(>>|<<|[-+*])\\s*(\\w+)\\s*\\)\\s*/\\s*(\\d+\\.\\d*)"
 	);
 	private static final Pattern TEXTURE_LOD_CALL = Pattern.compile(
 		"\\btextureLod\\s*\\(([^(),]+),([^(),]+),\\s*([^(),\\s]+)\\s*\\)"
@@ -356,7 +426,8 @@ public final class GlslEs {
 				if (bt != null) return bt;
 				String fr = funcReturns.get(fn);
 				if (fr != null) return fr;
-				return null;
+				return isMixedBuiltin(fn) || "abs".equals(fn) || "sign".equals(fn)
+					? rangeFloatType(open + 1, idx, kind, tok, scopes, fields, funcReturns, castTypeAt) : null;
 			}
 			// Parenthesized sub-expression: infer float/vec type from top-level operands inside.
 			String best = null;
@@ -431,13 +502,205 @@ public final class GlslEs {
 		return exprTypeEndingAt(endIdx, kind, tok, scopes, fields, funcReturns, castTypeAt);
 	}
 
+	/** Built-in functions without an integer form: an int among their arguments is always promoted. */
+	private static boolean isFloatOnlyBuiltin(String fn) {
+		switch (fn) {
+			case "pow": case "mod": case "step": case "smoothstep": case "mix": case "atan": case "sqrt": case "inversesqrt":
+			case "exp": case "exp2": case "log": case "log2": case "sin": case "cos": case "tan": case "asin": case "acos":
+			case "floor": case "ceil": case "fract": case "round": case "trunc": case "radians": case "degrees":
+			case "length": case "distance": case "dot": case "normalize":
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	/** Built-in functions with both forms: one float argument promotes the others. */
+	private static boolean isMixedBuiltin(String fn) {
+		return "clamp".equals(fn) || "min".equals(fn) || "max".equals(fn);
+	}
+
+	/** The float type among the operands of tok[from, to), or null. Stops at nothing but brackets. */
+	private static String rangeFloatType(
+		int from, int to, int[] kind, String[] tok,
+		ArrayList<HashMap<String, String>> scopes,
+		HashMap<String, String> fields,
+		HashMap<String, String> funcReturns,
+		String[] castTypeAt
+	) {
+		String best = null;
+		for (int j = from; j < to; j++) {
+			if ("(".equals(tok[j]) || "[".equals(tok[j])) {
+				j = "(".equals(tok[j]) ? matchForward(tok, j, "(", ")") : matchForward(tok, j, "[", "]");
+				if (j < 0 || j >= to) return best;
+			} else if (kind[j] != TOK_FLOAT && kind[j] != TOK_IDENT) {
+				if ("<".equals(tok[j]) || ">".equals(tok[j]) || "<=".equals(tok[j]) || ">=".equals(tok[j])
+					|| "==".equals(tok[j]) || "!=".equals(tok[j]) || "&&".equals(tok[j]) || "||".equals(tok[j]) || "?".equals(tok[j])) {
+					return null;
+				}
+				continue;
+			}
+			// The end of an operand: what follows does not belong to it any more.
+			if (j + 1 < to && (".".equals(tok[j + 1]) || "(".equals(tok[j + 1]) || "[".equals(tok[j + 1]))) continue;
+			String t = exprTypeEndingAt(j, kind, tok, scopes, fields, funcReturns, castTypeAt);
+			if (isGlslFloatType(t) && (best == null || "float".equals(best))) best = t;
+		}
+		return best;
+	}
+
+	/** Whether tok[from, to) is certainly a scalar int: literals, int variables, components of ivecs, and arithmetic. */
+	private static boolean isScalarIntRange(
+		int from, int to, int[] kind, String[] tok, ArrayList<HashMap<String, String>> scopes
+	) {
+		boolean any = false;
+		for (int j = from; j < to; j++) {
+			String t = tok[j];
+			if (kind[j] == TOK_INT) {
+				any = true;
+			} else if (kind[j] == TOK_IDENT) {
+				if (("int".equals(t) || "uint".equals(t)) && j + 1 < to && "(".equals(tok[j + 1])) {
+					j = matchForward(tok, j + 1, "(", ")");
+					if (j < 0 || j >= to) return false;
+				} else if ((isMixedBuiltin(t) || "abs".equals(t) || "sign".equals(t)) && j + 1 < to && "(".equals(tok[j + 1])) {
+					int close = matchForward(tok, j + 1, "(", ")");
+					if (close < 0 || close >= to) return false;
+					for (int a = j + 2; a < close; ) {
+						int e = expressionEnd(tok, a);
+						if (!isScalarIntRange(a, e, kind, tok, scopes)) return false;
+						a = e + 1;
+					}
+					j = close;
+				} else {
+					String type = lookupScopeType(scopes, t);
+					if (type == null) return false;
+					while (j + 1 < to && ".".equals(tok[j + 1])) {
+						if (j + 2 >= to || !isGlslIntVecType(type) || tok[j + 2].length() != 1 || !isSwizzle(tok[j + 2])) return false;
+						type = "int";
+						j += 2;
+					}
+					if (!isGlslScalarIntType(type) || j + 1 < to && ("[".equals(tok[j + 1]) || "(".equals(tok[j + 1]))) return false;
+				}
+				any = true;
+			} else if (!("+".equals(t) || "-".equals(t) || "*".equals(t) || "/".equals(t) || "%".equals(t) || "(".equals(t) || ")".equals(t))) {
+				return false;
+			}
+		}
+		return any;
+	}
+
+	/** Where the expression starting at from ends: at a comma, a semicolon or the bracket around it. */
+	private static int expressionEnd(String[] tok, int from) {
+		int depth = 0;
+		for (int j = from; j < tok.length; j++) {
+			String t = tok[j];
+			if ("(".equals(t) || "[".equals(t)) {
+				depth++;
+			} else if (")".equals(t) || "]".equals(t)) {
+				if (depth-- == 0) return j;
+			} else if (depth == 0 && (",".equals(t) || ";".equals(t) || "{".equals(t) || "}".equals(t))) {
+				return j;
+			}
+		}
+		return tok.length;
+	}
+
+	/** Makes the int expression tok[from, to) a float where desktop GLSL promotes it. False if it is none. */
+	private static boolean promote(
+		int from, int to, int[] kind, String[] tok, String[] prefix, String[] suffix, ArrayList<HashMap<String, String>> scopes
+	) {
+		int at = from;
+		while (at < to && ("+".equals(tok[at]) || "-".equals(tok[at]))) at++;
+		if (at + 1 == to && kind[at] == TOK_INT) {
+			if (suffix[at] != null) return false;
+			suffix[at] = ".0";
+			kind[at] = TOK_FLOAT;
+			return true;
+		}
+		if (from >= to || !isScalarIntRange(from, to, kind, tok, scopes)) return false;
+		for (int j = from; j < to; j++) {
+			if (prefix[j] != null || suffix[j] != null) return false;
+		}
+		prefix[from] = "float(";
+		suffix[to - 1] = ")";
+		return true;
+	}
+
+	private static boolean endsOperand(int i, int[] kind, String[] tok) {
+		return kind[i] == TOK_INT || kind[i] == TOK_FLOAT || ")".equals(tok[i]) || "]".equals(tok[i])
+			|| Character.isDigit(tok[i].charAt(0)) || kind[i] == TOK_IDENT && !isStatementWord(tok[i]);
+	}
+
+	private static boolean isStatementWord(String s) {
+		return "return".equals(s) || "if".equals(s) || "while".equals(s) || "for".equals(s) || "switch".equals(s)
+			|| "else".equals(s) || "do".equals(s) || "case".equals(s);
+	}
+
+	private static boolean isProductOp(String op) {
+		return "*".equals(op) || "/".equals(op) || "%".equals(op);
+	}
+
+	/** Where the operand in front of tok[end] starts: one value (level 0), a product (1) or a sum (2). */
+	private static int operandStart(int end, int level, int[] kind, String[] tok) {
+		int j = end;
+		while (true) {
+			// One value with its calls, indices and components.
+			while (true) {
+				if (--j < 0 || !endsOperand(j, kind, tok)) return -1;
+				while (")".equals(tok[j]) || "]".equals(tok[j])) {
+					j = ")".equals(tok[j]) ? matchBackward(tok, j, "(", ")") : matchBackward(tok, j, "[", "]");
+					if (j < 0) return -1;
+					if (j == 0 || !endsOperand(j - 1, kind, tok)) break;
+					j--;
+				}
+				if (j < 1 || !".".equals(tok[j - 1])) break;
+				j--;
+			}
+			while (j > 0 && ("-".equals(tok[j - 1]) || "+".equals(tok[j - 1])) && (j == 1 || !endsOperand(j - 2, kind, tok))) j--;
+			if (j == 0) return 0;
+			String op = tok[j - 1];
+			if (!(level >= 1 && isProductOp(op) || level == 2 && ("+".equals(op) || "-".equals(op)))) return j;
+			j--;
+		}
+	}
+
+	/** Where the operand starting at from ends. */
+	private static int operandEnd(int from, int level, int[] kind, String[] tok) {
+		int n = tok.length, j = from;
+		while (true) {
+			while (j < n && ("-".equals(tok[j]) || "+".equals(tok[j]))) j++;
+			if (j >= n) return -1;
+			if (!"(".equals(tok[j])) j++;
+			while (j < n && ("(".equals(tok[j]) || "[".equals(tok[j]) || ".".equals(tok[j]))) {
+				j = ".".equals(tok[j]) ? j + 1 : "(".equals(tok[j]) ? matchForward(tok, j, "(", ")") : matchForward(tok, j, "[", "]");
+				if (j < 0) return -1;
+				j++;
+			}
+			if (j >= n || !(level >= 1 && isProductOp(tok[j]) || level == 2 && ("+".equals(tok[j]) || "-".equals(tok[j])))) return Math.min(j, n);
+			j++;
+		}
+	}
+
+	/** Promotes the int operand of the operator at i if its other operand is a float. */
+	private static boolean promoteBeside(
+		int i, int leftLevel, int rightLevel, int[] kind, String[] tok, String[] prefix, String[] suffix, String[] castTypeAt,
+		ArrayList<HashMap<String, String>> scopes, HashMap<String, String> fields, HashMap<String, String> funcReturns
+	) {
+		int from = operandStart(i, leftLevel, kind, tok), to = operandEnd(i + 1, rightLevel, kind, tok);
+		if (from < 0 || to < 0) return false;
+		String left = rangeFloatType(from, i, kind, tok, scopes, fields, funcReturns, castTypeAt);
+		String right = rangeFloatType(i + 1, to, kind, tok, scopes, fields, funcReturns, castTypeAt);
+		if (left != null && right == null) return promote(i + 1, to, kind, tok, prefix, suffix, scopes);
+		return right != null && left == null && promote(from, i, kind, tok, prefix, suffix, scopes);
+	}
+
 	/**
 	 * Rewrites desktop GLSL implicit int/ivec -> float/vec conversions that WebGL2 GLSL ES 3.00 rejects:
 	 *  - vec2/vec3 initialization or assignment from textureSize(...) (ivec2/ivec3 -> vec2/vec3)
 	 *  - float/vec binary arithmetic (+, -, *, /) and compound assignments with int literals or int variables
-	 *  - float variable initialization/assignment from a bare integer literal (e.g. const float x = 2;)
+	 *  - float variable initialization/assignment from an integer expression (e.g. const float x = 2;)
+	 *  - int arguments of built-in and of the shader's own functions, returned ints and comparisons with int literals
 	 */
-	static String fixImplicitIntToFloat(String source) {
+	public static String fixImplicitIntToFloat(String source) {
 		final int len = source.length();
 		int cap = Math.max(64, len / 4);
 		int[] kind = new int[cap];
@@ -585,6 +848,9 @@ public final class GlslEs {
 		HashMap<String, String> fields = new HashMap<>();
 		HashMap<String, String> funcReturns = new HashMap<>();
 		HashMap<String, String> pendingParams = null;
+		// Parameter types of the shader's own functions. An overloaded name has none, its ints may mean another one.
+		HashMap<String, String[]> funcParams = new HashMap<>();
+		String returnType = null;
 
 		String[] prefix = new String[n];
 		String[] suffix = new String[n];
@@ -684,6 +950,15 @@ public final class GlslEs {
 				}
 				// Variable or function declaration.
 				String declType = d < n ? glslKnownType(tok[d]) : null;
+				// A function of another type: void, a struct or an array.
+				if (d < n && scopes.size() == 1 && kind[d] == TOK_IDENT) {
+					int q = d + 1;
+					if (q < n && "[".equals(tok[q])) q = matchForward(tok, q, "[", "]") + 1;
+					if (q > 0 && q + 1 < n && kind[q] == TOK_IDENT && "(".equals(tok[q + 1]) && (declType == null || q > d + 1)) {
+						declType = "other";
+						d = q - 1;
+					}
+				}
 				if (declType != null && d + 1 < n && kind[d + 1] == TOK_IDENT) {
 					String name = tok[d + 1];
 					if (d + 2 < n && "(".equals(tok[d + 2])) {
@@ -693,18 +968,30 @@ public final class GlslEs {
 							if (isGlslFloatType(declType)) {
 								funcReturns.put(name, declType);
 							}
-							if (close + 1 < n && "{".equals(tok[close + 1])) {
-								pendingParams = new HashMap<>();
-								int pm = d + 3;
-								while (pm < close) {
-									while (pm < close && isGlslQualifier(tok[pm])) pm++;
-									String pt = pm < close ? glslKnownType(tok[pm]) : null;
-									if (pt != null && pm + 1 < close && kind[pm + 1] == TOK_IDENT) {
-										pendingParams.put(tok[pm + 1], pt);
-									}
-									while (pm < close && !",".equals(tok[pm])) pm++;
+							ArrayList<String> paramTypes = new ArrayList<>();
+							HashMap<String, String> params = new HashMap<>();
+							int pm = d + 3;
+							while (pm < close) {
+								boolean written = false;
+								while (pm < close && isGlslQualifier(tok[pm])) {
+									if ("out".equals(tok[pm]) || "inout".equals(tok[pm])) written = true;
 									pm++;
 								}
+								String pt = pm < close ? glslKnownType(tok[pm]) : null;
+								if (pt != null && pm + 1 < close && kind[pm + 1] == TOK_IDENT) {
+									params.put(tok[pm + 1], pt);
+								}
+								boolean plain = !written && (pm + 2 >= close || !"[".equals(tok[pm + 1]) && !"[".equals(tok[pm + 2]));
+								paramTypes.add(plain && pt != null ? pt : "");
+								while (pm < close && !",".equals(tok[pm])) pm++;
+								pm++;
+							}
+							String[] types = paramTypes.toArray(new String[0]);
+							String[] known = funcParams.get(name);
+							funcParams.put(name, known == null || java.util.Arrays.equals(known, types) ? types : new String[0]);
+							if (close + 1 < n && "{".equals(tok[close + 1])) {
+								pendingParams = params;
+								returnType = declType;
 							}
 							i = close;
 							atStmtStart = false;
@@ -727,6 +1014,61 @@ public final class GlslEs {
 					}
 				}
 				atStmtStart = false;
+			}
+
+			if (kind[i] == TOK_IDENT && "return".equals(t) && "float".equals(returnType)) {
+				changed |= promote(i + 1, expressionEnd(tok, i + 1), kind, tok, prefix, suffix, scopes);
+				continue;
+			}
+
+			// Ints given to a function that takes floats. The arguments themselves are looked at afterwards.
+			if (kind[i] == TOK_IDENT && i + 1 < n && "(".equals(tok[i + 1])) {
+				boolean only = isFloatOnlyBuiltin(t), mixed = isMixedBuiltin(t);
+				String[] types = funcParams.get(t);
+				if (types != null || only || mixed) {
+					int close = matchForward(tok, i + 1, "(", ")");
+					boolean floats = only;
+					if (types == null && !only && close > 0) {
+						for (int a = i + 2; a < close && !floats; ) {
+							int e = expressionEnd(tok, a);
+							floats = rangeFloatType(a, e, kind, tok, scopes, fields, funcReturns, castTypeAt) != null;
+							a = e + 1;
+						}
+					}
+					int arg = 0;
+					for (int a = i + 2; close > 0 && a < close; arg++) {
+						int e = expressionEnd(tok, a);
+						if (types == null ? floats : arg < types.length && "float".equals(types[arg])) {
+							changed |= promote(a, e, kind, tok, prefix, suffix, scopes);
+						}
+						a = e + 1;
+					}
+				}
+			}
+
+			// float[](0, 1)
+			if ("]".equals(t) && i + 1 < n && "(".equals(tok[i + 1])) {
+				int open = matchBackward(tok, i, "[", "]"), close = matchForward(tok, i + 1, "(", ")");
+				if (open > 0 && "float".equals(tok[open - 1])) {
+					for (int a = i + 2; a < close; ) {
+						int e = expressionEnd(tok, a);
+						changed |= promote(a, e, kind, tok, prefix, suffix, scopes);
+						a = e + 1;
+					}
+				}
+			}
+
+			// An int expression beside a float one. Comparisons take sums, sums take products, products take operands.
+			if ("<".equals(t) || ">".equals(t) || "<=".equals(t) || ">=".equals(t) || "==".equals(t) || "!=".equals(t)) {
+				changed |= promoteBeside(i, 2, 2, kind, tok, prefix, suffix, castTypeAt, scopes, fields, funcReturns);
+				continue;
+			}
+			if (i > 0 && ("+".equals(t) || "-".equals(t) || "*".equals(t) || "/".equals(t)) && endsOperand(i - 1, kind, tok)) {
+				int level = "+".equals(t) || "-".equals(t) ? 2 : 1;
+				if (promoteBeside(i, level, level - 1, kind, tok, prefix, suffix, castTypeAt, scopes, fields, funcReturns)) {
+					changed = true;
+					continue;
+				}
 			}
 
 			// 1. Implicit ivec2/ivec3 -> vec2/vec3/float from textureSize(...).
@@ -790,6 +1132,8 @@ public final class GlslEs {
 							suffix[r] = ".0";
 							kind[r] = TOK_FLOAT;
 							changed = true;
+						} else if (!compound) {
+							changed |= promote(i + 1, r + 1, kind, tok, prefix, suffix, scopes);
 						} else if (compound && kind[r] == TOK_IDENT && prefix[r] == null && suffix[r] == null) {
 							String rt = lookupScopeType(scopes, tok[r]);
 							if (isGlslScalarIntType(rt)) {
@@ -806,6 +1150,8 @@ public final class GlslEs {
 								}
 							}
 						}
+					} else {
+						changed |= promote(i + 1, expressionEnd(tok, i + 1), kind, tok, prefix, suffix, scopes);
 					}
 				}
 				continue;

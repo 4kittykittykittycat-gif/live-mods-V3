@@ -62,7 +62,15 @@ public final class WebMixinService implements IMixinService, IClassProvider, ICl
 		}
 		ClassNode node = new ClassNode();
 		new ClassReader(bytes).accept(node, readerFlags);
-		skipMissing(node);
+		AnnotationNode mixin = Annotations.getInvisible(node, Mixin.class);
+		if (mixin != null) {
+			List<String> targets = new ArrayList<>(Annotations.getValue(mixin, "targets", true));
+			for (Type type : Annotations.<Type>getValue(mixin, "value", true)) {
+				targets.add(type.getInternalName());
+			}
+			skipMissing(node, targets);
+			Moved.follow(node, targets);
+		}
 		return node;
 	}
 
@@ -71,14 +79,9 @@ public final class WebMixinService implements IMixinService, IClassProvider, ICl
 	 * keeps some classes from mods on purpose, and has no use for others, such as the launcher's main class. A mixin that
 	 * names one counts as @Pseudo, as Mixin treated it before: that target is passed over and the rest applies.
 	 */
-	private static void skipMissing(ClassNode node) {
-		AnnotationNode mixin = Annotations.getInvisible(node, Mixin.class);
-		if (mixin == null || Annotations.getInvisible(node, Pseudo.class) != null) {
+	private static void skipMissing(ClassNode node, List<String> targets) {
+		if (Annotations.getInvisible(node, Pseudo.class) != null) {
 			return;
-		}
-		List<String> targets = new ArrayList<>(Annotations.getValue(mixin, "targets", true));
-		for (Type type : Annotations.<Type>getValue(mixin, "value", true)) {
-			targets.add(type.getInternalName());
 		}
 		for (String target : targets) {
 			String name = target.replace('.', '/');
