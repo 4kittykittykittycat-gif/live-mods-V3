@@ -89056,7 +89056,7 @@ engine.answer(SI,"install("+L+")V",function(r,s,to){if(to!==s.current||s.lazy)ai
 /** Wires exact Fabric API registration/mutation triggers to wake dormant mixins on demand. */
 function engineFabricDormant(rt,engine){
 if(!engine||typeof engine.watchCall!=="function"||!engine.mixins||engine.mixins.dormant.length===0)return;
-const wake=function(g){engine.wakeDormant(g);};
+const wake=function(g){if(g==="hud_elements")rt._modsDrawHud();engine.wakeDormant(g);};
 const watch=function(cls,key,cb,once){if(rt._classExists(cls))engine.watchCall(cls,key,cb,once);};
 const wakeOn=function(cls,key,groups){
 const gs=_IA(groups)?groups:[groups];
@@ -91623,15 +91623,6 @@ clsObj.methods["stopJei()V"]=_mkCompiledFn(function(r,self){
 cancelDeferred(self);
 if(!origStopFn)origStopFn=r.compileMethod(clsObj,origStopDef);
 return origStopFn(r,[self]);});}}
-if(clsObj.name==="net/fabricmc/fabric/impl/client/rendering/hud/HudElementRegistryImpl"){
-for(const k of Object.keys(mDefs)){
-const md=mDefs[k];
-if(!md.code||!/^(?:add|attach|replace|remove)[A-Z]/.test(md.name))continue;
-let own=null;
-clsObj.methods[k]=_mkCompiledFn(function(r,...a){
-if(own===null)own=r.compileMethod(clsObj,md);
-r._modsDrawHud();
-return own(r,a);});}}
 if(clsObj.name==="net/fabricmc/fabric/api/client/screen/v1/ScreenEvents"){
 const seDesc="(Lnet/minecraft/client/gui/screens/Screen;)Lnet/fabricmc/fabric/api/event/Event;";
 const mkScreenBridge=function(oldNm,newNm,oldIface,newIface,oldMeth,newMeth){
