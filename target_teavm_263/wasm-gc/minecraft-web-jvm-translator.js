@@ -29206,6 +29206,8 @@ return _getDefFs();},
 "newFileSystem(Ljava/net/URI;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(uri){if(!uri)throw _mEx(_NPE,"uri");return _getDefFs();},
 "newFileSystem(Ljava/nio/file/Path;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(p){if(!p)throw _mEx(_NPE,"path");return _getDefFs();},
 "getPath(Ljava/net/URI;)Ljava/nio/file/Path;"(uri){return _pathFromUri(uri);},
+"getFileAttributeView(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/FileAttributeView;"(p,c,o){return _is(_JNF+"Files","getFileAttributeView","(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/FileAttributeView;",[p,c,o]);},
+"readAttributes(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/BasicFileAttributes;"(p,c,o){return _is(_JNF+"Files","readAttributes","(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/BasicFileAttributes;",[p,c,o]);},
 "isHidden(Ljava/nio/file/Path;)Z"(p){if(!p)throw _mEx(_NPE,"path");const s=pathStrOf(p),b=s.slice(s.lastIndexOf("/")+1);return(b.length>1&&b.charCodeAt(0)===46)?1:0;},
 "isSameFile(Ljava/nio/file/Path;Ljava/nio/file/Path;)Z"(a,b){if(!a||!b)throw _mEx(_NPE,"path");return pathStrOf(a)===pathStrOf(b)?1:0;},
 "checkAccess(Ljava/nio/file/Path;[Ljava/nio/file/AccessMode;)V"(p){
@@ -42771,17 +42773,9 @@ const ok=(typeof matcher.__jsCallable==="function")?matcher.__jsCallable.call(ma
 if(ok)out.push(p);}
 const oa=_oa(_JNF+"Path",out.length);for(let i=0;i<out.length;i++)oa[i]=out[i];
 return _is(_JUS+"Stream","of","([Ljava/lang/Object;)Ljava/util/stream/Stream;",[oa]);};
-const _r5FilesSetAttr=function(path,attr){
-if(path==null)throw _mEx(_NPE,"path");
-if(attr==null)throw _mEx(_NPE,"attribute");
-return path;};
 _reg(_JNF+"Files",{
 staticMethods:{
-"find(Ljava/nio/file/Path;ILjava/util/function/BiPredicate;[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;":_r5FilesFind,
-"setAttribute(Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/Object;[Ljava/nio/file/LinkOption;)Ljava/nio/file/Path;":_r5FilesSetAttr},
-methods:{
-"find(Ljava/nio/file/Path;ILjava/util/function/BiPredicate;[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;":_r5FilesFind,
-"setAttribute(Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/Object;[Ljava/nio/file/LinkOption;)Ljava/nio/file/Path;":_r5FilesSetAttr}});
+"find(Ljava/nio/file/Path;ILjava/util/function/BiPredicate;[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;":_r5FilesFind}});
 const _r5ColSens=["base","accent","variant","variant"];
 const _r5MkCollator=function(loc){
 const tag=loc?(loc._tag||loc._lang||undefined):undefined;
