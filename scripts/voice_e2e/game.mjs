@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Two players in the real game with Simple Voice Chat, on a real Fabric server: does each of them hear the other?
 //   node scripts/voice_e2e/game.mjs --site site --java /jdk25/bin/java --relay /path/to/vex [--out build/voice-game]
+//   ... --check-server   only starts the server, the relays and a first connection through them: needs no site
 // Alice's microphone is a 440 Hz tone and Bob's a 660 Hz tone. Passed means: both joined, the server validated both
 // voice connections, Bob's page plays 440 Hz and Alice's page plays 660 Hz. Everything runs on this machine.
 import fs from "node:fs"; import path from "node:path"; import { spawn } from "node:child_process";
@@ -133,6 +134,20 @@ try {
 	const srv = await server(); say("server ready");
 	start("relay", VEX, [], { env: { ...process.env, BIND: "127.0.0.1:8080", ALLOW_ORIGIN: "*", LAN_DISABLE: "true" } });
 	udp = createRelay({ allow: ["127.0.0.1", "localhost"], allowPrivate: true }); await new Promise((ok) => udp.server.listen(8090, "127.0.0.1", ok));
+	if (args.includes("--check-server")) {
+		// The game reaches the server through a Wisp stream: packet = type u8, stream u32, payload; connect = TCP u8, port u16, host.
+		const ws = new WebSocket("ws://127.0.0.1:8080/socket/"); ws.binaryType = "arraybuffer"; const got = [];
+		await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(new Error("The relay refused the connection")); }); ws.onmessage = (m) => got.push(Buffer.from(m.data));
+		const send = (type, body) => { const b = Buffer.alloc(5 + body.length); b[0] = type; b.writeUInt32LE(1, 1); body.copy(b, 5); ws.send(b); };
+		send(1, Buffer.concat([Buffer.from([1, 25565 & 255, 25565 >> 8]), Buffer.from("127.0.0.1")]));
+		const str = (t) => Buffer.concat([Buffer.from([t.length]), Buffer.from(t)]), packet = (b) => Buffer.concat([Buffer.from([b.length]), b]);
+		send(2, Buffer.concat([packet(Buffer.concat([Buffer.from([0, 0]), str("127.0.0.1"), Buffer.from([25565 >> 8, 25565 & 255, 1])])), packet(Buffer.from([0]))]));
+		const status = await until("the server's status through the relay", 20000, () => /"version".*"protocol"/s.exec(Buffer.concat(got.filter((b) => b[0] === 2).map((b) => b.subarray(5))).toString("latin1")));
+		say("status: " + status[0].slice(0, 300)); ws.close();
+		await until("the voice server", 20000, () => /voice chat server|Voice server/i.test(srv.text));
+		console.log(srv.text.split("\n").filter((l) => /voice/i.test(l)).join("\n")); result.ok = true;
+		for (const p of children) p.kill("SIGKILL"); console.log("VOICE_SERVER PASS"); process.exit(0);
+	}
 	start("site", "python3", [path.join(REPO, "scripts/serve_minecraft_web.py"), "--web", SITE, "--port", "8264"], {});
 	await until("the site's server", 60000, async () => { try { return (await fetch("http://127.0.0.1:8264/webcraft-version.json")).ok; } catch { return false; } });
 	const relays = { tcp: "ws://127.0.0.1:8080/socket/", udp: "ws://127.0.0.1:8090" }, players = [];
