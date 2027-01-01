@@ -527,6 +527,12 @@ final class WebGpuDevice implements GpuDeviceBackend {
 		int[][] vertBindings = null;
 		int[][] fragBindings = null;
 		Map<String, Integer> inputs = new HashMap<>();
+		Map<String, GpuFormat> texelFormats = new HashMap<>();
+		for (var uniform : createInfo.uniforms()) {
+			if (uniform.gpuFormat() != null) {
+				texelFormats.put(uniform.name(), uniform.gpuFormat());
+			}
+		}
 
 		for (BackendRenderPipeline.CreateInfo.Shader shader : createInfo.shaders()) {
 			if (!(shader.module() instanceof SPIRVModule sm)) {
@@ -535,7 +541,7 @@ final class WebGpuDevice implements GpuDeviceBackend {
 			}
 			boolean isFrag = sm.type() == ShaderType.FRAGMENT;
 			if (sm.runtimeShader != null) {
-				String glsl450 = sm.runtimeShader.emitVulkanGlsl450(this.bindingOf);
+				String glsl450 = sm.runtimeShader.emitVulkanGlsl450(this.bindingOf, texelFormats);
 				String cacheKey = (isFrag ? "F:" : "V:") + glsl450;
 				RuntimeStage stage = this.runtimeStages.get(cacheKey);
 				if (stage == null) {
