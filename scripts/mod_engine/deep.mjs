@@ -131,6 +131,21 @@ function deepWork(what, arg, r) {
     }
     if (what === "close") { call(gui(), "setScreen", "(L" + screenType + ";)V", [null]); return true; }
     if (what === "screen") { const s = call(gui(), "screen", "()L" + screenType + ";"); return s ? r._getClassName(s).split("/").pop() : ""; }
+    if (what === "tabs" || what === "tab") {
+        const T = "net/minecraft/world/item/CreativeModeTab", reg = r.getStatic("net/minecraft/core/registries/BuiltInRegistries", "CREATIVE_MODE_TAB", "Lnet/minecraft/core/Registry;");
+        const id = x => r.invokeStatic("net/minecraft/resources/Identifier", "parse", "(Ljava/lang/String;)Lnet/minecraft/resources/Identifier;", [x]);
+        const tab = x => r.invokeInterface(reg, "net/minecraft/core/Registry", "getValue", "(Lnet/minecraft/resources/Identifier;)Ljava/lang/Object;", [id(x)]);
+        if (what === "tabs") return list(r.invokeInterface(reg, "net/minecraft/core/Registry", "keySet", "()Ljava/util/Set;", [])).map(i => String(call(i, "toString", "()Ljava/lang/String;")))
+            .filter(x => !x.startsWith("minecraft:")).filter(x => call(tab(x), "shouldDisplay", "()Z")).sort();
+        const C = "net/minecraft/client/gui/screens/inventory/CreativeModeInventoryScreen", s = call(gui(), "screen", "()L" + screenType + ";");
+        if (!s || !r.isInstanceOf(s, C)) return false;
+        r.invokeSpecial(s, C, "selectTab", "(L" + T + ";)V", [tab(arg)]);
+        return true;
+    }
+    if (what === "worlds") {
+        const c = call(client, "getConnection", "()Lnet/minecraft/client/multiplayer/ClientPacketListener;");
+        return list(call(c, "levels", "()Ljava/util/Set;")).map(k => String(call(call(k, "identifier", "()Lnet/minecraft/resources/Identifier;"), "toString", "()Ljava/lang/String;")));
+    }
     throw Error("Unknown " + what);
 }
 }
@@ -165,7 +180,7 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         (out.ms ||= {})[name] = Date.now() - from;
         (out.logLines ||= {})[name] = [mark, log.length];
     };
-    const shots = {n:0}, picture = name => shots.n++ < 12 ? shot("deep-" + name) : null;
+    const shots = {n:0}, picture = name => shots.n++ < 22 ? shot("deep-" + name) : null;
     await chat("/gamerule advance_time false"); await chat("/time set day"); await chat("/gamerule spawn_mobs false"); await chat("/difficulty easy"); await sleep(800);
 
     await step("items", async () => {
@@ -302,6 +317,54 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         out.moved = {from:a, to:b};
         for (let i = 0; i < 4; i++) { await driver.press("left", 200); }
     });
+    await chat("/gamerule keep_inventory true"); await sleep(300);
+    await step("creative", async () => {
+        const all = await page("tabs"); out.tabs = {all:all.length, opened:0};
+        if (!all.length) return;
+        await chat("/gamemode creative"); await sleep(1200);
+        await key("e", "KeyE", 69); await sleep(2500);
+        for (const t of all.slice(0, 12)) {
+            if (!await page("tab", t)) { notes.push("no creative inventory, but " + await page("screen")); break; }
+            await sleep(900); out.tabs.opened++;
+            // Over the items, for their tooltips.
+            for (const [x, y] of [[330, 260], [460, 260], [560, 330]]) { await driver.move(x, y); await sleep(200); }
+            await picture("tab-" + t.replace(/[^a-z0-9]+/g, "-"));
+        }
+        await key("Escape", "Escape", 27); await sleep(700);
+    });
+    const where = () => ev("(s => [s.x, s.y, s.z, s.dimension])(EaglerMods.getState())");
+    await step("worlds", async () => {
+        const worlds = await page("worlds"), home = await where(); out.worlds = {all:worlds, been:[]};
+        await chat("/gamemode spectator"); await sleep(600);
+        const mine = worlds.filter(w => !w.startsWith("minecraft:")).slice(0, 3);
+        for (const w of ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end", ...mine]) {
+            await chat(`/execute in ${w} run tp @s ${w === "minecraft:the_end" ? "0 90 0" : w === "minecraft:overworld" ? "2500 130 -1800" : "300 80 300"}`);
+            const short = w.slice(w.indexOf(":") + 1);
+            await waitEv(`(s => !!s && s.inWorld && !!s.player && !(s.screenName || s.screen) && String(s.dimension).includes(${JSON.stringify(short)}))(EaglerMods.getState())`, 90000, "arriving in " + w);
+            await sleep(7000); out.worlds.been.push(w); await picture("world-" + short.replace(/[^a-z0-9]+/g, "-"));
+        }
+        await chat(`/execute in minecraft:overworld run tp @s ${home.slice(0, 3).map(n => n.toFixed(2)).join(" ")}`);
+        await waitEv('String(EaglerMods.getState().dimension).includes("overworld")', 90000, "coming home"); await sleep(3000);
+        await chat("/gamemode survival"); await sleep(500);
+    });
+    await step("fight", async () => {
+        await chat("/effect give @s minecraft:resistance 40 4 true"); await chat("/time set midnight");
+        for (const m of ["zombie", "skeleton", "spider"]) await chat(`/summon minecraft:${m} ~2 ~ ~2`);
+        await chat("/give @s minecraft:iron_sword"); await sleep(1500);
+        for (let i = 0; i < 5; i++) { await driver.press("left", 120); await sleep(300); }
+        await chat("/summon minecraft:creeper ~3 ~ ~3 {ignited:1b}"); await chat("/summon minecraft:tnt ~5 ~ ~ {fuse:20}"); await chat("/summon minecraft:lightning_bolt ~6 ~ ~6");
+        await sleep(5000); await chat("/time set day"); await chat("/kill @e[type=!minecraft:player]"); await sleep(800);
+    });
+    await step("death", async () => {
+        await chat("/gamemode survival"); await chat("/effect clear @s"); await sleep(500);
+        await chat("/kill @s");
+        await waitEv(`/Death/.test((${deepPage})("screen"))`, 20000, "the death screen");
+        await sleep(2500); await picture("death");
+        const again = (await ev(`(${screenProbe})("destinations")`))?.buttons.find(b => b?.active && /Respawn/.test(b.label));
+        if (!again) throw Error("no Respawn button");
+        await click(...again.point);
+        await waitEv(inWorld, 60000, "respawn"); await sleep(1500); out.respawned = true;
+    });
     for (const id of modIds) if (Object.hasOwn(TRIALS, id)) await step("trial", async () => {
         out.trial = {};
         problems.push(...await TRIALS[id]({...driver, page}, Object.defineProperty(out.trial, "reload", {value:reload})));
@@ -313,5 +376,12 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         for (let i = 0; i < 10; i++) { out.rejoin.have = (await page("inventory")).length; if (out.rejoin.have >= had) break; await sleep(1000); }
         if (out.rejoin.have < had) problems.push(`after rejoining ${out.rejoin.have} of ${had} stacks are left`);
     });
+    // Crashes the game survived: a player sees a stutter, a frozen picture or a feature that stopped.
+    const crashes = new Map();
+    for (const l of log) {
+        const m = !/reviewed/.test(l) && l.match(/frame attempt \d+ failed|server tick failed|Background task uncaught exception[^:]*: .*|loop in .* ran \d+ ms .*aborted|Ticking (?:block )?entity|ReportedException: .*|Inspector\.targetCrashed|memory access out of bounds|Maximum call stack size exceeded|RuntimeError: .*/);
+        if (m) { const k = m[0].replace(/\d+/g, "#").slice(0, 220); crashes.set(k, (crashes.get(k) || 0) + 1); }
+    }
+    if (crashes.size) { out.crashes = [...crashes].slice(0, 12); problems.push("crashes in the log: " + out.crashes.map(c => c[1] + "x " + c[0]).join(" | ").slice(0, 500)); }
     out.ok = !problems.length;
 }
