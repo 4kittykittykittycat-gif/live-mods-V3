@@ -1023,7 +1023,7 @@
         {
           "path": "port263/java/net/minecraft/client/gui/screens/worldselection/CreateWorldScreen.java",
           "edits": "port263/net/minecraft/client/gui/screens/worldselection/CreateWorldScreen.json",
-          "sha256": "53edaeeddfdd63c4027e83c7f0d66fee9b1a19d54183ef496138ed4502d77281"
+          "sha256": "447c83db5659e5dca288308c143749d936e1a73cd4e91e2a17383e6d8faf943f"
         }
       ]
     },
@@ -1237,7 +1237,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/particle/ParticleResources.java",
           "edits": "twins/net/minecraft/client/particle/ParticleResources.json",
-          "sha256": "c99481386bf00d4c1b0fdb1f09c1b1210ed94305644e8b92e418bd3d5bf8ef2d"
+          "sha256": "6e8139796cbb705965a42c55b4d732deb45cefd45e87bd318d64f6998024db71"
         }
       ]
     },
