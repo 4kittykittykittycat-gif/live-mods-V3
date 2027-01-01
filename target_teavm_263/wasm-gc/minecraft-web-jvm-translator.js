@@ -32839,7 +32839,8 @@ const _slc=_OL+"spi/LoggerContext",_clc=_OL+"core/LoggerContext",_cfg=_OL+"core/
 const _mkLCfg=function(nm,parent){return{__cls:_lcfg,_name:nm,_level:null,_filters:[],_appenders:[],_additive:true,_parent:parent||null};};
 const _rootLCfg=_mkLCfg("",null),_logCfgs=new Map([["",_rootLCfg]]);
 _rootLCfg._level=log4jInfoLvl;
-const _sharedLogCfg={__cls:_cfg,_name:"Default",_filters:[]};
+// The game's log4j2.xml makes one of these on a desktop.
+const _sharedLogCfg={__cls:_OL+"core/config/xml/XmlConfiguration",_name:"Default",_filters:[]};
 const _sharedLogCtx={__cls:_clc,_name:"Default",_config:_sharedLogCfg};
 let _logChanged=false;
 /** The configuration that counts for a logger: its own, or the one of the nearest name above. */
@@ -32885,7 +32886,8 @@ _thread:_iv(_is(_JL+"Thread","currentThread","()Ljava/lang/Thread;",_EA),"getNam
 for(let c=cfg;c;c=c._parent){
 if(_eventDenied(c._filters,ev))return false;
 for(const a of c._appenders.slice()){
-if(a.level&&lvl._intLevel>a.level._intLevel||a.filter&&_eventDenied([a.filter],ev))continue;
+if(a.level&&lvl._intLevel>a.level._intLevel||a.filter&&_eventDenied([a.filter],ev)
+||a.app._filter&&_iio(a.app,_aflb)&&_iv(a.app,"isFiltered","(L"+_lev0+";)Z",[ev]))continue;
 _ii(a.app,_app,"append","(L"+_lev0+";)V",[ev]);}
 if(!c._additive)return false;}
 }catch(e){
@@ -32945,7 +32947,8 @@ filter(a,_l,m){
 const mk=arguments.length===1?_ii(a,_lev0,"getMarker","()"+_mrk,_EA):m;
 return mk&&_ii(mk,_OL+"Marker","isInstanceOf","("+_LS+")Z",[this._marker])?this._onMatch:this._onMismatch;}}});
 _reg(_app,{fallbackOnly:true,isInterface:true});
-_reg(_OL+"core/config/AppenderRef",{fallbackOnly:true,methods:withBare({"getRef()Ljava/lang/String;"(){return this._ref;}})});
+_reg(_OL+"core/config/AppenderRef",{fallbackOnly:true,staticMethods:withBare({
+["createAppenderRef("+_LS+_lev+"Lorg/apache/logging/log4j/core/Filter;)Lorg/apache/logging/log4j/core/config/AppenderRef;"](ref,level,filter){return{__cls:_OL+"core/config/AppenderRef",_ref:ref,_level:level,_filter:filter};}}),methods:withBare({"getRef()Ljava/lang/String;"(){return this._ref;}})});
 _reg(_lcfg,{fallbackOnly:true,methods:withBare(_OA({
 "getName()Ljava/lang/String;"(){return this._name;},
 "getLevel()Lorg/apache/logging/log4j/Level;"(){for(let c=this;c;c=c._parent)if(c._level)return c._level;return log4jInfoLvl;},
@@ -32963,9 +32966,61 @@ const _cfgM=withBare(_OA({
 "getLoggerConfig(Ljava/lang/String;)Lorg/apache/logging/log4j/core/config/LoggerConfig;"(nm){return _logCfgFor(nm==null?"":_js(nm));},
 "getLoggers()Ljava/util/Map;"(){const m=_ni(_LHM,_EA);for(const[n,c]of _logCfgs)_ii(m,_MAP,"put",_DOOO,[n,c]);return m;},
 "addLogger(Ljava/lang/String;Lorg/apache/logging/log4j/core/config/LoggerConfig;)V"(n,c){_logChanged=true;const own=_ownLogCfg(_js(n));c._parent=own._parent;_logCfgs.set(own._name,c);},
-"getAppenders()Ljava/util/Map;"(){const all=[];for(const c of _logCfgs.values())for(const a of c._appenders)if(!all.includes(a.app))all.push(a.app);return _appMap(all);},
+"addAppender(Lorg/apache/logging/log4j/core/Appender;)V"(a){const l=this._more||(this._more=[]);if(!l.some(x=>_appName(x)===_appName(a)))l.push(a);},
+"getAppenders()Ljava/util/Map;"(){const all=(this._more||_EA).slice();for(const c of _logCfgs.values())for(const a of c._appenders)if(!all.includes(a.app))all.push(a.app);return _appMap(all);},
 "getStrSubstitutor()Lorg/apache/logging/log4j/core/lookup/StrSubstitutor;"(){return this._sub||(this._sub=_ni(_OL+"core/lookup/StrSubstitutor",_EA));}},_filterList));
 _reg(_cfg,{fallbackOnly:true,isInterface:true,methods:_cfgM});
+_reg(_OL+"core/config/AbstractConfiguration",{fallbackOnly:true,interfaces:[_cfg],methods:_cfgM});
+_reg(_OL+"core/config/xml/XmlConfiguration",{fallbackOnly:true,superName:_OL+"core/config/AbstractConfiguration",interfaces:[_cfg],methods:_cfgM});
+const _aapp=_OL+"core/appender/AbstractAppender",_aflb=_OL+"core/filter/AbstractFilterable",_lay=_OL+"core/Layout",_hnd=_OL+"core/ErrorHandler";
+_reg(_aflb,{fallbackOnly:true,methods:withBare({
+"<init>()V"(){this._filter=null;},
+["<init>(L"+_flt+";)V"](f){this._filter=f;},
+["getFilter()L"+_flt+";"](){return this._filter||null;},
+"hasFilter()Z"(){return this._filter?1:0;},
+["addFilter(L"+_flt+";)V"](f){if(f&&!this._filter)this._filter=f;},
+["removeFilter(L"+_flt+";)V"](f){if(this._filter===f)this._filter=null;},
+["isFiltered(L"+_lev0+";)Z"](ev){return this._filter&&_denies(_ii(this._filter,_flt,"filter","(L"+_lev0+";)L"+_fres+";",[ev]))?1:0;},
+"start()V"(){this._started=true;},
+"stop()V"(){this._started=false;},
+"initialize()V":_NOOP,
+"isStarted()Z"(){return this._started?1:0;},
+"isStopped()Z"(){return this._started===false?1:0;}})});
+const _aappInit=function(ignores){return function(name,filter,layout,ignore){
+if(name==null)throw _mEx(_NPE,"name");
+this._name=name;this._filter=filter;this._layout=layout;this._ignore=ignores===undefined?!!ignore:ignores;this._handler=null;};};
+const _aappMade="<init>("+_LS+"L"+_flt+";L"+_lay+";";
+_reg(_aapp,{fallbackOnly:true,superName:_aflb,interfaces:[_app],methods:withBare({
+[_aappMade+")V"]:_aappInit(true),
+[_aappMade+"Z)V"]:_aappInit(),
+[_aappMade+"Z[L"+_OL+"core/config/Property;)V"]:_aappInit(),
+"getName()Ljava/lang/String;"(){return this._name;},
+["getLayout()L"+_lay+";"](){return this._layout||null;},
+"ignoreExceptions()Z"(){return this._ignore?1:0;},
+["getHandler()L"+_hnd+";"](){return this._handler;},
+["setHandler(L"+_hnd+";)V"](h){if(h&&!this._started)this._handler=h;},
+"toString()Ljava/lang/String;"(){return _js(this._name);}})});
+// Hands its events on to the appenders it names, as they were when it was started. There is no second thread to do that.
+const _asap=_OL+"core/appender/AsyncAppender",_asab=_asap+"$Builder",_asSet=function(k){return function(v){this[k]=v;return this;};};
+_reg(_asab,{fallbackOnly:true,methods:withBare({
+"<init>()V"(){this._refs=null;this._name=null;this._config=null;},
+["setAppenderRefs([L"+_OL+"core/config/AppenderRef;)L"+_asab+";"]:_asSet("_refs"),
+["setName("+_LS+")L"+_asab+";"]:_asSet("_name"),
+["setConfiguration(L"+_cfg+";)L"+_asab+";"]:_asSet("_config"),
+["build()L"+_asap+";"](){return{__cls:_asap,_name:this._name,_refs:this._refs,_config:this._config,_to:null};}})});
+_reg(_asap,{fallbackOnly:true,interfaces:[_app],staticMethods:withBare({["newBuilder()L"+_asab+";"](){return _ni(_asab,_EA);}}),methods:withBare({
+"getName()Ljava/lang/String;"(){return this._name;},
+"start()V"(){
+const all=_ii(this._config,_cfg,"getAppenders","()Ljava/util/Map;",_EA),to=[];
+for(const ref of this._refs||_EA){const a=_ii(all,_MAP,"get",_DOO,[ref._ref]);if(a)to.push(a);}
+if(!to.length)throw _mEx(_OL+"core/config/ConfigurationException","No appenders are available for AsyncAppender "+this._name);
+this._to=to;},
+"stop()V"(){this._to=null;},
+"isStarted()Z"(){return this._to?1:0;},
+"isStopped()Z"(){return this._to?0:1;},
+["append(L"+_lev0+";)V"](ev){
+if(!this._to)throw _mEx(_JL+"IllegalStateException","AsyncAppender "+this._name+" is not active");
+for(const a of this._to)_ii(a,_app,"append","(L"+_lev0+";)V",[ev]);}})});
 _reg(_slc,{fallbackOnly:true,isInterface:true,methods:withBare({
 "getLogger(Ljava/lang/String;)Lorg/apache/logging/log4j/spi/ExtendedLogger;"(n){return makeCoreLogger(n);},
 "hasLogger(Ljava/lang/String;)Z":_RET1})});
