@@ -2650,6 +2650,10 @@ const LOOP_CHECK_MS=100;
 const LOOP_POISON_STEPS=65536;
 const LOOP_POISON_MS=100;
 const LOOP_POISON_CHUNK=64;
+// A loop whose every pass does real work (a file read, a recipe indexed) is slow, not stuck: one that waits for what never
+// comes makes its passes in microseconds. Such a loop gets this many times the budget.
+const LOOP_WORK_PASS_MS=0.1;
+const LOOP_WORK_FACTOR=10;
 const ACC_PUBLIC=0x0001;
 const ACC_PRIVATE=0x0002;
 const ACC_PROTECTED=0x0004;
@@ -4286,9 +4290,9 @@ function cSlot(id){
 return id<HOIST_LIMIT?("_c"+id):("C["+id+"]");}
 function stepStartSrc(){
 const id=addConst({cls:cls.name,m:method.name+method.descriptor,poison:0,modId:cls._ownerModId||null});
-return"const _stepMeta = C["+id+"]; let _stepLim = H.stepFirst(rt, _stepMeta), _stepT0 = _stepMeta.poison ? H.nowMs() : -1;";}
+return"const _stepMeta = C["+id+"]; let _stepLim = H.stepFirst(rt, _stepMeta), _stepT0 = _stepMeta.poison ? H.nowMs() : -1, _stepB0 = 0;";}
 function stepTripSrc(sdExpr){
-return"{ if (_stepT0 < 0) _stepT0 = H.nowMs(); _stepLim = H.stepTrip(rt, steps, _stepT0, _stepMeta"+(sdExpr?(", "+sdExpr):"")+"); }";}
+return"{ if (_stepT0 < 0) { _stepT0 = H.nowMs(); _stepB0 = rt._bgSpentMs; } _stepLim = H.stepTrip(rt, steps, _stepT0, _stepMeta, "+(sdExpr||"undefined")+", _stepB0); }";}
 const usePooledStack=!scalarStackMode&&maxStack<=STACK_POOL_SIZE;
 const exTableId=hasExTable?addConst(exTable):-1;
 let mCtxMetaCid=-1;
@@ -8265,7 +8269,7 @@ stepFirst(rt,meta){
 const hard=rt.stepLimit||DEFAULT_STEP_LIMIT;
 const first=meta&&meta.poison?LOOP_POISON_CHUNK:STEP_FIRST_CHUNK;
 return hard<first?hard:first;},
-stepTrip(rt,steps,t0,meta,sd){
+stepTrip(rt,steps,t0,meta,sd,b0){
 const hard=rt.stepLimit||DEFAULT_STEP_LIMIT;
 if(steps>hard){if(sd!==undefined)_CH.sd=sd;throw _CH.stepLimitError();}
 let bgStepped=0;
@@ -8289,7 +8293,9 @@ bgStepped=rt.stepBackgroundThreads(4);}}
 }finally{rt._bgSteppingInSpin=false;}}
 const el=_CH.nowMs()-t0;
 const poisoned=!!(meta&&meta.poison);
-const budget=poisoned?LOOP_POISON_MS:((rt.loopBudgetMs>0)?rt.loopBudgetMs:LOOP_BUDGET_MS);
+let budget=poisoned?LOOP_POISON_MS:((rt.loopBudgetMs>0)?rt.loopBudgetMs:LOOP_BUDGET_MS);
+// What background threads did in the meantime is not this loop's work.
+if(!poisoned&&el>budget&&el-(rt._bgSpentMs-b0)>(steps-STEP_FIRST_CHUNK)*LOOP_WORK_PASS_MS)budget*=LOOP_WORK_FACTOR;
 if(el>budget||(poisoned&&steps>LOOP_POISON_STEPS)){
 if(sd!==undefined)_CH.sd=sd;
 throw _CH.loopBudgetError(rt,meta,el,steps);}
@@ -52822,6 +52828,7 @@ _bgActiveFiber:null,
 _bgNativeDepth:0,
 _bgVirtualNowMs:0,
 _bgLastWallMs:0,
+_bgSpentMs:0,
 _bgRoundRobinIdx:0,
 _bgLoggedErrors:new Set(),
 _bgPendingExecs:new Set(),
@@ -53102,6 +53109,7 @@ if(this._bgPendingExecs&&this._bgPendingExecs.size>0&&bgNowMs()<deadline){
 const pend=Array.from(this._bgPendingExecs);
 for(let pi=0;pi<pend.length&&bgNowMs()<deadline;pi++){
 totalOps+=drainExecQueue(this,pend[pi],8,deadline);}}
+this._bgSpentMs+=bgNowMs()-wallNow;
 return totalOps;},
 parseMethodDescriptor,
 _invalidateCaches:invalidateCaches,
@@ -77814,7 +77822,41 @@ outBy[_JU+"OptionalInt"]=function(v){const p=call(v,"isPresent","()Z");return E.
 outBy[_JU+"OptionalLong"]=function(v){const p=call(v,"isPresent","()Z");return E.x_optionalLong(p,p?big(call(v,"getAsLong","()J")):0n);};
 outBy[_JU+"OptionalDouble"]=function(v){const p=call(v,"isPresent","()Z");return E.x_optionalDouble(p,p?call(v,"getAsDouble","()D"):0);};
 outBy[_JU+"UUID"]=function(v){return keep(v,E.x_uuid(big(call(v,"getMostSignificantBits","()J")),big(call(v,"getLeastSignificantBits","()J"))));};
-outBy["com/mojang/authlib/GameProfile"]=function(v){return keep(v,E.x_profile(ref(call(v,"id","()Ljava/util/UUID;")),str(call(v,"name","()Ljava/lang/String;"))));};
+// The engine's own way to make a profile takes an id and a name. The textures a mod put into one of its own (a player
+// head) go over with the game's codecs, which read them from JSON.
+const PROPERTY="com/mojang/authlib/properties/Property",PROPERTY_MAP=PROPERTY+"Map",_DFU="com/mojang/serialization/";
+/** What a codec of ExtraCodecs makes of a value: how is parse, from JSON, or encodeStart, to JSON. */
+function codec(name,how,v){
+const c=rt.getStatic("net/minecraft/util/ExtraCodecs",name,"L"+_DFU+"Codec;"),ops=rt.getStatic(_DFU+"JsonOps","INSTANCE","L"+_DFU+"JsonOps;");
+return rt.invokeInterface(rt.invokeInterface(c,_DFU+"Codec",how,"(L"+_DFU+"DynamicOps;Ljava/lang/Object;)L"+_DFU+"DataResult;",[ops,v]),_DFU+"DataResult","getOrThrow",_DO,_EA);}
+const gson=function(v){return rt.invokeStatic("com/google/gson/JsonParser","parseString","(Ljava/lang/String;)Lcom/google/gson/JsonElement;",[JSON.stringify(v)]);};
+/** The properties in a map of JavaScript's, as the codecs want them. */
+function propertyList(map){
+const list=[];
+if(map==null)return list;
+for(let it=rt.invokeInterface(call(map,"values","()Ljava/util/Collection;"),_ITB,"iterator","()Ljava/util/Iterator;",_EA);rt.invokeInterface(it,_JU+"Iterator","hasNext","()Z",_EA);){
+const p=rt.invokeInterface(it,_JU+"Iterator","next",_DO,_EA),o={name:str(call(p,"name",_DS)),value:str(call(p,"value",_DS))},signature=call(p,"signature",_DS);
+if(signature!=null)o.signature=str(signature);
+list.push(o);}
+return list;}
+outBy["com/mojang/authlib/GameProfile"]=function(v){
+const id=call(v,"id","()Ljava/util/UUID;"),name=str(call(v,"name",_DS)),properties=propertyList(call(v,"properties","()L"+PROPERTY_MAP+";"));
+if(properties.length!==0){
+// The codec takes the names players can have: at most 16 characters, no spaces.
+try{return keep(v,codec("AUTHLIB_GAME_PROFILE","parse",gson({id:str(call(id,"toString",_DS)),name:name.replace(/[^!-~]/g,"_").slice(0,16),properties})).__e);}
+catch(x){log("a profile lost its properties: "+formatErrorShort(x));}}
+return keep(v,E.x_profile(ref(id),name));};
+outBy[PROPERTY_MAP]=function(v){
+try{return keep(v,codec("PROPERTY_MAP","parse",gson(propertyList(v))).__e);}
+catch(x){log("properties the game cannot hold: "+formatErrorShort(x));return peerRef(v);}};
+/** A map of properties the game's codecs made, as the class mods know. */
+function PropertyMapIn(e){
+const B=ENGINE_BUILDERS[_GCI0+"Multimap$Builder"],b=rt.invokeStatic(_GCI0+"Multimap","builder","()L"+_GCI0+"Multimap$Builder;",_EA);
+for(const p of JSON.parse(str(call(codec("PROPERTY_MAP","encodeStart",{__cls:_OBJ,__e:e}),"toString",_DS)))){
+rt.invokeVirtual(b,"put",B[2].slice(3),[p.name,rt.newInstance(PROPERTY,"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",[p.name,p.value,p.signature===undefined?null:p.signature])]);}
+const o=rt.newInstance(PROPERTY_MAP,"(Lcom/google/common/collect/Multimap;)V",[rt.invokeVirtual(b,B[0],B[1],_EA)]);
+o.__e=e;
+return o;}
 const textOut=function(kind){return function(v){return keep(v,E.x_parse(kind,str(call(v,"toString","()Ljava/lang/String;"))));};};
 outBy[_JI+"File"]=textOut(-35);
 outBy["java/net/URI"]=textOut(-36);
@@ -78340,6 +78382,7 @@ let c=unknownOf.get(r);
 if(c===undefined){
 const row=rowOf(e);
 if(row===null&&kind==="Object"&&E.x_is(jdkRef("Ljava/lang/Number;"),e)!==0)c={_engMake:NumberIn};
+else if(row===null&&kind==="Object"&&String(E.x_className(e))==="com.mojang.authlib.properties.PropertyMap")c={_engMake:PropertyMapIn};
 else c=otherClass(e,kind,row);
 unknownOf.set(r,c);}
 return c;}
