@@ -131,7 +131,7 @@
    "why": "Mods have no internet here; HttpClient.send throws ConnectException; com.terraformersmc.modmenu.util.mod.fabric.FabricLoaderUpdateChecker.checkForUpdates catches the IOException and logs it with Logger.error."
   },
   {
-   "line": "\\[mod:Mod Menu/Update Checker\\] Error checking for (?:versions|updates): \\[java/net/ConnectException\\]",
+   "line": "\\[mod:Mod Menu/Update Checker\\] Error checking for (?:versions|updates):  \\[java/net/ConnectException\\]",
    "why": "Mods have no internet here; com.terraformersmc.modmenu.util.UpdateCheckerUtil.getCurrentVersions and getUpdatedVersions catch the IOException of the request to Modrinth and log it with Logger.error."
   }
  ]
