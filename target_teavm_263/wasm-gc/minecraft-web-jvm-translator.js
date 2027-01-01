@@ -87243,10 +87243,11 @@ return false;}
 function readMixinConfig(c){
 if(c.json!==undefined)return c.json;
 const m=c.mod,b=rt.getResourceBytes(c.name)||(m&&m.dir&&m.dir.entries.has(c.name)?extractZipEntry(m.dir,m.dir.entries.get(c.name),false):null);
-return c.json=b?JSON.parse(decodeUtf8Bytes(b)):null;}
+// Mixin reads these files with a lenient Gson: comments and trailing commas are fine.
+return c.json=b?parseLenientJson(decodeUtf8Bytes(b)):null;}
 function readMixinConfigByName(cfgName,mod){
 const b=rt.getResourceBytes(cfgName)||(mod&&mod.dir&&mod.dir.entries.has(cfgName)?extractZipEntry(mod.dir,mod.dir.entries.get(cfgName),false):null);
-return b?JSON.parse(decodeUtf8Bytes(b)):null;}
+return b?parseLenientJson(decodeUtf8Bytes(b)):null;}
 // Resolves static parent mixin configs (e.g. adventure-platform-mod-shared.parent.mixins.json)
 // that only provide default settings without plugins or extra mixin lists.
 function staticParentSafe(cfg,mod,allowPurePlugin,seen){
@@ -87825,7 +87826,7 @@ if(a.values.cancellable&&ats.some(function(at){const v=at&&at.values&&at.values.
 return false;}
 function filterMixinConfigJson(cfgName,rawBytes,modObj){
 try{
-const cfg=JSON.parse(decodeUtf8Bytes(rawBytes));
+const cfg=parseLenientJson(decodeUtf8Bytes(rawBytes));
 const pkg=String(cfg.package||"").replace(/\./g,"/");
 let changed=false;
 const filterArr=function(arr){
@@ -89287,7 +89288,7 @@ if(cfgEnv==="client"){hasClientHook=true;continue;}
 const meta=m.dir&&m.dir.entries&&m.dir.entries.get(cfgName.replace(/^\/+/,""));
 if(!meta)return true;
 try{
-const parsed=JSON.parse(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
+const parsed=parseLenientJson(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
 if(parsed.parent||(typeof parsed.plugin==="string"&&parsed.plugin.trim()))return true;
 if((_IA(parsed.mixins)&&parsed.mixins.length>0)||(_IA(parsed.server)&&parsed.server.length>0))return true;
 if(_IA(parsed.client)&&parsed.client.length>0)hasClientHook=true;
@@ -89496,7 +89497,7 @@ if(cfgEnv==="client")continue;
 const meta=m.dir.entries.get(cfgName.replace(/^\/+/,""));
 if(!meta)continue;
 try{
-const parsed=JSON.parse(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
+const parsed=parseLenientJson(decodeUtf8Bytes(extractZipEntry(m.dir,meta,false)));
 if((_IA(parsed.mixins)&&parsed.mixins.length>0)||(_IA(parsed.server)&&parsed.server.length>0))
 return true;
 }catch(_e){return true;}}
@@ -90343,7 +90344,7 @@ let cfgRec=droppedCfgCache.get(d.config);
 if(cfgRec===undefined){
 let pkg="",cj=null;
 const cfgB=rt.getResourceBytes(d.config)||(m&&m.dir&&m.dir.entries.has(d.config)?extractZipEntry(m.dir,m.dir.entries.get(d.config),false):null);
-if(cfgB){try{cj=JSON.parse(decodeUtf8Bytes(cfgB));if(cj&&typeof cj.package==="string")pkg=cj.package.replace(/\./g,"/");}catch(_eCj){}}
+if(cfgB){try{cj=parseLenientJson(decodeUtf8Bytes(cfgB));if(cj&&typeof cj.package==="string")pkg=cj.package.replace(/\./g,"/");}catch(_eCj){}}
 cfgRec={pkg,cj};
 droppedCfgCache.set(d.config,cfgRec);}
 const pkg=cfgRec.pkg,cj=cfgRec.cj;
