@@ -90766,12 +90766,12 @@ function gameDataFile(name){
 return typeof name==="string"&&/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:dat|nbt)$/.test(name)
 &&!/auth-vault|auth_vault|webcraft_vault|ms_token|microsoft_token|launcher_accounts/i.test(name);}
 /** The files mods keep under /config or directly in the game folder, from the page's storage. The folders the game fills itself
-    (the jars, shader packs, mods of worlds) and the names kept from mods are left where they are; the keys are read
+    (the jars, mods of worlds) and the names kept from mods are left where they are; the keys are read
     first so that nothing of those is loaded. */
 function storedConfigs(){
 const ROOT="/config/",DATA="/_game-data/",MAX=8388608;
 const mine=function(rel){
-return rel!==""&&!/^(mods|shaderpacks|world-mods|weblod)(\/|$)/.test(rel)
+return rel!==""&&!/^(mods|world-mods|weblod)(\/|$)/.test(rel)
 &&!/auth-vault|auth_vault|webcraft_vault|ms_token|microsoft_token|launcher_accounts/i.test(rel);};
 return new Promise(function(done){
 const none=function(){done([]);};
