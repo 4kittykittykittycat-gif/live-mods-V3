@@ -36145,7 +36145,9 @@ const LD=J.LD,LT=J.LT,LDT=J.LDT,ZDT=J.ZDT,ODT=J.ODT,INST=J.INST,ZO=J.ZO,ZID=J.ZI
 const OT=JT+"OffsetTime",PARSED=JT+"format/Parsed",FSTYLE=JT+"format/FormatStyle";
 const jfIAE=function(m){return _mEx(_IAE,m);};
 const jfP2=function(n){return n<10?"0"+n:""+n;};
-const jfCF=J.jtCF;
+// fields outside ChronoField that have no step of their own (WeekFields of any week, a program's own), by key
+const JF_OTHER=Object.create(null);
+const jfCF=function(f){return JF_OTHER[f]||J.jtCF(f);};
 const JF_PDISP={QUARTER_OF_YEAR:"QuarterOfYear",MJD:"ModifiedJulianDay",WB_Y:"WeekBasedYear[WeekFields[SUNDAY,1]]",WB_w:"WeekOfWeekBasedYear[WeekFields[SUNDAY,1]]",WB_W:"WeekOfMonth[WeekFields[SUNDAY,1]]",WB_e:"DayOfWeek[WeekFields[SUNDAY,1]]",WB_c:"DayOfWeek[WeekFields[SUNDAY,1]]",ISO_WBY:"WeekBasedYear",ISO_WOWBY:"WeekOfWeekBasedYear"};
 const jfDisp=function(f){if(JF_PDISP[f])return JF_PDISP[f];const o=jfCF(f);return o?String(o._disp||J.jtStrOf(o)):f;};
 const jfFieldName=function(fo){
@@ -36156,7 +36158,8 @@ if(s==="QuarterOfYear")return"QUARTER_OF_YEAR";
 if(s==="WeekBasedYear")return"ISO_WBY";
 if(s==="WeekOfWeekBasedYear")return"ISO_WOWBY";
 if(s==="ModifiedJulianDay")return"MJD";
-return null;};
+JF_OTHER["F:"+s]=fo;
+return"F:"+s;};
 const jtNnF=function(f){if(f==null)throw _mEx(_NPE,"field");return f;};
 const JF_RANGE={ERA:[0,1,"0 - 1"],YEAR_OF_ERA:[1,1000000000,"1 - 999999999/1000000000"],YEAR:[-999999999,999999999,"-999999999 - 999999999"],MONTH_OF_YEAR:[1,12,"1 - 12"],DAY_OF_MONTH:[1,31,"1 - 28/31"],DAY_OF_YEAR:[1,366,"1 - 365/366"],DAY_OF_WEEK:[1,7,"1 - 7"],
 EPOCH_DAY:[-365243219162,365241780471,"-365243219162 - 365241780471"],PROLEPTIC_MONTH:[-11999999988,11999999999,"-11999999988 - 11999999999"],ALIGNED_WEEK_OF_MONTH:[1,5,"1 - 4/5"],ALIGNED_WEEK_OF_YEAR:[1,53,"1 - 53"],
@@ -36373,6 +36376,7 @@ if(opt)return null;
 throw J.jtUtte("Unsupported field: "+jfDisp(f));};
 const jfVal=function(c,f,opt){
 let v;
+if(JF_OTHER[f]){if(opt&&!jfGenSupports(c,f))return null;return _ii(c.t,TA,"getLong","(Ljava/time/temporal/TemporalField;)J",[JF_OTHER[f]]);}
 switch(f){
 case"QUARTER_OF_YEAR":{const m=jfVal(c,"MONTH_OF_YEAR",true);if(m===null){if(opt)return null;throw J.jtUtte("Unsupported field: QuarterOfYear");}return Math.trunc((Number(m)+2)/3);}
 case"MJD":{const e=jfVal(c,"EPOCH_DAY",true);if(e===null){if(opt)return null;throw J.jtUtte("Unsupported field: ModifiedJulianDay");}return Number(e)+40587;}
@@ -37080,9 +37084,38 @@ const mo=fv.MINUTE_OF_HOUR,moh=mo!==undefined?(((mo%60)+60)%60):0;
 const ex=jfDpIncludes(dayPeriod,((((hoap%12)+12)%12)+12)*60+moh)?12:0;
 upd("HOUR_OF_AMPM","HOUR_OF_DAY",hoap+ex);dayPeriod=null;}
 if(has("HOUR_OF_DAY")&&has("MINUTE_OF_HOUR")&&has("SECOND_OF_MINUTE")&&has("NANO_OF_SECOND"))resolveTime(take("HOUR_OF_DAY"),take("MINUTE_OF_HOUR"),take("SECOND_OF_MINUTE"),take("NANO_OF_SECOND"));};
+// a field of WeekFields with the others of its week: a day of the week, or with one of those a whole date
+const resolveWeek=function(k,kind,w){
+const nm=function(x){return"F:"+w._f[x]._def.s;},chk=function(x,v){return Number(_iv(w._f[x]._def.r,"checkValidIntValue","(JLjava/time/temporal/TemporalField;)I",[BigInt(v),w._f[x]]));};
+if(kind==="dow"){const v=chk("dow",take(k));upd(k,"DAY_OF_WEEK",(w._sow-1+v-1)%7+1);return true;}
+if(!has("DAY_OF_WEEK"))return false;
+const ld=function(iso){return((iso-w._sow)%7+7)%7+1;},at=function(x,d){return jfTaInt(d,w._f[x]);},dow=ld(jfChk("DAY_OF_WEEK",fv.DAY_OF_WEEK));
+let d;
+if(has("YEAR")){
+const y=jfChk("YEAR",fv.YEAR),v=fv[k],month=kind==="wom";
+if(kind!=="woy"&&!(month&&has("MONTH_OF_YEAR")))return false;
+d=J.jtLD(y,1,1);
+if(month)d=lenient?J.jtPlusMonths(d,fv.MONTH_OF_YEAR-1):J.jtLD(y,jfChk("MONTH_OF_YEAR",fv.MONTH_OF_YEAR),1);
+d=J.jtPlusDays(d,((lenient?v:chk(kind,v))-at(kind,d))*7+(dow-ld(J.jtDow(d))));
+if(strict&&(month?d._month!==fv.MONTH_OF_YEAR:d._year!==y))throw J.jtDte("Strict mode rejected resolved date as it is in a different "+(month?"month":"year"));
+delete fv.YEAR;if(month)delete fv.MONTH_OF_YEAR;delete fv[k];
+}else{
+if(kind!=="wby"&&kind!=="wowby"||!has(nm("wby"))||!has(nm("wowby")))return false;
+const y=chk("wby",fv[nm("wby")]),v=fv[nm("wowby")];
+d=wfOfWby(w,y,1,dow);
+if(!lenient)_iv(wfRefine(w,"wowby",J.jtPlusDays(d,7),null),"checkValidValue","(JLjava/time/temporal/TemporalField;)J",[BigInt(v),w._f.wowby]);
+d=J.jtPlusDays(d,(v-1)*7);
+if(strict&&at("wby",d)!==y)throw J.jtDte("Strict mode rejected resolved date as it is in a different week-based-year");
+delete fv[nm("wby")];delete fv[nm("wowby")];}
+delete fv.DAY_OF_WEEK;
+setDate(d);
+return true;};
 // fields outside ChronoField resolve themselves: IsoFields, JulianFields and the localized WeekFields
 const resolveOther=function(){
 let changed=false;
+for(let again=true;again;){
+again=false;
+for(const k in fv){const o=JF_OTHER[k],w=o&&o._wf;if(w&&has(k)&&resolveWeek(k,o._kind,w))again=changed=true;}}
 if(has("WB_e")){const v=take("WB_e");if(!(v>=1&&v<=7))throw J.jtDte("Invalid value for DayOfWeek[WeekFields[SUNDAY,1]] (valid values 1 - 7): "+v);fv.DAY_OF_WEEK=(((6+(v-1))%7)+7)%7+1;changed=true;}
 if(has("MJD")){const v=take("MJD");if(!lenient)jfChk("MJD",v);setDate(J.jtLDed(jfChk("EPOCH_DAY",v-40587)));changed=true;}
 if(has("ISO_WOWBY")&&has("ISO_WBY")&&has("DAY_OF_WEEK")){
@@ -37143,6 +37176,7 @@ else if(k==="MJD")v=J.jtED(obj)+40587;
 else if(k==="WB_Y")v=J.jtWeekYearUS(obj,1);
 else if(k==="WB_w")v=J.jtWeekOfYearUS(obj,1);
 else if(k==="WB_W")v=J.jtWeekOfMonthUS(obj,1);
+else if(JF_OTHER[k]&&jfTaSupports(obj,JF_OTHER[k]))v=Number(jfTaLong(obj,JF_OTHER[k]));
 else continue;}
 else if(J.JT_TIME_FIELDS[k])v=J.jtTimeVal(obj,k);
 else continue;
@@ -37718,7 +37752,9 @@ const d=J.jtLD(yowby,1,1),off=wfSoff(w,1,wfLdow(w,J.jtDow(d)));
 const nyw=wfWeek(off,(J.jtLeap(yowby)?366:365)+w._min);
 const ww=Math.min(wowby,nyw-1);
 return J.jtPlusDays(d,-off+(dow-1)+(ww-1)*7);};
-_reg(WFF,{interfaces:[TFLD],methods:jfFieldMethods(function(o){return o._def;})});
+_reg(WFF,{interfaces:[TFLD],methods:Object.assign(jfFieldMethods(function(o){return o._def;}),{
+// what is missing is told by the field that is read
+"getFrom(Ljava/time/temporal/TemporalAccessor;)J"(t){return BigInt(this._def.get(t));}})});
 const wfMethods={
 "getFirstDayOfWeek()Ljava/time/DayOfWeek;"(){return dowArr[this._sow-1];},
 "getMinimalDaysInFirstWeek()I"(){return this._min;},
@@ -37732,8 +37768,12 @@ const wfMethods={
 "toString()Ljava/lang/String;"(){return wfStr(this);}};
 _reg(WF,{interfaces:[_JI+"Serializable"],methods:wfMethods,staticFields:{ISO:wfOf(1,4),SUNDAY_START:wfOf(7,1),WEEK_BASED_YEARS:ifuSf.WEEK_BASED_YEARS},staticMethods:{
 "of(Ljava/util/Locale;)Ljava/time/temporal/WeekFields;"(l){if(l==null)throw _mEx(_NPE,"locale");let c="";try{c=_js(_iv(l,"getCountry","()Ljava/lang/String;",_EA)||"");}catch(_e){}
-if(/^(US|CA|JP|KR|CN|TW|HK|IL|IN|BR|MX|PH|ZA|SA|AU)?$/.test(c)&&c!=="")return wfOf(7,1);
-if(c==="")return wfOf(7,1);
+// where the week starts on another day than Monday, and where week one has four days of the year (CLDR, as in JDK 25)
+if(c==="MV")return wfOf(5,1);
+if(/^(?:AF|BH|DJ|DZ|EG|I[QR]|JO|KW|LY|OM|QA|S[DY])$/.test(c))return wfOf(6,1);
+if(c==="PT")return wfOf(7,4);
+if(c===""||/^(?:A[GS]|B[DRSTWZ]|C[AO]|D[MO]|ET|G[TU]|H[KN]|I[DLN]|J[MP]|K[EHR]|LA|M[HMOTXZ]|N[IP]|P[AEHKRY]|S[AGV]|T[HTW]|U[MS]|V[EI]|WS|YE|Z[AW])$/.test(c))return wfOf(7,1);
+if(!/^(?:A[DTX]|B[EG]|C[HZ]|D[EK]|E[ES]|F[IJOR]|G[BFGIPR]|HU|I[EMST]|JE|L[ITU]|M[CQ]|N[LO]|PL|R[EU]|S[EJKM]|VA)$/.test(c))return wfOf(1,1);
 return wfOf(1,4);},
 "of(Ljava/time/DayOfWeek;I)Ljava/time/temporal/WeekFields;"(d,m){if(d==null)throw _mEx(_NPE,"firstDayOfWeek");const mi=m|0;if(mi<1||mi>7)throw _mEx(_IAE,"Minimal number of days is invalid");return wfOf(d._ordinal+1,mi);}}});
 // ---- parse(CharSequence[, DateTimeFormatter]) on the temporal classes
@@ -37752,7 +37792,7 @@ jfParseStatics(ODT,dtfSf.ISO_OFFSET_DATE_TIME);
 const jfFsArg=function(x,n){if(x==null)throw _mEx(_NPE,n);return x._enumName||_js(_iv(x,"name","()Ljava/lang/String;",_EA));};
 const jfSignArg=function(s){const n=jfFsArg(s,"signStyle");return n==="NORMAL"?"N":n==="NOT_NEGATIVE"?"P":n==="EXCEEDS_PAD"?"E":n==="ALWAYS"?"A":"V";};
 const bst=function(self){if(!self._b)self._b=jfB();return self._b;};
-const bFieldName=function(f){if(f==null)throw _mEx(_NPE,"field");const n=jfFieldName(f);if(n===null)throw jfIAE("Unsupported field for this formatter: "+J.jtStrOf(f));return n;};
+const bFieldName=function(f){if(f==null)throw _mEx(_NPE,"field");return jfFieldName(f);};
 const DR="L"+DTFB+";";
 const dtfbMethods={
 "<init>()V"(){this._b=jfB();},
@@ -76418,7 +76458,7 @@ return sf;}
 const groups=[];
 const lazy=(names,install)=>groups.push({names,install,done:false});
 rt.registerLazyNativeResolver(canon=>{
-for(const g of groups)if(!g.done&&(typeof g.names==="object"&&g.names instanceof RegExp?g.names.test(canon):g.names.includes(canon))){
+for(const g of groups)if(!g.done&&(g.names.test?g.names.test(canon):g.names.includes(canon))){
 g.done=true;
 g.install();}
 return null;});
@@ -77057,6 +77097,174 @@ get pos(){iv(self,"flush","()V");f.look();return self._append?f.n:Math.max(this.
 // The stream writes at the end of what it has written, and so does its channel unless it was moved.
 this._chan=channelOf(this,f,{get pos(){iv(self,"flush","()V");f.look();return at.moved===undefined?f.n:at.moved;},set pos(v){f.look();at.moved=v===f.n?undefined:v;}},false,true,!!this._append);}
 return this._chan;}}});
+// ---- java.security: certificates, signatures, digest streams, derived keys
+const SC="java/security/",CT=SC+"cert/",SS="javax/net/ssl/",CX="javax/crypto/",X5="javax/security/auth/x500/X500Principal",CTE=CT+"CertificateException",SIGE=SC+"SignatureException";
+// ASN.1: {tag, from: start of the contents, end, at: start of the whole, b}
+const der=(b,at,end=b.length)=>{
+let p=at+2,n=b[at+1];
+if(at+2>end)throw ex(IOE,"Too short");
+if(n>127){let k=n&127;if(k===0||k>4)throw ex(IOE,"Invalid lengthTag");n=0;while(k--)n=n*256+b[p++];}
+if(!(p+n<=end))throw ex(IOE,"Too short");
+return{tag:b[at],from:p,end:p+n,at,b};};
+const parts=d=>{const l=[];for(let p=d.from;p<d.end;){const x=der(d.b,p,d.end);l.push(x);p=x.end;}return l;};
+const body=d=>d.b.subarray(d.from,d.end),whole=d=>d.b.subarray(d.at,d.end),hexOf=u=>Array.from(u,x=>x.toString(16).padStart(2,"0")).join("");
+const oid=d=>{const b=body(d),o=[];let v=0;for(let i=0;i<b.length;i++){v=v*128+(b[i]&127);if(b[i]<128){o.push(v);v=0;}}const a=Math.min(Math.floor(o[0]/40),2);return[a,o[0]-a*40,...o.slice(1)].join(".");};
+const uint=u=>u.length?BigInt("0x"+hexOf(u)):0n,bigInt=v=>make("java/math/BigInteger","("+LS+")V",[v.toString()]);
+const signedInt=u=>u.length&&u[0]>127?uint(u)-(1n<<BigInt(8*u.length)):uint(u);
+const power=(x,e,m)=>{let r=1n;for(x%=m;e>0n;e>>=1n){if(e&1n)r=r*x%m;x=x*x%m;}return r;};
+const SIGS={"1.2.840.113549.1.1.4":"MD5withRSA","1.2.840.113549.1.1.5":"SHA1withRSA","1.2.840.113549.1.1.11":"SHA256withRSA","1.2.840.113549.1.1.12":"SHA384withRSA","1.2.840.113549.1.1.13":"SHA512withRSA","1.2.840.10045.4.3.2":"SHA256withECDSA","1.2.840.10045.4.3.3":"SHA384withECDSA","1.3.101.112":"Ed25519"},
+KEYS={"1.2.840.113549.1.1.1":"RSA","1.2.840.10045.2.1":"EC","1.2.840.10040.4.1":"DSA","1.3.101.112":"EdDSA","1.3.101.110":"XDH"},
+HASHES={MD5:["MD5","3020300c06082a864886f70d020505000410"],SHA1:["SHA-1","3021300906052b0e03021a05000414"],SHA256:["SHA-256","3031300d060960864801650304020105000420"],SHA384:["SHA-384","3041300d060960864801650304020205000430"],SHA512:["SHA-512","3051300d060960864801650304020305000440"]};
+const digestOf=(alg,b)=>u8(iv(is(SC+"MessageDigest","getInstance","("+LS+")Ljava/security/MessageDigest;",[alg]),"digest","([B)[B",[b]));
+/** The numbers of an RSA key in its encoded form: {n, e} of a public one, {n, e, d} of a private one. */
+const rsa=key=>{
+const b=u8(ii(key,SC+"Key","getEncoded","()[B")),secret=rt.isInstance(key,SC+"PrivateKey")===1||rt.isInstance(key,SC+"PrivateKey")===true;
+try{
+const top=parts(der(b,0));
+if(secret){const k=parts(der(body(top[2]),0)).map(x=>uint(body(x)));return{n:k[1],e:k[2],d:k[3]};}
+const k=parts(der(body(top[1]).subarray(1),0)).map(x=>uint(body(x)));
+return{n:k[0],e:k[1]};
+}catch(x){throw ex(SC+"InvalidKeyException","Invalid RSA "+(secret?"private":"public")+" key");}};
+const padded=(hash,data,size)=>{
+const t=HASHES[hash],tail=t[1]+hexOf(digestOf(t[0],data)),fill=size-tail.length/2-3;
+if(fill<8)throw ex(SC+"InvalidKeyException","Key is too short for this signature algorithm");
+return BigInt("0x01"+"ff".repeat(fill)+"00"+tail);};
+const sizeOf=n=>Math.ceil(n.toString(16).length/2);
+const signs=(key,hash,data,sig)=>{const k=rsa(key),s=uint(sig);if(sig.length!==sizeOf(k.n))throw ex(SIGE,"Bad signature length: got "+sig.length+" but was expecting "+sizeOf(k.n));return s<k.n&&power(s,k.e,k.n)===padded(hash,data,sig.length);};
+// Signature: RSA with the usual digests; elliptic curves are not here
+const noAlg=(a,w)=>ex(SC+"NoSuchAlgorithmException",a+" "+w+" not available"),SIG=SC+"Signature",newSig=a=>{const n=str(need(a,"null algorithm name")),m=/^(MD5|SHA-?1|SHA-?256|SHA-?384|SHA-?512)withRSA$/i.exec(n);if(!m)throw noAlg(n,"Signature");return{__cls:SIG,_alg:n,_hash:m[1].toUpperCase().replace("-",""),_state:0,_data:[]};};
+const sigReady=(s,v)=>{if(s._state!==v)throw ex(SIGE,"object not initialized for "+(v===2?"signing":"verification"));},taken=s=>{const d=jb(Uint8Array.from(s._data));s._data=[];return d;},sigAdd=(s,b,o,n)=>{if(!s._state)throw ex(SIGE,"object not initialized for signature or verification");for(let i=0;i<n;i++)s._data.push(b[o+i]&255);};
+own(SIG,{superName:SC+"SignatureSpi",staticMethods:{["getInstance("+LS+")L"+SIG+";"]:newSig,["getInstance("+LS+LS+")L"+SIG+";"]:newSig,["getInstance("+LS+"Ljava/security/Provider;)L"+SIG+";"]:newSig},methods:{
+"initSign(Ljava/security/PrivateKey;)V"(k){if(k==null)throw ex(SC+"InvalidKeyException","Key must not be null");rsa(k);this._key=k;this._state=2;this._data=[];},"initSign(Ljava/security/PrivateKey;Ljava/security/SecureRandom;)V"(k){iv(this,"initSign","(Ljava/security/PrivateKey;)V",[k]);},
+"initVerify(Ljava/security/PublicKey;)V"(k){if(k==null)throw ex(SC+"InvalidKeyException","Key must not be null");rsa(k);this._key=k;this._state=3;this._data=[];},"initVerify(Ljava/security/cert/Certificate;)V"(c){iv(this,"initVerify","(Ljava/security/PublicKey;)V",[iv(c,"getPublicKey","()Ljava/security/PublicKey;")]);},
+"update(B)V"(b){sigAdd(this,[b],0,1);},"update([B)V"(b){sigAdd(this,b,0,b.length);},"update([BII)V"(b,o,n){if(b==null||o<0||n<0||o+n>b.length)throw iae("Bad arguments");sigAdd(this,b,o,n);},"update(Ljava/nio/ByteBuffer;)V"(b){const n=iv(b,"remaining","()I"),a=newB(n);iv(b,"get","([B)Ljava/nio/ByteBuffer;",[a]);sigAdd(this,a,0,n);},
+"sign()[B"(){sigReady(this,2);const k=rsa(this._key),size=sizeOf(k.n),h=power(padded(this._hash,taken(this),size),k.d,k.n).toString(16).padStart(size*2,"0");return jb(Uint8Array.from({length:size},(_,i)=>parseInt(h.slice(i*2,i*2+2),16)));},
+"verify([B)Z"(s){sigReady(this,3);return B(signs(this._key,this._hash,taken(this),u8(s)));},"getAlgorithm()Ljava/lang/String;"(){return this._alg;},"toString()Ljava/lang/String;"(){return"Signature object: "+this._alg+(this._state?this._state===2?"<initialized for signing>":"<initialized for verifying>":"<not initialized>");}}});
+own(SC+"SignatureSpi",{});
+// names of people and issuers
+iface(SC+"Principal",{["getName()"+LS]:null,"equals(Ljava/lang/Object;)Z":null,"hashCode()I":null,["toString()"+LS]:null,"implies(Ljavax/security/auth/Subject;)Z"(){return 0;}});
+const RDNS={"2.5.4.3":"CN","2.5.4.6":"C","2.5.4.7":"L","2.5.4.8":"ST","2.5.4.10":"O","2.5.4.11":"OU","2.5.4.9":"STREET","0.9.2342.19200300.100.1.25":"DC","0.9.2342.19200300.100.1.1":"UID"},MORE={"1.2.840.113549.1.9.1":"EMAILADDRESS","2.5.4.5":"SERIALNUMBER","2.5.4.12":"T","2.5.4.4":"SURNAME","2.5.4.42":"GIVENNAME","2.5.4.43":"INITIALS","2.5.4.44":"GENERATION","2.5.4.46":"DNQ"};
+const decoded=d=>d.tag===30?String.fromCharCode(...Array.from({length:(d.end-d.from)/2},(_,i)=>d.b[d.from+2*i]<<8|d.b[d.from+2*i+1])):new TextDecoder(d.tag===12?"utf-8":"iso-8859-1").decode(body(d));
+const rdns=d=>parts(d).map(s=>parts(s).map(a=>{const[o,v]=parts(a);return{o:oid(o),v,s:decoded(v)};}));
+const plainName=(d,sep)=>rdns(d).reverse().map(r=>r.map(a=>{const k=RDNS[a.o]||MORE[a.o];if(!k)return"OID."+a.o+"="+(/^[\x20-\x7E]*$/.test(a.s)?quote(a.s):"#"+hexOf(whole(a.v)));return k+"="+quote(a.s);}).join(" + ")).join(sep);
+const quote=s=>/[,+=<>#;\\"\n]|^ | $| {2}/.test(s)?"\""+s.replace(/[\\"]/g,"\\$&")+"\"":s;
+const name2253=(d,low)=>rdns(d).reverse().map(r=>r.map(a=>{const k=RDNS[a.o],t=k&&(!low||a.v.tag===12||a.v.tag===19);let v=t?a.s.replace(/[,+"\\<>;=]/g,"\\$&").replace(/^#/,"\\#"):"#"+hexOf(whole(a.v));if(t)v=low?v.trim().replace(/ +/g," ").toLowerCase():v.replace(/^ | $/g,"\\ ");return(k?low?k.toLowerCase():k:a.o)+"="+v;}).join("+")).join(",");
+const sameName=(a,b)=>name2253(a._d,true)===name2253(b._d,true),principal=d=>({__cls:X5,_d:d}),x500=d=>({__cls:"sun/security/x509/X500Name",_d:d});
+// "CN=a, O=b" to its encoded form
+const derOf=(t,b)=>{const n=b.length,h=n<128?[n]:n<256?[129,n]:[130,n>>8,n&255];return Uint8Array.from([t,...h,...b]);};
+const oidBytes=o=>{const p=o.split(".").map(Number),b=[];for(const v of[p[0]*40+p[1],...p.slice(2)]){const l=[v%128];for(let r=Math.floor(v/128);r;r=Math.floor(r/128))l.unshift(r%128|128);b.push(...l);}return b;};
+const readName=s=>{
+const out=[],re=/\s*([A-Za-z][\w.]*|[\d.]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|((?:[^,+;"\\]|\\.)*))\s*([,+;]|$)/y,by={S:"2.5.4.8",EMAIL:"1.2.840.113549.1.9.1",TITLE:"2.5.4.12",DNQUALIFIER:"2.5.4.46"};
+for(const[o,k]of[...Object.entries(RDNS),...Object.entries(MORE)])by[k]=o;
+let plus=false;
+for(let at=0;at<s.length;at=re.lastIndex){
+re.lastIndex=at;
+const m=re.exec(s),key=m&&m[1].toUpperCase().replace(/^OID\./,""),o=m&&(by[key]||(/^\d+(?:\.\d+)+$/.test(key)?key:null));
+if(!o)throw iae("improperly specified input name: "+s);
+const v=(m[2]!==undefined?m[2]:m[3].trim()).replace(/\\(.)/g,"$1"),ascii=/^[A-Za-z0-9 '()+,./:=?-]*$/.test(v),a=derOf(48,[...derOf(6,oidBytes(o)),...derOf(/1\.9\.1$|\.25$/.test(o)?22:ascii?19:12,new TextEncoder().encode(v))]);
+if(plus)out[out.length-1].push(...a);else out.push([...a]);
+plus=m[4]==="+";}
+return der(derOf(48,out.reverse().flatMap(r=>[...derOf(49,r)])),0);};
+const nameM={"hashCode()I"(){return javaStringHashCode(name2253(this._d,true));},"toString()Ljava/lang/String;"(){return plainName(this._d,", ");},"getEncoded()[B"(){return jb(whole(this._d));}};
+own("sun/security/x509/X500Name",{interfaces:[SC+"Principal"],methods:{...nameM,"getName()Ljava/lang/String;"(){return plainName(this._d,", ");},"equals(Ljava/lang/Object;)Z"(o){return B(o===this||o!=null&&o.__cls===this.__cls&&sameName(this,o));}}});
+own(X5,{interfaces:[SC+"Principal",JI+"Serializable"],staticFields:{RFC1779:"RFC1779",RFC2253:"RFC2253",CANONICAL:"CANONICAL"},methods:{...nameM,
+"<init>(Ljava/lang/String;)V"(n){this._d=readName(str(need(n,"provided null name")));},"<init>([B)V"(b){try{this._d=der(u8(b),0);rdns(this._d);}catch(x){throw iae("improperly specified input name");}},
+"getName()Ljava/lang/String;"(){return name2253(this._d,false);},"getName(Ljava/lang/String;)Ljava/lang/String;"(f){const k=str(f);if(k!=null){const u=k.toUpperCase();if(u==="RFC2253")return name2253(this._d,false);if(u==="CANONICAL")return name2253(this._d,true);if(u==="RFC1779")return plainName(this._d,", ").replace(/(^|, )EMAILADDRESS=/g,"$1OID.1.2.840.113549.1.9.1=");}throw iae("invalid format specified");},
+"equals(Ljava/lang/Object;)Z"(o){return B(o===this||o!=null&&o.__cls===X5&&sameName(this,o));}}});
+// certificates
+const IMPL509="sun/security/x509/X509CertImpl",X509=CT+"X509Certificate",PK="Ljava/security/PublicKey;",DATE="Ljava/util/Date;",time=d=>{const s=new TextDecoder().decode(body(d)),y=d.tag===23?(+s.slice(0,2)<50?"20":"19")+s:s;return Date.UTC(+y.slice(0,4),+y.slice(4,6)-1,+y.slice(6,8),+y.slice(8,10),+y.slice(10,12),+y.slice(12,14)||0);};
+const date=ms=>make(JU+"Date","(J)V",[BigInt(ms)]);
+const readCert=b=>{
+const top=der(b,0);
+if(top.tag!==48)throw ex(IOE,"Duplicate or invalid encoding");
+const[tbs,alg,sig]=parts(top),f=parts(tbs),v3=f[0].tag===160,x=v3?f.slice(1):f,[from,to]=parts(x[3]),ext=new Map();
+const more=x.slice(6).find(d=>d.tag===163);
+if(more)for(const e of parts(parts(more)[0])){const p=parts(e);ext.set(oid(p[0]),{critical:p.length>2&&p[1].tag===1&&body(p[1])[0]!==0,value:p[p.length-1]});}
+return{__cls:IMPL509,_type:"X.509",_raw:Uint8Array.from(whole(top)),_tbs:whole(tbs),_version:v3?body(parts(f[0])[0])[0]+1:1,_serial:signedInt(body(x[0])),_sigOid:oid(parts(alg)[0]),_sig:body(sig).slice(1),_issuer:x[2],_from:time(from),_to:time(to),_subject:x[4],_spki:x[5],_ext:ext};};
+const keyOf=c=>{if(!c._key){const o=oid(parts(parts(c._spki)[0])[0]);c._key={__cls:"java/security/PublicKey",__interfaces:["java/security/PublicKey","java/security/Key"],_alg:KEYS[o]||o,_format:"X.509",_encoded:jb(whole(c._spki))};}return c._key;};
+const flagsOf=d=>{const b=body(d),n=(b.length-1)*8-b[0];return Array.from({length:n},(_,i)=>b[1+(i>>3)]>>7-(i&7)&1);};
+const bools=(l,n)=>{const a=rt._newPrimitiveArray(4,Math.max(l.length,n));l.forEach((v,i)=>{a[i]=v;});return a;};
+const altNames=(c,o)=>{const e=c._ext.get(o);if(!e)return null;const out=parts(der(body(e.value),0)).map(d=>{const t=d.tag&31,b=body(d),v=t===1||t===2||t===6?new TextDecoder().decode(b):t===7?b.length===4?b.join("."):Array.from({length:8},(_,i)=>(b[2*i]<<8|b[2*i+1]).toString(16)).join(":"):t===4?name2253(parts(d)[0],false):t===8?oid(d):jb(whole(d));return fixed(listOf([is(JL+"Integer","valueOf","(I)Ljava/lang/Integer;",[t]),v]));});return is(JU+"Collections","unmodifiableCollection","(Ljava/util/Collection;)Ljava/util/Collection;",[listOf(out)]);};
+const oids=(c,crit)=>{if(!c._ext.size)return null;const s=make(JU+"TreeSet");for(const[o,e]of c._ext)if(e.critical===crit)iv(s,"add","("+LO+")Z",[o]);return s;};
+const certBytes=c=>u8(iv(c,"getEncoded","()[B")),sameBytes=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
+own(CT+"Certificate",{interfaces:[JI+"Serializable"],methods:{"<init>(Ljava/lang/String;)V"(t){this._type=t;},"getType()Ljava/lang/String;"(){return this._type;},"equals(Ljava/lang/Object;)Z"(o){return B(o===this||o!=null&&isA(o,CT+"Certificate")&&sameBytes(certBytes(this),certBytes(o)));},"hashCode()I"(){let h=1;for(const v of certBytes(this))h=31*h+((v<<24)>>24)|0;return h;},"getEncoded()[B":null,["verify("+PK+")V"]:null,["verify("+PK+LS+")V"]:null,["toString()"+LS]:null,["getPublicKey()"+PK]:null}});
+iface(CT+"X509Extension");
+own(X509,{superName:CT+"Certificate",interfaces:[CT+"X509Extension"],methods:{"<init>()V"(){this._type="X.509";}}});
+const validAt=(c,ms)=>{const say=m=>show(date(m));if(ms<c._from)throw ex(CT+"CertificateNotYetValidException","NotBefore: "+say(c._from));if(ms>c._to)throw ex(CT+"CertificateExpiredException","NotAfter: "+say(c._to));};
+own(IMPL509,{superName:X509,methods:{"getEncoded()[B"(){return jb(this._raw);},"getVersion()I"(){return this._version;},"getSerialNumber()Ljava/math/BigInteger;"(){return bigInt(this._serial);},
+"getIssuerDN()Ljava/security/Principal;"(){return x500(this._issuer);},"getSubjectDN()Ljava/security/Principal;"(){return x500(this._subject);},["getIssuerX500Principal()L"+X5+";"](){return principal(this._issuer);},["getSubjectX500Principal()L"+X5+";"](){return principal(this._subject);},
+["getNotBefore()"+DATE](){return date(this._from);},["getNotAfter()"+DATE](){return date(this._to);},"checkValidity()V"(){validAt(this,Number(is(JL+"System","currentTimeMillis","()J")));},["checkValidity("+DATE+")V"](d){validAt(this,Number(iv(d,"getTime","()J")));},
+"getTBSCertificate()[B"(){return jb(this._tbs);},"getSignature()[B"(){return jb(this._sig);},"getSigAlgName()Ljava/lang/String;"(){return SIGS[this._sigOid]||this._sigOid;},"getSigAlgOID()Ljava/lang/String;"(){return this._sigOid;},"getSigAlgParams()[B"(){return null;},["getPublicKey()"+PK](){return keyOf(this);},
+"getBasicConstraints()I"(){const e=this._ext.get("2.5.29.19");if(!e)return-1;const p=parts(der(body(e.value),0));return p.length&&p[0].tag===1&&body(p[0])[0]?p[1]?Number(uint(body(p[1]))):2147483647:-1;},"getKeyUsage()[Z"(){const e=this._ext.get("2.5.29.15");return e?bools(flagsOf(der(body(e.value),0)),9):null;},
+"getExtendedKeyUsage()Ljava/util/List;"(){const e=this._ext.get("2.5.29.37");return e?fixed(listOf(parts(der(body(e.value),0)).map(oid))):null;},"getSubjectAlternativeNames()Ljava/util/Collection;"(){return altNames(this,"2.5.29.17");},"getIssuerAlternativeNames()Ljava/util/Collection;"(){return altNames(this,"2.5.29.18");},
+"getExtensionValue(Ljava/lang/String;)[B"(o){const e=this._ext.get(str(o));return e?jb(whole(e.value)):null;},"getCriticalExtensionOIDs()Ljava/util/Set;"(){return oids(this,true);},"getNonCriticalExtensionOIDs()Ljava/util/Set;"(){return oids(this,false);},"hasUnsupportedCriticalExtension()Z"(){return 0;},
+["verify("+PK+")V"](k){const a=SIGS[this._sigOid]||this._sigOid,m=/^(\w+)withRSA$/.exec(a);if(!m)throw noAlg(a,"Signature");if(show(ii(need(k),SC+"Key","getAlgorithm","()"+LS))!=="RSA")throw ex(SC+"InvalidKeyException","Supplied key ("+k.__cls.replace(/\//g,".")+") is not a RSAPublicKey instance");if(!signs(k,m[1],jb(this._tbs),this._sig))throw ex(SIGE,"Signature does not match.");},["verify("+PK+LS+")V"](k){iv(this,"verify","("+PK+")V",[k]);},
+"toString()Ljava/lang/String;"(){return"[\n[\n  Version: V"+this._version+"\n  Subject: "+plainName(this._subject,", ")+"\n  Signature Algorithm: "+(SIGS[this._sigOid]||this._sigOid)+", OID = "+this._sigOid+"\n\n  Validity: [From: "+show(date(this._from))+",\n               To: "+show(date(this._to))+"]\n  Issuer: "+plainName(this._issuer,", ")+"\n  SerialNumber: "+this._serial.toString(16)+"\n]\n]";}}});
+const CF=CT+"CertificateFactory",CERT="L"+CT+"Certificate;",badCert=x=>{const m=x&&x.__cls?str(iv(x,"getMessage","()"+LS)):"Too short",c=x&&x.__cls?x:ex(IOE,m),e=make(CTE,"("+LS+")V",["Could not parse certificate: "+show(c)]);e.cause=c;return e;};
+// One certificate, binary or as text between BEGIN and END; the stream stays behind it.
+const nextCert=st=>{
+const r=()=>iv(st,"read","()I");
+let c=r();
+while(c===10||c===13||c===32||c===9)c=r();
+if(c<0)return null;
+if(c===48){
+const b=[c];let n=r();b.push(n);
+if(n>127){let k=n&127;n=0;while(k-->0){const v=r();b.push(v);n=n*256+v;}}
+for(;n>0;n--){const v=r();if(v<0)throw ex(IOE,"Incomplete BER/DER data");b.push(v);}
+return Uint8Array.from(b);}
+let line="",on=false,text="";
+for(;;c=r()){
+if(c>=0&&c!==10&&c!==13){line+=String.fromCharCode(c);continue;}
+if(/^-+BEGIN/.test(line))on=true;
+else if(/^-+END/.test(line))break;
+else if(on)text+=line;
+if(c<0){if(on)throw ex(IOE,"Incomplete data");return null;}
+line="";}
+const s=atob(text.replace(/\s/g,""));
+return Uint8Array.from(s,x=>x.charCodeAt(0));};
+const newCF=t=>{const k=str(need(t,"null type name"));if(!/^X\.?509$/i.test(k)){const e=ex(CTE,k+" not found");e.cause=noAlg(k,"CertificateFactory");throw e;}return{__cls:CF,_type:k};};
+own(CF,{staticMethods:{["getInstance("+LS+")L"+CF+";"]:newCF,["getInstance("+LS+LS+")L"+CF+";"]:newCF,["getInstance("+LS+"Ljava/security/Provider;)L"+CF+";"]:newCF},methods:{"getType()Ljava/lang/String;"(){return this._type;},
+["generateCertificate(Ljava/io/InputStream;)"+CERT](s){if(s==null)throw ex(CTE,"Missing input stream");try{const b=nextCert(s);if(!b)throw ex(IOE,"Empty input");return readCert(b);}catch(x){throw badCert(x);}},
+"generateCertificates(Ljava/io/InputStream;)Ljava/util/Collection;"(s){if(s==null)throw ex(CTE,"Missing input stream");const l=[];try{for(let b;(b=nextCert(s));)l.push(readCert(b));}catch(x){const c=x&&x.__cls?x:ex(IOE,"Too short"),e=make(CTE,"("+LS+")V",[str(iv(c,"getMessage","()"+LS))]);e.cause=c;throw e;}return listOf(l);}}});
+own(CT+"TrustAnchor",{methods:{["<init>(L"+X509+";[B)V"](c){if(c==null)throw npe("the trustedCert parameter must be non-null");this._c=c;},["getTrustedCert()L"+X509+";"](){return this._c||null;},"getNameConstraints()[B"(){return null;}}});
+// streams that hash what goes through
+for(const[n,sup,S,ops]of[["DigestInputStream",JI+"FilterInputStream","Ljava/io/InputStream;",{"read()I"(){const v=iv(this._in,"read","()I");if(this._on&&v>=0)iv(this._md,"update","(B)V",[v<<24>>24]);return v;},"read([BII)I"(b,o,n){const r=iv(this._in,"read","([BII)I",[b,o,n]);if(this._on&&r>0)iv(this._md,"update","([BII)V",[b,o,r]);return r;}}],
+["DigestOutputStream",JI+"FilterOutputStream","Ljava/io/OutputStream;",{"write(I)V"(v){iv(this.out,"write","(I)V",[v]);if(this._on)iv(this._md,"update","(B)V",[v<<24>>24]);},"write([BII)V"(b,o,n){iv(this.out,"write","([BII)V",[b,o,n]);if(this._on)iv(this._md,"update","([BII)V",[b,o,n]);}}]])
+own(SC+n,{superName:sup,methods:{["<init>("+S+"Ljava/security/MessageDigest;)V"](s,d){rt.invokeSpecial(this,sup,"<init>","("+S+")V",[s]);this._md=d;this._on=true;},...ops,"getMessageDigest()Ljava/security/MessageDigest;"(){return this._md;},"setMessageDigest(Ljava/security/MessageDigest;)V"(d){this._md=d;},"on(Z)V"(v){this._on=!!v;},"toString()Ljava/lang/String;"(){return"[Digest "+(n==="DigestInputStream"?"Input":"Output")+" Stream] "+show(this._md);}}});
+// keys from passwords
+own(CX+"spec/PBEKeySpec",{interfaces:[SC+"spec/KeySpec"],methods:{"<init>([C)V"(p){this._p=p?Array.from(p):[];this._n=this._len=0;},"<init>([C[BI)V"(p,s,n){pbe(this,p,s,n,null);},"<init>([C[BII)V"(p,s,n,l){pbe(this,p,s,n,l);},"clearPassword()V"(){this._p=null;},"getPassword()[C"(){if(!this._p)throw ise("password has been cleared");const a=rt._newPrimitiveArray(5,this._p.length);this._p.forEach((c,i)=>{a[i]=c;});return a;},"getSalt()[B"(){return this._s?jb(this._s):null;},"getIterationCount()I"(){return this._n;},"getKeyLength()I"(){return this._len;}}});
+function pbe(t,p,s,n,l){t._p=p?Array.from(p):[];if(s==null)throw npe("the salt parameter must be non-null");if(!s.length)throw iae("the salt parameter must not be empty");if(n<=0)throw iae("invalid iterationCount value");if(l!==null&&l<=0)throw iae("invalid keyLength value");t._s=u8(s);t._n=n;t._len=l||0;}
+const SKF=CX+"SecretKeyFactory",newSKF=a=>{const n=str(need(a,"null algorithm name")),m=/^PBKDF2WithHmacSHA(1|256|384|512)$/i.exec(n);if(!m)throw noAlg(n,"SecretKeyFactory");return{__cls:SKF,_alg:n,_h:m[1]};};
+own(SKF,{staticMethods:{["getInstance("+LS+")L"+SKF+";"]:newSKF,["getInstance("+LS+LS+")L"+SKF+";"]:newSKF},methods:{"getAlgorithm()Ljava/lang/String;"(){return this._alg;},"generateSecret(Ljava/security/spec/KeySpec;)Ljavax/crypto/SecretKey;"(k){
+if(k==null||!isA(k,CX+"spec/PBEKeySpec"))throw ex(SC+"spec/InvalidKeySpecException","Only PBEKeySpec is accepted");
+if(!k._s)throw ex(SC+"spec/InvalidKeySpecException","Salt not found");
+if(!k._len)throw ex(SC+"spec/InvalidKeySpecException","Key length not found");
+const f=HMAC[this._h],size={1:20,256:32,384:48,512:64}[this._h],pass=new TextEncoder().encode(String.fromCharCode(...k._p)),out=new Uint8Array(Math.ceil(k._len/8)),mac=f(pass);
+for(let b=1,at=0;at<out.length;b++,at+=size){const first=new Uint8Array(k._s.length+4);first.set(k._s);first.set([b>>>24,b>>>16&255,b>>>8&255,b&255],k._s.length);let u=mac(first);const t=Uint8Array.from(u);for(let i=1;i<k._n;i++){u=mac(u);for(let j=0;j<t.length;j++)t[j]^=u[j];}out.set(t.subarray(0,Math.min(size,out.length-at)),at);}
+return make(CX+"spec/SecretKeySpec","([B"+LS+")V",[jb(out),this._alg]);}}});
+// HMAC over the digests of MessageDigest, for the many rounds a password takes
+const hmac=(alg,block)=>key=>{
+const k=new Uint8Array(block),d=is(SC+"MessageDigest","getInstance","("+LS+")Ljava/security/MessageDigest;",[alg]);
+k.set(key.length>block?digestOf(alg,jb(key)):key);
+const a=jb(k.map(x=>x^0x36)),b=jb(k.map(x=>x^0x5c)),run=(h,m)=>{iv(d,"update","([B)V",[h]);return iv(d,"digest","([B)[B",[m]);};
+return m=>u8(run(b,run(a,jb(m))));};
+const HMAC={1:hmac("SHA-1",64),256:hmac("SHA-256",64),384:hmac("SHA-384",128),512:hmac("SHA-512",128)};
+// the sides of TLS that mods set up; nothing connects, so none of them is used
+iface(SS+"SSLSession",Object.fromEntries(["getCipherSuite()"+LS,"getProtocol()"+LS,"getPeerHost()"+LS,"getPeerPort()I","getPeerCertificates()[L"+CT+"Certificate;","getLocalCertificates()[L"+CT+"Certificate;","getPeerPrincipal()Ljava/security/Principal;","getLocalPrincipal()Ljava/security/Principal;","isValid()Z","invalidate()V"].map(k=>[k,null])));
+const noTls=k=>[k,null];
+own(SS+"SSLSocket",{superName:JT+"Socket",methods:{"<init>()V"(){rt.invokeSpecial(this,JT+"Socket","<init>","()V",[]);},...Object.fromEntries(["getEnabledProtocols()["+LS,"setEnabledProtocols(["+LS+")V","getSupportedProtocols()["+LS,"getEnabledCipherSuites()["+LS,"setEnabledCipherSuites(["+LS+")V","getSupportedCipherSuites()["+LS,"getSession()L"+SS+"SSLSession;","startHandshake()V"].map(noTls))}});
+own(SS+"SSLServerSocket",{superName:JT+"ServerSocket",methods:{"<init>()V"(){rt.invokeSpecial(this,JT+"ServerSocket","<init>","()V",[]);}}});
+const SSF="javax/net/ServerSocketFactory",SVS="Ljava/net/ServerSocket;";
+own(SSF,{staticMethods:{["getDefault()L"+SSF+";"](){return{__cls:"javax/net/DefaultServerSocketFactory"};}},methods:{"<init>()V"(){},["createServerSocket()"+SVS](){throw ex(JT+"SocketException","Unbound server sockets not implemented");},["createServerSocket(I)"+SVS]:null,["createServerSocket(II)"+SVS]:null,["createServerSocket(IILjava/net/InetAddress;)"+SVS]:null}});
+own("javax/net/DefaultServerSocketFactory",{superName:SSF,methods:Object.fromEntries(["()","(I)","(II)","(IILjava/net/InetAddress;)"].map(d=>["createServerSocket"+d+SVS,(...a)=>make(JT+"ServerSocket",d+"V",a)]))});
+const EKM=SS+"X509ExtendedKeyManager",CHAIN="[L"+X509+";",PRS="[Ljava/security/Principal;",PRIV="Ljava/security/PrivateKey;",KMF=SS+"KeyManagerFactory";
+iface(SS+"X509KeyManager",Object.fromEntries(["getClientAliases("+LS+PRS+")["+LS,"chooseClientAlias(["+LS+PRS+"Ljava/net/Socket;)"+LS,"getServerAliases("+LS+PRS+")["+LS,"chooseServerAlias("+LS+PRS+"Ljava/net/Socket;)"+LS,"getCertificateChain("+LS+")"+CHAIN,"getPrivateKey("+LS+")"+PRIV].map(noTls)),[SS+"KeyManager"]);
+own(EKM,{interfaces:[SS+"X509KeyManager"],methods:{"<init>()V"(){},["chooseEngineClientAlias(["+LS+PRS+"Ljavax/net/ssl/SSLEngine;)"+LS](){return null;},["chooseEngineServerAlias("+LS+PRS+"Ljavax/net/ssl/SSLEngine;)"+LS](){return null;}}});
+const KS="Ljava/security/KeyStore;",ksAliases=(k,t)=>{const l=[];if(k)for(const e=iv(k,"aliases","()Ljava/util/Enumeration;");ii(e,JU+"Enumeration","hasMoreElements","()Z");){const a=str(ii(e,JU+"Enumeration","nextElement","()"+LO)),key=iv(k,"isKeyEntry","("+LS+")Z",[a])?iv(k,"getKey","("+LS+"[C)Ljava/security/Key;",[a,null]):null;if(key&&(t==null||show(ii(key,SC+"Key","getAlgorithm","()"+LS))===str(t)))l.push(a);}return l;},names=l=>l.length?objs(STR,l):null;
+own("sun/security/ssl/SunX509KeyManagerImpl",{superName:EKM,methods:{["getClientAliases("+LS+PRS+")["+LS](t){return names(ksAliases(this._ks,t));},["getServerAliases("+LS+PRS+")["+LS](t){return names(ksAliases(this._ks,t));},["chooseClientAlias(["+LS+PRS+"Ljava/net/Socket;)"+LS](t){for(const x of t||[]){const l=ksAliases(this._ks,x);if(l.length)return l[0];}return null;},["chooseServerAlias("+LS+PRS+"Ljava/net/Socket;)"+LS](t){return ksAliases(this._ks,t)[0]||null;},
+["getCertificateChain("+LS+")"+CHAIN](a){const c=a==null||!this._ks?null:iv(this._ks,"getCertificateChain","("+LS+")[L"+CT+"Certificate;",[a]);return c?objs(X509,Array.from(c)):null;},["getPrivateKey("+LS+")"+PRIV](a){return a==null||!this._ks?null:iv(this._ks,"getKey","("+LS+"[C)Ljava/security/Key;",[a,null]);}}});
+const newKMF=a=>{const n=str(need(a,"algorithm"));if(!/^(?:SunX509|NewSunX509|PKIX)$/i.test(n))throw noAlg(n,"KeyManagerFactory");return{__cls:KMF,_alg:n};};
+own(KMF,{staticMethods:{["getDefaultAlgorithm()"+LS](){return"SunX509";},["getInstance("+LS+")L"+KMF+";"]:newKMF,["getInstance("+LS+LS+")L"+KMF+";"]:newKMF,["getInstance("+LS+"Ljava/security/Provider;)L"+KMF+";"]:newKMF},methods:{["getAlgorithm()"+LS](){return this._alg;},["init("+KS+"[C)V"](k){this._m={__cls:"sun/security/ssl/SunX509KeyManagerImpl",_ks:k};},["getKeyManagers()[L"+SS+"KeyManager;"](){if(!this._m)throw ise("KeyManagerFactoryImpl is not initialized");return objs(SS+"KeyManager",[this._m]);}}});
 }
 /*jdk-rest-end*/
 /*jvm-buffers-v1*/
