@@ -60,3 +60,13 @@ test("while the engine waits for the last save, its queue gives them turns until
     g.save();
     assert.equal(g.queue.length, 1);
 });
+
+test("a server that has stopped has no thread: the next world's is not its", () => {
+    const from = source.indexOf("function engineServers(rt,engine){"); let after;
+    Function("_EA", source.slice(from, source.indexOf("function engineBlocks(rt,engine){", from)) + "return engineServers;")([])(null, {postWatch(cls, key, cb) { after = cb; }});
+    const rt = {isInstanceOf: (o, c) => o.cls === c, invokeVirtual: (o, name) => name === "isShutdown" ? o.ended : null}, server = ended => ({cls: "net/minecraft/server/MinecraftServer", ended});
+    assert.equal(after(rt, [server(1)], 1), 0);
+    assert.equal(after(rt, [server(0)], 1), undefined);
+    assert.equal(after(rt, [server(1)], 0), undefined);
+    assert.equal(after(rt, [{cls: "net/minecraft/client/Minecraft"}], 1), undefined);
+});

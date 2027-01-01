@@ -7777,13 +7777,19 @@ else if(rt._monKeepers.size!==0)rt._monKeepers.delete(fiber);}}
 /** The game's thread comes to a monitor a background thread was interrupted in: that one goes on until it is out. */
 function passMonitor(rt,obj){
 if(rt._bgActiveFiber)return;
-const end=bgNowMs()+50;
+// As long as it gets on: one that writes files in there has them all written when the game goes on.
+const end=bgNowMs()+3000;
 rt._monWanted=obj;
 for(const f of rt._monKeepers){
-let idle=0;
+let idle=0,slept=0;
 while(idle<2&&!f.done&&bgNowMs()<end){
 const m=f._monitors;
 if(!(m.obj===obj&&m.count>0||(m.more.get(obj)|0)>0))break;
+if(f.state==="SLEEPING"&&f.wakeAtMs>0&&!f.waitQueue&&slept++<50){
+// It sleeps with the monitor in its hands: nobody is waiting for that time to pass.
+const more=f.wakeAtMs-rt._bgVirtualNowMs;
+if(more>0){rt._sleepOffsetMs=(rt._sleepOffsetMs||0)+Math.ceil(more);rt._bgVirtualNowMs=f.wakeAtMs;}
+f.state="RUNNABLE";f.wakeAtMs=0;}
 idle=f.state==="RUNNABLE"&&stepBgFiber(rt,f,25000,end)>0?0:idle+1;}}
 rt._monWanted=null;}
 /** Another thread is still in the initializer of this class: its static methods wait for the end of it. A thread started
@@ -55337,6 +55343,8 @@ const now=bgNowMs(),end=now+Math.min(40,Math.max(3,(now-last)/4));
 try{
 if(rt._runDueTasks)rt._runDueTasks();
 for(let left=end-now;left>0&&rt.hasBackgroundWork()&&rt.stepBackgroundThreads(left)>0;)left=end-bgNowMs();
+// What they have finished is told before the next tick: that one takes the ticket of a chunk nobody has asked for yet.
+if(rt._takeTurns)rt._takeTurns();
 }catch(e){
 if(!said&&typeof console!=="undefined"){said=true;console.warn("[mods] background work:",formatErrorShort(e));}}
 last=bgNowMs();},8);
@@ -90415,6 +90423,13 @@ return{arm,transform,generate,classBytes,flushCache,targets,dropped,prunedCompat
     the page's turns do not come, and with them no thread of a mod: one that is to bring that chunk would never run. So
     each look whether it is there gives them a turn. And when it is there already: a server that is behind, or that waits at
     its end for chunks to be saved, never has to wait, and the threads that save them would stand still. */
+/** Each world of the desktop game has a server thread of its own, which ends with it. Here the next world has the same one,
+    so a server that has stopped would still say that this is its thread: Open Parties and Claims then asked it, and its
+    settings, which were gone, when the data of the next world was read. */
+function engineServers(rt,engine){
+const S="net/minecraft/server/MinecraftServer";
+engine.postWatch("net/minecraft/util/thread/BlockableEventLoop","isSameThread()Z",function(r,a,same){
+if(same&&r.isInstanceOf(a[0],S)&&r.invokeVirtual(a[0],"isShutdown","()Z",_EA))return 0;});}
 function engineBlocks(rt,engine){
 const BS=_JUF+"BooleanSupplier",ask=function(s){return rt.invokeInterface(s,BS,"getAsBoolean","()Z",_EA);};
 /** A turn for the others; with idle only if they had none for that long. Whether they did anything. */
@@ -90448,12 +90463,12 @@ pumping=true;
 again();};
 for(const[c,k]of[["server/MinecraftServer","saveAllChunks(ZZZ)Z"],["server/level/ServerLevel","close()V"],["world/level/storage/SavedDataStorage","close()V"]])engine.watchCall("net/minecraft/"+c,k,pump);
 const look=function(s){
-if(ask(s)){turn(50);return 1;}
+if(ask(s)){turn(50);if(rt._takeTurns)rt._takeTurns();return 1;}
 if(rt._takeTurns&&rt._takeTurns()>0&&ask(s))return 1;
 turn(0);
 return ask(s)?1:0;};
 // The last loop of a server whose stopServer() a mod changed waits in the engine, which calls nothing here.
-engine.watchCall("net/minecraft/server/MinecraftServer","waitUntilNextTick()V",function(){turn(50);});
+engine.watchCall("net/minecraft/server/MinecraftServer","waitUntilNextTick()V",function(){turn(50);if(rt._takeTurns)rt._takeTurns();});
 for(const more of["","Z"])engine.watchCall("net/minecraft/util/thread/BlockableEventLoop","managedBlock(L"+BS+";"+more+")V",function(r,a){
 const s=a[1];
 if(s!=null&&s.__looks!==true){
@@ -92274,6 +92289,7 @@ installApi();
 engineFabric(rt,rt._engine);
 engineSoundPhysics(rt,rt._engine);
 engineBlocks(rt,rt._engine);
+engineServers(rt,rt._engine);
 rt._engine.options.tweak=function(parsed){
 const game=parsed.name.startsWith("net/minecraft/client/resources/SkinManager");
 if(game||classOwner.has(parsed.name))publicTextures(parsed,game);
