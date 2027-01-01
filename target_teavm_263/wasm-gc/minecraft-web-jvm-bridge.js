@@ -7737,7 +7737,9 @@ function installAudioFormat(ctx){
 function installNettyUdp(ctx){
 	const rt = ctx.rt, N = "io/netty/", C = N + "channel/", J = "java/util/concurrent/", U = C + "web/";
 	if (typeof rt.invokeVirtual !== "function") return;
-	const reg = (name, spec) => { if (!rt.nativeClasses.has(name)) rt.registerNativeClass(name, {fallbackOnly: true, ...spec}); };
+	// Interfaces of the engine's Netty keep their own methods: its event loop is known here by them alone.
+	const shipped = name => rt._engine ? rt._engine.hasFile(name) : false;
+	const reg = (name, spec) => { if (!rt.nativeClasses.has(name) && !(spec.isInterface && shipped(name))) rt.registerNativeClass(name, {fallbackOnly: true, ...spec}); };
 	const obj = (cls, fields) => Object.assign({__cls: cls}, fields);
 	const err = (cls, m) => rt.makeException(cls, m);
 	const CTX = C + "ChannelHandlerContext", PIPE = C + "ChannelPipeline", HANDLER = C + "ChannelHandler", BUF = N + "buffer/ByteBuf";

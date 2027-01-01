@@ -59,6 +59,7 @@ import {readPortal,testPortal} from "./portal.mjs";
 import {readInputs,checkInputs} from "./key_trials.mjs";
 import {checkSignals,readSignals} from "./signals.mjs";
 import {checkCanopy} from "./canopy.mjs";
+import {readCommands,runCommands} from "./commands.mjs";
 import {handlingCases,readHandling} from "./handling.mjs";
 
 const args = process.argv.slice(2);
@@ -116,6 +117,8 @@ const recipesFile = opt("recipes", "");
 const recipes = recipesFile ? readRecipes(JSON.parse(readFileSync(recipesFile,"utf8"))) : [];
 const usesFile = opt("uses", "");
 const canopy = args.includes("--canopy");
+const commandsFile = opt("commands", "");
+const commands = commandsFile ? readCommands(JSON.parse(readFileSync(commandsFile,"utf8"))) : [];
 const pairsFile = opt("pairs","");
 const pairs = pairsFile ? readPairs(JSON.parse(readFileSync(pairsFile,"utf8"))) : [];
 const slabFile=opt("slabs","");
@@ -235,7 +238,7 @@ const sharedSave=args.includes("--share-save") ? saveMembers({faceStorage:faceBl
 const faceItem=faceBlock ? drawerItem(sharedSave?.includes("market") ? market : null) : undefined;
 if (waitTicking && (!worldProbe || (!play && !entities.length && !harvesting && !market)))
     throw Error("--wait-ticking needs --world-probe and --play, --entities, --market or --harvest");
-const features = !!(play || visits.length || generatedBlocks.length || recipes.length || uses.length || crops.length || entities.length ||
+const features = !!(play || commands.length || visits.length || generatedBlocks.length || recipes.length || uses.length || crops.length || entities.length ||
     armor.length || toolCases.length || harvesting || display || pairs.length || slabs.length || signals || canopy || handling || stations.length || route || scenario || menus ||
     migrations || market || landscape || placedTemplate || faceBlock || terminal || portal || keyTrials || xpOrbs || vein || movement || pasture || statue || gallery || smithing || habitat || recovery || workshop);
 const interact = features || args.includes("--interact");
@@ -784,6 +787,7 @@ try {
 			const driver = {ev,chat,ask,query,prepareRecipe,sendCommands,waitReply:replies.waitReply,count,key,chord,click,move,typeText,shot,canvasShot,waitEv,sleep,press,reloadProfile,screen:SCREEN,log,waitLog,phase,
 				inWorld,worldMs:worldTimeout,scroll,wheel:wheel ? scroll : null,workbenchConversion};
 			const checks={
+				commands:commands.length && (()=>runCommands(driver,commands,steps.commands=[])),
 				scenario:scenario && (()=>runScenario(driver,scenario,steps.scenario={})),
 				menus:menus && (()=>runMenus(driver,menus,steps.menus={})),
 				recipes:recipes.length && (()=>craftRecipes(driver,recipes,steps.recipes=[])),
