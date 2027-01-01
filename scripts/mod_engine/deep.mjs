@@ -319,10 +319,10 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
     });
     await chat("/gamerule keep_inventory true"); await sleep(300);
     await step("creative", async () => {
-        const all = await page("tabs"); out.tabs = {all:all.length, opened:0};
-        if (!all.length) return;
+        // The tabs are filled when the inventory opens the first time.
         await chat("/gamemode creative"); await sleep(1200);
         await key("e", "KeyE", 69); await sleep(2500);
+        const all = await page("tabs"); out.tabs = {all:all.length, opened:0};
         for (const t of all.slice(0, 12)) {
             if (!await page("tab", t)) { notes.push("no creative inventory, but " + await page("screen")); break; }
             await sleep(900); out.tabs.opened++;
