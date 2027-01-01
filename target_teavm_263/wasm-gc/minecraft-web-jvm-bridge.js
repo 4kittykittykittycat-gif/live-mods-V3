@@ -971,6 +971,16 @@ d.setUint32(0,0x06054b50,true);d.setUint16(8,dir.length,true);d.setUint16(10,dir
 var out=new Uint8Array(at+size+22),p=0;
 parts.concat(dir,[end]).forEach(function(b){out.set(b,p);p+=b.length;});
 return out;}
+/** Whether the zip's directory names these files, by size and checksum. */
+function sameZip(b,list){
+if(!b||b.length<22){return false;}
+var d=new DataView(b.buffer,b.byteOffset,b.length),end=b.length-22,dec=new TextDecoder();
+if(d.getUint32(end,true)!==0x06054b50||d.getUint16(end+10,true)!==list.length){return false;}
+var p=d.getUint32(end+16,true);
+return list.every(function(x){
+if(p+46>end){return false;}
+var n=d.getUint16(p+28,true),same=d.getUint32(p+24,true)===x.bytes.length&&dec.decode(b.subarray(p+46,p+46+n))===x.name&&d.getUint32(p+16,true)===JDigest.crc32(x.bytes)>>>0;
+p+=46+n;return same;});}
 function withShaderPacks(ops){
 var at=function(p){p=String(p);return p==="/shaderpacks"||p.startsWith("/shaderpacks/")?"/config"+p:p;};
 var waiting=Object.create(null);
@@ -983,6 +993,7 @@ if(ops.kind(dir)!==2){ops.remove(dir+".zip");return;}
 if(ops.kind(dir+"/shaders")!==2){return;}
 var list=files(dir,"",[]);
 list.forEach(function(e){e.bytes=ops.read(e.path)||new Uint8Array(0);});
+if(sameZip(ops.read(dir+".zip"),list)){return;} // as it is after every start
 Promise.all(list.map(function(e){
 if(typeof CompressionStream!=="function"||e.bytes.length<64){return null;}
 return new Response(new Blob([e.bytes]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer().then(function(b){if(b.byteLength<e.bytes.length){e.packed=new Uint8Array(b);}},function(){});
