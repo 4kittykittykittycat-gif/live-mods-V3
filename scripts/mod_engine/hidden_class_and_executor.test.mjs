@@ -1179,7 +1179,7 @@ for (const withBridge of [false, true]) {
             "java/util/concurrent/ForkJoinPool",
             "<init>",
             "(ILjava/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory;Ljava/lang/Thread$UncaughtExceptionHandler;Z)V",
-            [1, null, ueh, 0],
+            [1, rt.nativeClasses.get("java/util/concurrent/ForkJoinPool").staticFields?.defaultForkJoinWorkerThreadFactory ?? null, ueh, 0],
         );
         const badTask = rt.newInstance("test/ThrowingTask");
         rt.invokeSpecial(badTask, "test/ThrowingTask", "<init>", "()V", []);
