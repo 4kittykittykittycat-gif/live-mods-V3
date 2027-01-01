@@ -81303,9 +81303,13 @@ return t===null?null:rt.invokeInterface(t,IT,"getExtensions","()"+EXT,_EA);}}});
 rt._knotDelegate={__cls:KNOT+"ClassDelegate",mixinTransformer:{__cls:KNOT_MIXIN}};
 return{__cls:KNOT+"ClassLoader",_parent:null,delegate:rt._knotDelegate};}
 /** A class file with nothing in it but the name. */
-function bareClass(name){
+/** A class file without members: its name, what it extends and what it implements. */
+function bareClass(name,above,interfaces,access){
 const utf=function(s){const b=encodeUtf8Bytes(s);return[1,b.length>>8,b.length&255,...b];};
-return new Uint8Array([0xCA,0xFE,0xBA,0xBE,0,0,0,52,0,5,...utf(name),7,0,1,...utf(_OBJ),7,0,3,0,0x21,0,2,0,4,0,0,0,0,0,0,0,0]);}
+const all=[name,above||_OBJ,...(interfaces||[])],cp=[],flags=access===undefined?0x21:access;
+all.forEach(function(n,i){cp.push(...utf(n),7,0,2*i+1);});
+const list=all.slice(2).flatMap(function(_n,i){return[0,2*i+6];});
+return new Uint8Array([0xCA,0xFE,0xBA,0xBE,0,0,0,52,0,2*all.length+1,...cp,flags>>8,flags&255,0,2,0,4,0,all.length-2,...list,0,0,0,0,0,0]);}
 // net.minecraft.client.main.Main with an empty main(String[]).
 const CLIENT_MAIN=_MC+"client/main/Main",CLIENT_MAIN_CLASS="yv66vgAAAEUADAoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClWBwAIAQAebmV0L21pbmVjcmFmdC9jbGllbnQvbWFpbi9NYWluAQAEQ29kZQEABG1haW4BABYoW0xqYXZhL2xhbmcvU3RyaW5nOylWACEABwACAAAAAAACAAEABQAGAAEACQAAABEAAQABAAAABSq3AAGxAAAAAAAJAAoACwABAAkAAAANAAAAAQAAAAGxAAAAAAAA";
 function createEngineMode(rt,int,table,opts){
@@ -82609,6 +82613,12 @@ const mixins={classes:0,methods:0,split:0,placed:[],sitesWrong:[],whole:[],added
 /** A class file is missing for classes only the port has: what the table says is enough to use them. */
 /** Synthesizes minimal classfile bytes for an engine-table class lacking a pack .class file (e.g. browser LWJGL SDLMouse) so Mixin can inspect/transform it. */
 const madeBytesCache=new Map();
+/** The place of a class of the table among the others, and nothing that is in it. */
+function outline(name){
+const ci=classNo.get(name);
+if(ci===undefined||isJdk(ci))return null;
+const r=CL[ci];
+return bareClass(name,r[1]<0?null:ST[r[1]],r[4].map(function(i){return ST[i];}),r[2]&(1|0x10|0x20|ACC_INTERFACE|0x400|0x4000));}
 function madeClassBytes(name){
 if(!name||!name.startsWith("org/lwjgl/"))return null;
 const ci=classNo.get(name);
@@ -86309,7 +86319,7 @@ else if(typeof console!=="undefined"&&console.warn)console.warn("[mods] The engi
 return{
 lacking,lacks,portAsks,
 initialize:makeReady,
-options:opts,classBytes,madeClassBytes,officialBytes,portOf,mixins,hasFile,generated,clearPackCache:function(){packFileCache.clear();},
+options:opts,classBytes,madeClassBytes,outline,officialBytes,portOf,mixins,hasFile,generated,clearPackCache:function(){packFileCache.clear();},
 isTable,tableClasses,owns,resolve,compile,compileSplit,given,allocFor,sampleIs,arraySet,arrayPut,redirect,restoreCallers,replace,relayout,answer,watchCall,preWatch,postWatch,wakeDormant,drain,imports,
 /** The engine's own body of a method, to call as (rt, [self,] ...arguments), or null if it has none for calls from here. */
 own(name,key){
@@ -88327,7 +88337,9 @@ rt._resolveClassNoInit(HN);
 rt.addMethod(HN,"classBytes","(Ljava/lang/String;)[B",function(n){
 let s=signedBytesCache.get(n);
 if(s!==undefined)return s;
-const b=classBytes(n);
+// Mixin reads the classes a method names, to check the types in it. Of a class of the game that has no file here, as
+// those of the login, it gets to know where that stands among the others and no more, and nothing when a mixin aims at it.
+const b=classBytes(n)||(targets.has(n)?null:EM.outline(n));
 s=b?signed(b):null;
 signedBytesCache.set(n,s);
 return s;});
@@ -91493,7 +91505,7 @@ const opening=phase===2&&slot<1&&beforeStorage(k,end);
 // Code at the very start of main only wants to be first.
 const head=phase===0&&k===0;
 // Ends of the launcher before there is a server (--help, no EULA, no world): the worker has none of them.
-if(phase===2&&slot<1&&b[at[end]]===0xB1&&accept(k,end,-1,"")){k=end;continue;}
+if(phase<3&&!head&&slot<1&&b[at[end]]===0xB1&&accept(k,end,-1,"")){k=end;continue;}
 if((phase!==1&&phase!==3&&!head&&slot<1&&!opening&&!(phase===2&&beforeDirectory(k,end)))||!accept(k,end,slot,error>0?PACK_ERROR:SERVER_SERVICES)){
 hooks.left.push([key,what]);
 k=end;

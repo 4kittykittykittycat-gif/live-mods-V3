@@ -2887,7 +2887,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/world/level/block/WallBlock.java",
           "edits": "twins/net/minecraft/world/level/block/WallBlock.json",
-          "sha256": "5e1becd291821e184cd1f407174cad36198f6b0a216ba9ccc09ede6224846d25"
+          "sha256": "824496d6515579a15479eb8a7d76a4f439781a938415f3bfedcedb37ef347f3e"
         }
       ]
     },

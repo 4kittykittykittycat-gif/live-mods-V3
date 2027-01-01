@@ -17,7 +17,7 @@ import {parseVisits, visitWorld} from "./visits.mjs";
 import {checkGeneratedBlocks,readGeneratedBlocks} from "./generated_blocks.mjs";
 import {craftRecipes,readRecipes} from "./crafting.mjs";
 import {readScenario,runScenario} from "./scenario.mjs";
-import {screenProbe,openingState,experimentalWorldButton,hoverSlot,tapSlot,pressButton,withModifiers} from "./screen_probe.mjs";
+import {screenProbe,openingState,answerWelcome,experimentalWorldButton,hoverSlot,tapSlot,pressButton,withModifiers} from "./screen_probe.mjs";
 import {readMenus,runMenus} from "./menus.mjs";
 import {canvasFrame,displayedFrame,frameCapture} from "./frame_capture.mjs";
 import {recordCPU} from "./recording.mjs";
@@ -702,9 +702,15 @@ try {
 	await click(275, 719);
 	const inWorld = `(() => { const s = EaglerMods.getState(); return !!(s && s.inWorld && s.player && !(s.screenName || s.screen)); })()`;
 	const worldTimeout = +(process.env.WORLD_MS || 240000);
-	const opening=await waitEv(`(${openingState})(EaglerMods.getState())`,
+	const modScreen = `(s => !!(s && s.inWorld && s.player && (s.screenName || s.screen) && (${screenProbe})("mod")))(EaglerMods.getState())`;
+	const welcome = async () => {
+		const answered = await answerWelcome({ probe: async () => await ev(modScreen) ? await ev(`(${screenProbe})("mod")`) : null, click, sleep });
+		if (answered.length) (result.welcome ||= []).push(...answered);
+	};
+	const opening=await waitEv(`(${openingState})(EaglerMods.getState()) || ${modScreen} && "mod"`,
 		worldTimeout,"world entry or prompt",worldMark);
-	if (opening!==true) {
+	if (opening==="mod") { await sleep(1500); await shot("opening"); await welcome(); }
+	else if (opening!==true) {
 		const view = `(${screenProbe})("buttons")`;
 		await shot(opening==="ConfirmScreen" && experimentalWorld?"experimental":"opening");
 		result.opening=await ev(view);
@@ -720,6 +726,7 @@ try {
 	result.enteredWorld = true;
 	await finishProfiling();
 	await sleep(settle);
+	await welcome();
 	if (superflat) result.superflat.terrain = checkSuperflat(log.slice(worldMark));
 	await captureLoaders();
 	if (registryCheck && !result.registryCheck) throw Error("Missing server registry inspection");

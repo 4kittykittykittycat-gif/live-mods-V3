@@ -123,6 +123,7 @@ export function screenProbe(mode, r = globalThis.__minecraftEngineSite.engine.ru
             active:!!r.getField(b, widget, "active", "Z"), point:center(x,y)};
     }
     if (mode === "summary") return {...info,name:r._getClassName(screen).split("/").pop()};
+    if (mode === "mod" && r._getClassName(screen).startsWith("net/minecraft/")) return null;
     if (mode === "pause") {
         const b = r.getField(screen, gui + "screens/PauseScreen", "disconnectButton", "L" + gui + "components/Button;");
         return {...info, disconnect:button(b)};
@@ -178,7 +179,7 @@ export function screenProbe(mode, r = globalThis.__minecraftEngineSite.engine.ru
         });
         return {...info,buttons,inputs,name:r._getClassName(screen).split("/").pop()};
     }
-    if (mode === "buttons" || mode === "tooltips" || mode === "controls" || mode === "widgets") {
+    if (mode === "buttons" || mode === "tooltips" || mode === "controls" || mode === "widgets" || mode === "mod") {
         const children = call(screen, "children", "()Ljava/util/List;");
         const size = r.invokeInterface(children, "java/util/List", "size", "()I", []);
         const buttons = [], tooltips = [], lists = [];
@@ -307,4 +308,29 @@ export function transferSlots(menu, item, withdraw = false) {
     const to = menu.slots.find(s => s.player === withdraw && !s.stack);
     if (!to) throw Error("No empty destination slot");
     return {from, to};
+}
+
+// Some mods greet a new player with a screen of their own (who are you, choose a class). Answer it as a player would:
+// the button that goes on, or the first one where there is only a choice.
+export function welcomeButton(info) {
+    const active=(info?.buttons || []).filter(b => b.active && b.label);
+    for (const word of [/^(accept|agree|continue|proceed|next|start|done|finish|ok|okay|got it|confirm)\b/i,/^(close|skip|later|dismiss)\b/i]) {
+        const found=active.find(b => word.test(b.label));
+        if (found) return found;
+    }
+    return active[0] || null;
+}
+export async function answerWelcome({probe,click,sleep,presses=12}) {
+    const answered=[];
+    for (;;) {
+        const info=await probe();
+        if (!info) return answered;
+        const button=welcomeButton(info);
+        if (!button) throw Error("No button goes on from the screen "+(info.title || "of a mod"));
+        if (answered.length===presses) throw Error("The screen "+(info.title || "of a mod")+" does not close: "+answered.join(", "));
+        answered.push(button.label);
+        await click(...button.point);
+        const before=JSON.stringify(info);
+        for (let i=0;i<40 && JSON.stringify(await probe())===before;i++) await sleep(250);
+    }
 }
