@@ -7485,7 +7485,7 @@ return md._calculates=true;}
     of lambdas, classes that are not initialized, and loops other than those that count or go through an iterator. */
 function neverWaits(rt,cls,md){
 const ix=waitIndex(rt);
-if(md._whole===undefined||md._whole.at!==ix.version){
+if(md._whole===undefined||md._whole.ok&&md._whole.at!==ix.version){
 ix.left=300;
 const ok=endsSoon(rt,ix,cls,md);
 if(ok===null)return false;}
@@ -7493,7 +7493,7 @@ return md._whole!==undefined&&md._whole.ok;}
 /** Which classes have a method of a name, and which names wait in the JDK. Grows with the classes. */
 function waitIndex(rt){
 let ix=rt._waitIndex;
-if(ix===undefined)ix=rt._waitIndex={version:0,classes:0,natives:0,impls:new Map(),waits:new Set(),asked:new Set(),seen:new WeakSet(),lambdas:rt._lambdaIfaces||new Set(),left:0};
+if(ix===undefined)ix=rt._waitIndex={version:0,classes:0,natives:0,impls:new Map(),related:new Map(),waits:new Set(),asked:new Map(),seen:new WeakSet(),lambdas:rt._lambdaIfaces||new Set(),left:0};
 rt._lambdaIfaces=ix.lambdas;
 if(ix.classes!==rt.definedClasses.size){
 ix.classes=rt.definedClasses.size;
@@ -7504,7 +7504,10 @@ for(const k in c.methodDefs){
 if(!c.methodDefs[k].code)continue;
 const l=ix.impls.get(k);
 if(l===undefined)ix.impls.set(k,[c]);else l.push(c);
-if(ix.asked.has(k))ix.version++;}}}
+if(ix.asked.has(k)&&reaches(rt,ix.asked.get(k),c)){
+// Another method behind calls that were judged: nothing to judge again if this one soon ends as well.
+ix.left=300;
+if(endsSoon(rt,ix,c,c.methodDefs[k])!==true)ix.version++;}}}}
 if(ix.natives!==rt.nativeClasses.size){
 ix.natives=rt.nativeClasses.size;
 for(const c of rt.nativeClasses.values())for(const m of[c.methods,c.staticMethods])if(m)for(const k in m){
@@ -7520,9 +7523,12 @@ if(all.has(name))return;
 all.add(name);
 if(rt._waitIndex)rt._waitIndex.version++;}
 const CALLS_BACK=/^java\/(?:util\/function\/|lang\/(?:Runnable|Thread|reflect\/|invoke\/)|util\/concurrent\/(?:Callable|Future|CompletableFuture|CompletionStage)$)/;
+// Every check of a Kotlin parameter names the caller in its message.
+const ASKS_THREAD=/^(?:currentThread|getStackTrace|getName|getId|threadId|isInterrupted|isDaemon|getPriority)$/;
 function endsSoon(rt,ix,cls,md){
 const had=md._whole;
-if(had!==undefined&&had.at===ix.version)return had.ok;
+// What waits goes on waiting; only a yes has to be given again once there is more to call.
+if(had!==undefined&&(had.at===ix.version||!had.ok))return had.ok;
 if(--ix.left<0)return null;
 const no={at:ix.version,ok:false};
 md._whole=no; // for one that calls itself
@@ -7546,7 +7552,7 @@ continue;}
 if(op<0xB6||op>0xB9)continue;
 const ref=cp[insn.idx],k=ref.name+ref.descriptor;
 if(ref.strInit!==undefined)continue;
-if(CALLS_BACK.test(ref.owner))return false;
+if(CALLS_BACK.test(ref.owner)&&!(ref.owner===_JL+"Thread"&&ASKS_THREAD.test(ref.name)))return false;
 const to=rt._resolveClassNoInit(ref.owner);
 if(!to||ix.waits.has(k)&&mayWait(rt,to,k))return false;
 if(op===0xB7||op===0xB8){
@@ -7560,17 +7566,29 @@ if(!ok)return false;
 continue;}
 if(to.isInterface){
 for(const n of ix.lambdas)if(n===to.name||rt._isAssignableFrom(n,to.name))return false;}
-ix.asked.add(k);
-const impls=ix.impls.get(k);
-if(impls===undefined)continue;
+const by=ix.asked.get(k);
+if(by===undefined)ix.asked.set(k,new Set([to]));else by.add(to);
+// Only those a call through this class can get to: half of all classes have a toString().
+const impls=implsOf(rt,ix,to,k);
 if(impls.length>24)return false;
 for(const c of impls){
-if(!to.isInterface&&!rt._isAssignableFrom(c.name,to.name)&&!rt._isAssignableFrom(to.name,c.name))continue;
 const ok=endsSoon(rt,ix,c,c.methodDefs[k]);
 if(ok===null)return later();
 if(!ok)return false;}}
 md._whole={at:ix.version,ok:true};
 return true;}
+function reaches(rt,asked,c){
+for(const to of asked)if(to.isInterface||rt._isAssignableFrom(c.name,to.name))return true;
+return false;}
+function implsOf(rt,ix,to,k){
+const all=ix.impls.get(k);
+if(all===undefined)return _EA;
+if(to.isInterface)return all;
+const key=to.name+"."+k,had=ix.related.get(key);
+if(had!==undefined&&had.of===all.length)return had.l;
+const l=all.filter(c=>rt._isAssignableFrom(c.name,to.name)||rt._isAssignableFrom(to.name,c.name));
+ix.related.set(key,{of:all.length,l});
+return l;}
 /** Some class of the JDK has a method of this name that waits: does a call through this class get there? */
 function mayWait(rt,c,k){
 for(;c&&c.name!==_OBJ;c=c.superName?rt._resolveClassNoInit(c.superName):null){
@@ -36141,6 +36159,201 @@ _reg(_JI+"ByteArrayOutputStream",{methods:{"writeTo(Ljava/io/OutputStream;)V"(ou
 if(out==null)throw _mEx(_NPE,null);
 const b=_iv(this,"toByteArray","()[B",_EA);
 _iv(out,"write","([BII)V",[b,0,b.length|0]);}}});
+// Java's serialized objects, read: arrays, strings, enums, objects of classes with bytecode (their own readObject and
+// readResolve included), and of the JDK's the boxes, ArrayList and the hash collections. Others are refused by name.
+{
+const OIS=_JI+"ObjectInputStream",SCE=_JI+"StreamCorruptedException",LOIS="(L"+OIS+";)V",READ="readObject",END=0x78;
+const PRIM={Z:[4,1],C:[5,2],F:[6,4],D:[7,8],B:[8,1],S:[9,2],I:[10,4],J:[11,8]};
+const GET={Z:v=>v.getUint8(0)?1:0,B:v=>v.getInt8(0),C:v=>v.getUint16(0),S:v=>v.getInt16(0),I:v=>v.getInt32(0),J:v=>v.getBigInt64(0),F:v=>v.getFloat32(0),D:v=>v.getFloat64(0)};
+const BOXES={Integer:"I",Long:"J",Short:"S",Byte:"B",Character:"C",Boolean:"Z",Float:"F",Double:"D"},LIST=_JU+"ArrayList";
+const view=u=>new DataView(u.buffer,u.byteOffset,u.length);
+/** n bytes of the stream below. */
+const raw=(o,n)=>{
+const a=rt._newPrimitiveArray(8,n);
+for(let at=0;at<n;){
+const got=_iv(o._in,"read","([BII)I",[a,at,n-at])|0;
+if(got<0)throw _mEx(_JI+"EOFException",null);
+at+=got;}
+return new Uint8Array(a.buffer,a.byteOffset,n);};
+const mark=o=>{const t=o._tc;if(t>=0){o._tc=-1;return t;}return raw(o,1)[0];};
+const u2=o=>view(raw(o,2)).getUint16(0),i4=o=>view(raw(o,4)).getInt32(0);
+const utf=(o,n)=>{
+const b=raw(o,n);let s="";
+for(let i=0;i<n;){
+const c=b[i];
+if(c<128){s+=_FCC(c);i++;}
+else if((c&0xE0)===0xC0){s+=_FCC((c&31)<<6|b[i+1]&63);i+=2;}
+else{s+=_FCC((c&15)<<12|(b[i+1]&63)<<6|b[i+2]&63);i+=3;}}
+return s;};
+const hold=(o,v)=>{o._h.push(v);return v;};
+const back=o=>{
+const i=i4(o)-0x7E0000;
+if(i<0||i>=o._h.length)throw _mEx(SCE,"invalid handle value: "+(i+0x7E0000).toString(16).toUpperCase().padStart(8,"0"));
+return o._h[i];};
+const wrong=(t)=>_mEx(SCE,"invalid type code: "+t.toString(16).toUpperCase().padStart(2,"0"));
+/** What is left of an object's own data. */
+const skip=o=>{
+if(o._blk>0){raw(o,o._blk);o._blk=0;}
+for(;;){
+const t=mark(o);
+if(t===END)return;
+if(t===0x77)raw(o,raw(o,1)[0]);
+else if(t===0x7A)raw(o,i4(o));
+else{o._tc=t;content(o);}}};
+const desc=o=>{
+const t=mark(o);
+if(t===0x70)return null;
+if(t===0x71)return back(o);
+if(t!==0x72)throw t===0x7D?_mEx(_JI+"InvalidClassException","proxy classes are not read here"):wrong(t);
+const d=hold(o,{name:utf(o,u2(o)),flags:0,fields:[],sup:null});
+raw(o,8);
+d.flags=raw(o,1)[0];
+for(let n=u2(o);n>0;n--){
+const k=_FCC(raw(o,1)[0]),name=utf(o,u2(o));
+d.fields.push({k,name,type:k==="L"||k==="["?_js(content(o)):k});}
+skip(o);
+d.sup=desc(o);
+return d;};
+const classOf=d=>{
+const n=d.name.replace(/\./g,"/");
+if(rt.isAuthProtectedClass&&rt.isAuthProtectedClass(n))throw _mEx(_JL+"SecurityException",d.name+" is not for mods");
+const c=rt._resolveClassNoInit(n);
+if(!c||c.isStub)throw _mEx(_JL+"ClassNotFoundException",d.name);
+return c;};
+const fields=(o,d)=>d.fields.slice().map(f=>[f,PRIM[f.k]?GET[f.k](view(raw(o,PRIM[f.k][1]))):content(o)]);
+const put=(o,x,c,d)=>{for(const[f,v]of fields(o,d)){
+const fd=c.instanceFieldDefs&&c.instanceFieldDefs.find(q=>q.name===f.name);
+if(fd)rt.putField(x,c.name,f.name,fd.descriptor,v);}};
+/** Classes of the JDK, which keep their state in another form here. */
+const known=(o,d,chain)=>{
+const n=d.name.startsWith("java.")?d.name.slice(d.name.lastIndexOf(".")+1):"",at=o._h.length;
+if(d.name==="java.lang."+n&&BOXES[n]){
+hold(o,null);
+let v=0;
+for(const q of chain)for(const[f,x]of fields(o,q))if(f.name==="value")v=x;
+const k=BOXES[n];
+return o._h[at]=_is(_JL+n,"valueOf","("+k+")L"+_JL+n+";",[v]);}
+const map=n==="HashMap"||n==="LinkedHashMap",set=n==="HashSet"||n==="LinkedHashSet";
+if(d.name!=="java.util."+n||!map&&!set&&n!=="ArrayList")throw _mEx(_JI+"InvalidClassException",d.name+"; objects of this class are not read here");
+const x=hold(o,_ni(_JU+n,_EA));
+for(const q of chain){
+const own=new Map(fields(o,q).map(([f,v])=>[f.name,v]));
+if((q.flags&1)===0)continue;
+o._blk=0;
+// HashSet: capacity, load factor, size; HashMap: buckets, size; ArrayList: capacity, with its size in a field.
+let size=0;
+if(q.name==="java.util.HashSet"){prim(o,8);size=GET.I(view(prim(o,4)));}
+else if(q.name==="java.util.HashMap"){prim(o,4);size=GET.I(view(prim(o,4)));}
+else if(q.name==="java.util.ArrayList"){prim(o,4);size=own.get("size");}
+for(let i=0;i<size;i++){
+const a=content(o);
+if(map)_iv(x,"put",_DOOO,[a,content(o)]);else _iv(x,"add",_DOZ,[a]);}
+skip(o);}
+return x;};
+const object=o=>{
+const d=desc(o),chain=[];
+if(d===null)throw _mEx(_JI+"InvalidClassException","null class descriptor");
+for(let q=d;q;q=q.sup)chain.unshift(q);
+const c=classOf(d);
+if(c.isNative||c._eng!==undefined)return known(o,d,chain);
+if(!rt._isAssignableFrom(c.name,_JI+"Serializable"))throw _mEx(_JI+"InvalidClassException",d.name+"; class invalid for deserialization");
+const at=o._h.length,x=hold(o,rt.newInstance(c.name));
+let base=c;
+while(base&&rt._isAssignableFrom(base.name,_JI+"Serializable"))base=base.superName?rt._resolveClassNoInit(base.superName):null;
+if(base&&base.name!==_OBJ)rt.invokeSpecial(x,base.name,"<init>","()V",_EA);
+const before=o._now,blk=o._blk;
+for(const q of chain){
+const k=classOf(q),own=k.methodDefs&&k.methodDefs[READ+LOIS];
+if((q.flags&4)!==0)throw _mEx(_JI+"InvalidClassException",q.name+"; Externalizable is not read here");
+if(own){o._now={x,k,q};o._blk=0;rt.invokeSpecial(x,k.name,READ,LOIS,[o]);}
+else put(o,x,k,q);
+if((q.flags&1)!==0)skip(o);}
+o._now=before;o._blk=blk;
+const other=rt._lookupMethodHierarchy(c,"readResolve",_DO,true);
+return o._h[at]=other&&!other.isAbstract?_iv(x,"readResolve",_DO,_EA):x;};
+const array=o=>{
+const d=desc(o),at=hold(o,null)===null?o._h.length-1:0,n=i4(o),k=d.name[1],p=PRIM[k];
+if(p){
+const a=o._h[at]=rt._newPrimitiveArray(p[0],n);
+for(let i=0;i<n;){
+const m=Math.min(n-i,8192),v=view(raw(o,m*p[1]));
+for(let j=0;j<m;j++,i++){
+const e=j*p[1];
+a[i]=k==="I"?v.getInt32(e):k==="B"?v.getInt8(e):k==="J"?v.getBigInt64(e):k==="S"?v.getInt16(e):k==="C"?v.getUint16(e):k==="F"?v.getFloat32(e):k==="D"?v.getFloat64(e):v.getUint8(e);}}
+return a;}
+const t=d.name.slice(1).replace(/\./g,"/"),a=o._h[at]=rt._newObjectArray(t[0]==="L"?t.slice(1,-1):t,n);
+for(let i=0;i<n;i++)_CH.aastore(rt,a,i,content(o));
+return a;};
+function content(o){
+const t=mark(o);
+switch(t){
+case 0x70:return null;
+case 0x71:return back(o);
+case 0x73:return object(o);
+case 0x74:return hold(o,utf(o,u2(o)));
+case 0x7C:{const n=view(raw(o,8)).getBigInt64(0);return hold(o,utf(o,Number(n)));}
+case 0x75:return array(o);
+case 0x76:{const d=desc(o);return hold(o,rt.getClassObject(d.name.replace(/\./g,"/")));}
+case 0x7E:{const d=desc(o),c=classOf(d),at=o._h.length;hold(o,null);const n=content(o);return o._h[at]=_is(_JL+"Enum","valueOf","(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Enum;",[rt.getClassObject(c.name),n]);}
+case 0x79:o._h=[];return content(o);
+case 0x77:case 0x7A:case END:{o._tc=t;const e=_mEx(_JI+"OptionalDataException",null);e.eof=t===END?1:0;e.length=0;throw e;}
+default:throw wrong(t);}}
+/** n bytes written as plain values, which lie in blocks between the objects. */
+const prim=(o,n)=>{
+const out=new Uint8Array(n);
+for(let at=0;at<n;){
+if(o._blk===0&&!more(o))throw _mEx(_JI+"EOFException",null);
+const m=Math.min(n-at,o._blk);
+out.set(raw(o,m),at);
+o._blk-=m;at+=m;}
+return out;};
+const more=o=>{
+while(o._blk===0){
+let t;
+try{t=mark(o);}catch(e){if(e&&e.__cls===_JI+"EOFException")return false;throw e;}
+if(t===0x77)o._blk=raw(o,1)[0];
+else if(t===0x7A)o._blk=i4(o);
+else{o._tc=t;return false;}}
+return true;};
+const ois={
+"<init>(Ljava/io/InputStream;)V"(i){
+this._in=i;this._tc=-1;this._h=[];this._blk=0;this._now=null;
+const b=raw(this,4);
+if(b[0]!==0xAC||b[1]!==0xED||b[2]!==0||b[3]!==5)throw _mEx(SCE,"invalid stream header: "+Array.from(b).map(x=>x.toString(16).toUpperCase().padStart(2,"0")).join(""));},
+"readObject()Ljava/lang/Object;"(){
+if(this._blk>0){const e=_mEx(_JI+"OptionalDataException",null);e.length=this._blk;e.eof=0;throw e;}
+return content(this);},
+"defaultReadObject()V"(){
+const n=this._now;
+if(!n)throw _mEx(_JI+"NotActiveException","not in call to readObject");
+put(this,n.x,n.k,n.q);},
+"read()I"(){return more(this)?prim(this,1)[0]:-1;},
+"read([BII)I"(a,at,n){
+if(n===0)return 0;
+if(!more(this))return-1;
+const m=Math.min(n,this._blk),b=prim(this,m);
+for(let i=0;i<m;i++)a[at+i]=b[i]<<24>>24;
+if(a.__e!==undefined&&rt._engine)rt._engine.arrayPut(a,at,m);
+return m;},
+"readFully([B)V"(a){ois["readFully([BII)V"].call(this,a,0,a.length);},
+"readFully([BII)V"(a,at,n){
+const b=prim(this,n);
+for(let i=0;i<n;i++)a[at+i]=b[i]<<24>>24;
+if(a.__e!==undefined&&rt._engine)rt._engine.arrayPut(a,at,n);},
+"available()I"(){return this._blk;},
+"readUTF()Ljava/lang/String;"(){
+const n=view(prim(this,2)).getUint16(0),b=prim(this,n),t={_in:null,_tc:-1},a=rt._newPrimitiveArray(8,n);
+a.set(new Int8Array(b.buffer,b.byteOffset,n));
+t._in=rt.newInstance(_JI+"ByteArrayInputStream","([B)V",[a]);
+return utf(t,n);},
+"readUnsignedByte()I"(){return prim(this,1)[0];},
+"readUnsignedShort()I"(){return view(prim(this,2)).getUint16(0);},
+"close()V"(){_iv(this._in,"close","()V",_EA);}};
+ois["readUnshared()Ljava/lang/Object;"]=ois["readObject()Ljava/lang/Object;"];
+for(const[n,k]of[["Boolean","Z"],["Byte","B"],["Char","C"],["Short","S"],["Int","I"],["Long","J"],["Float","F"],["Double","D"]])ois["read"+n+"()"+k]=function(){return GET[k](view(prim(this,PRIM[k][1])));};
+_reg(_JI+"ObjectInput",{isInterface:true,interfaces:[_JI+"DataInput",_JL+"AutoCloseable"]});
+_reg(OIS,{superName:_JI+"InputStream",interfaces:[_JI+"ObjectInput"],methods:ois});
+}
 _reg(_JI+"DataInputStream",{methods:{"readLine()Ljava/lang/String;"(){
 let s="",any=false;
 for(;;){
@@ -82160,11 +82373,13 @@ const gson=function(v){return rt.invokeStatic("com/google/gson/JsonParser","pars
 function propertyList(map){
 const list=[];
 if(map==null)return list;
-for(let it=rt.invokeInterface(call(map,"values","()Ljava/util/Collection;"),_ITB,"iterator","()Ljava/util/Iterator;",_EA);rt.invokeInterface(it,_JU+"Iterator","hasNext","()Z",_EA);){
-const p=rt.invokeInterface(it,_JU+"Iterator","next",_DO,_EA),o={name:str(call(p,"name",_DS)),value:str(call(p,"value",_DS))},signature=call(p,"signature",_DS);
-if(signature!=null)o.signature=str(signature);
-list.push(o);}
+for(let it=rt.invokeInterface(call(map,"values","()Ljava/util/Collection;"),_ITB,"iterator","()Ljava/util/Iterator;",_EA);rt.invokeInterface(it,_JU+"Iterator","hasNext","()Z",_EA);)
+list.push(oneProperty(rt.invokeInterface(it,_JU+"Iterator","next",_DO,_EA)));
 return list;}
+function oneProperty(p){
+const o={name:str(call(p,"name",_DS)),value:str(call(p,"value",_DS))},signature=call(p,"signature",_DS);
+if(signature!=null)o.signature=str(signature);
+return o;}
 outBy["com/mojang/authlib/GameProfile"]=function(v){
 const id=call(v,"id","()Ljava/util/UUID;"),name=str(call(v,"name",_DS)),properties=propertyList(call(v,"properties","()L"+PROPERTY_MAP+";"));
 if(properties.length!==0){
@@ -82175,6 +82390,12 @@ return keep(v,E.x_profile(ref(id),name));};
 outBy[PROPERTY_MAP]=function(v){
 try{return keep(v,codec("PROPERTY_MAP","parse",gson(propertyList(v))).__e);}
 catch(x){log("properties the game cannot hold: "+formatErrorShort(x));return peerRef(v);}};
+// One alone: the only entry of such a map. From then on both are one to the game.
+outBy[PROPERTY]=function(v){
+const M="com/google/common/collect/Multimap",map=codec("PROPERTY_MAP","parse",gson([oneProperty(v)]));
+const all=stub(keysOf(classNo.get(M)).get("values()Ljava/util/Collection;"))(rt,[{__cls:_OBJ,__e:map.__e}]);
+const e=rt.invokeInterface(rt.invokeInterface(all,_COL,"iterator","()Ljava/util/Iterator;",_EA),_JU+"Iterator","next",_DO,_EA).__e;
+return keep(v,e);};
 /** A map of properties the game's codecs made, as the class mods know. */
 function PropertyMapIn(e){
 const B=ENGINE_BUILDERS[_GCI0+"Multimap$Builder"],b=rt.invokeStatic(_GCI0+"Multimap","builder","()L"+_GCI0+"Multimap$Builder;",_EA);
@@ -82511,7 +82732,15 @@ return bufferIn(E.x_bufferView(d,1),orderOf(b));}
 function bufferReadOnly(b){return bufferIn(E.x_bufferView(b.__e,2),orderOf(b));}
 function bufferAs(b,kind){return bufferIn(E.x_bufferView(b.__e,kind+2),b._le);}
 /** A direct buffer, or null while there is no engine. */
-function newBuffer(kind,n,le){return E===null?null:bufferIn(E.x_newBuffer(kind|16|(le?32:0),n),kind===0?null:le);}
+function newBuffer(kind,n,le){
+if(E===null)return null;
+const one=[1,2,2,4,8,4,8][kind],whole=Math.ceil(n*one/8)*8/one;
+const b=bufferIn(E.x_newBuffer(kind|16|(le?32:0),whole),kind===0?null:le);
+if(whole===n)return b;
+// The engine's memory is handed out without gaps, and its arrays of doubles need their place at a multiple of eight.
+const p=bufferPart(b,0,n);
+if(kind===0)p._le=le;
+return p;}
 // A buffer JavaScript has in an array gets a twin in the engine's memory. Content, position, limit and order go there
 // when it crosses and come back after the call.
 function bufferOut(v){
@@ -83001,9 +83230,13 @@ let stubs=0;
 function argCode(d,last,access){
 if(d.charCodeAt(0)===91)return last&&(access&0x80)!==0?"v":"a";
 if(BUFFER_TYPES.has(d))return"b";
-return ENGINE_COLLECT[d.slice(1,-1)]!==undefined?"x":"o";}
+const t=d.slice(1,-1);
+return ENGINE_COLLECT[t]!==undefined||ownOnly(t)?"x":"o";}
 function exactOut(type){
 const kind=ENGINE_COLLECT[type];
+if(kind===undefined)return function(v){
+if(v.__only===true)settle(v,type);
+return ref(v);};
 return function(v){
 // Something the engine gave out is of its own class already.
 if(v.__e!==undefined&&peerOf.get(v)===undefined)return v.__e;
@@ -85530,7 +85763,7 @@ switch(kind){
 case"L":{
 if(desc.charCodeAt(0)===91){const h=hintOf(desc);return function(v){return v==null?null:arrayOut(v,h);};}
 const t=desc.slice(1,-1);
-if(ENGINE_COLLECT[t]!==undefined){const x=exactOut(t);return function(v){return v==null?null:x(v);};}
+if(ENGINE_COLLECT[t]!==undefined||ownOnly(t)){const x=exactOut(t);return function(v){return v==null?null:x(v);};}
 return ref;}
 case"S":return str;
 case"J":return big;
@@ -85788,6 +86021,35 @@ o.__e=f(lo,o,peer.ref);
 }else o.__e=f(lo,o,null);
 return o;};}
 const ONLY_BELOW="it/unimi/dsi/fastutil/";
+/** Whether the engine takes only its own objects for this type: a fastutil class rather than an interface. */
+function ownOnly(t){
+const ci=t.startsWith(ONLY_BELOW)?classNo.get(t):undefined;
+return ci!==undefined&&(CL[ci][2]&0x200)===0;}
+/** A mod's object of a class below a fastutil one lives here. Where the engine wants that very class (a field of
+    type Object2IntOpenHashMap), its state moves into an engine object of it and both sides work on that one. The engine
+    calls the methods of fastutil's class there, not what the mod's class puts in their place. */
+function settle(v,type){
+const c=rt._resolveClassNoInit(rt._getClassName(v));
+if(!c||c.isNative)return;
+const base=baseOf(c),n=base===undefined?undefined:allocNo.get(base._eng);
+if(n===undefined||!rt._isAssignableFrom(base.name,type))return;
+const e=E["a_"+(n>>8)](n&255,v,null),o=new(ctorOf(base))(null),all=[];
+o.__e=e;
+for(let u=base,d=0;u&&u._eng!==undefined&&d<64;d++){
+const p=protoOf(u);
+for(const k of Object.getOwnPropertyNames(p)){
+const a=Object.getOwnPropertyDescriptor(p,k);
+if(!a||!a.set||k==="__fields"||k==="__proto__")continue;
+const x=v[k];
+// Not its cached views (keySet() and the like): those live here and read it from here; the engine makes its own.
+if(x!==undefined&&!(x!==null&&x.__only===true))a.set.call(o,x);
+all.push([k,a]);}
+u=u.superName?rt._resolveClassNoInit(u.superName):null;}
+v.__only=false;
+v.__e=e;
+v.__ev=undefined;
+peerOf.delete(v);
+for(const[k,a]of all)Object.defineProperty(v,k,{get:a.get,set:a.set,configurable:true,enumerable:false});}
 /** Whether a class is declared inside one whose methods run here for objects that live here. */
 function nestedBelow(c){
 const i=c.name.lastIndexOf("$");
@@ -87762,6 +88024,12 @@ if(at.indexOf(p+s2At(b,p+1))-u[0]!==to.indexOf(q+s2At(c,q+1))-v[0])return false;
 continue;}
 for(let i=1;i<s;i++)if(b[p+i]!==c[q+i])return false;}
 return true;}
+/** Whether both only return the same field: a mod that opened such a method to others changed nothing of what it does. */
+function sameGetter(cp,old,to,md){
+const b=old.code&&old.code.bytes,c=md.code&&md.code.bytes;
+if(!b||!c||b.length!==5||c.length!==5||b[0]!==0x2A||c[0]!==0x2A||b[1]!==0xB4||c[1]!==0xB4||b[4]!==c[4])return false;
+const x=cp[u2At(b,2)],y=to[u2At(c,2)];
+return x.owner===y.owner&&x.name===y.name&&x.descriptor===y.descriptor;}
 /** Whether both are the same bridge: load the arguments, one virtual call, return. An @Overwrite brings javac's own along. */
 function sameBridge(cp,old,to,md){
 if((old.accessFlags&md.accessFlags&0x40)===0||!old.code||!md.code)return false;
@@ -87798,7 +88066,7 @@ const tries=[];
 for(let i=0;i<edits.length;i+=3){
 const k=edits[i],from=edits[i+1],md=now.get(k);
 if(md===undefined)continue;
-if(had.has(k)&&sameBridge(before.cp,had.get(k),after.cp,md))continue;
+if(had.has(k)&&(sameBridge(before.cp,had.get(k),after.cp,md)||sameGetter(before.cp,had.get(k),after.cp,md)))continue;
 const info=about(from===null?k:from);
 if(info.blocked){left.push([k,"not for mods"]);continue;}
 if(had.has(k)){
@@ -89796,6 +90064,26 @@ return{arm,transform,generate,classBytes,flushCache,targets,dropped,prunedCompat
 // Sound Physics normally snapshots chunks for a separate OpenAL thread.
 // Here the mixer hooks run synchronously on the client thread. Cache the mod's
 // direct view per level, including the unconditional initial load cache request.
+/** The game's thread waits for something, such as a chunk, in code a mod changed. With JavaScript below it on the stack
+    the page's turns do not come, and with them no thread of a mod: one that is to bring that chunk would never run. So
+    each look whether it is there gives them a turn. */
+function engineBlocks(rt,engine){
+const BS=_JUF+"BooleanSupplier",ask=function(s){return rt.invokeInterface(s,BS,"getAsBoolean","()Z",_EA);};
+const look=function(s){
+if(ask(s))return 1;
+if(rt._bgActiveFiber)rt._stepOtherThreads(5);
+else if(!rt._bgSteppingFromMain){
+rt._bgSteppingFromMain=true;
+try{
+if(rt._runDueTasks)rt._runDueTasks();
+if(rt.hasBackgroundWork())rt.stepBackgroundThreads(5);
+}finally{rt._bgSteppingFromMain=false;}}
+return ask(s)?1:0;};
+for(const more of["","Z"])engine.watchCall("net/minecraft/util/thread/BlockableEventLoop","managedBlock(L"+BS+";"+more+")V",function(r,a){
+const s=a[1];
+if(s!=null&&s.__looks!==true){
+const fn=function(){return look(s);};
+a[1]={__cls:BS,__interfaces:[BS],__samMethodMap:{"getAsBoolean()Z":true,getAsBoolean:true},__jsCallable:fn,__looks:true};}});}
 function engineSoundPhysics(rt,engine){
 const access=SOUND_PHYSICS+"utils/LevelAccessUtils",unsafe=SOUND_PHYSICS+"world/UnsafeClientLevel";
 if(!rt._classExists(access)||!rt._classExists(unsafe))return;
@@ -91043,8 +91331,38 @@ let t=tweaks.get(p[1]);
 if(t===undefined)tweaks.set(p[1],t=[]);
 const n=p.slice(2).join(" ").replace(/<.*$/,"");
 if(t.indexOf(n)<0)t.push(n);}}
+/** The game's skin manager asks its session service for two things that need no account: the "textures" property of a
+    profile, and what such a property holds (nothing, offline). Mods do not get that service, and the manager's own
+    code runs here once a mod changed it, so it asks these two of this class instead, which knows no account. */
+const TEXTURES="webcraft/engine/Textures",AUTHLIB="com/mojang/authlib/";
+function publicTextures(parsed){
+const cp=parsed.cp,S="net/minecraft/server/Services",P="L"+AUTHLIB+"properties/Property;",T=AUTHLIB+"minecraft/MinecraftProfileTextures";
+const at=new Map();
+for(const m of parsed.methods){
+const b=m.code&&m.code.bytes;
+if(!b)continue;
+for(let i=0;i+9<=b.length;i++){
+// services.sessionService().x(one local)
+if(b[i]!==182||b[i+3]<42||b[i+3]>45||b[i+4]!==185||b[i+7]!==2||b[i+8]!==0)continue;
+const a=cp[b[i+1]<<8|b[i+2]],c=cp[b[i+5]<<8|b[i+6]];
+if(!a||a.owner!==S||a.name!=="sessionService"||!c||c.owner!==AUTHLIB+"minecraft/SessionService"||c.name!=="getPackedTextures"&&c.name!=="unpackTextures")continue;
+let n=at.get(c.name);
+if(n===undefined){
+n=cp.length;
+cp.push({tag:10,owner:TEXTURES,name:c.name,descriptor:"(L"+S+";"+c.descriptor.slice(1)});
+at.set(c.name,n);}
+b[i]=b[i+1]=b[i+2]=0;
+b[i+4]=184;b[i+5]=n>>8;b[i+6]=n&255;b[i+7]=b[i+8]=0;}}
+if(at.size===0||rt.nativeClasses.has(TEXTURES))return;
+rt.registerNativeClass(TEXTURES,{engine:true,staticMethods:{
+["getPackedTextures(L"+S+";L"+AUTHLIB+"GameProfile;)"+P](services,profile){
+const all=rt.invokeVirtual(rt.invokeVirtual(profile,"properties","()L"+AUTHLIB+"properties/PropertyMap;",[]),"get","(Ljava/lang/Object;)Ljava/util/Collection;",["textures"]);
+const it=rt.invokeInterface(all,"java/util/Collection","iterator","()Ljava/util/Iterator;",[]);
+return rt.invokeInterface(it,"java/util/Iterator","hasNext","()Z",[])?rt.invokeInterface(it,"java/util/Iterator","next","()Ljava/lang/Object;",[]):null;},
+["unpackTextures(L"+S+";"+P+")L"+T+";"](){return rt.getStatic(T,"EMPTY","L"+T+";");}}});}
 /** Adds to a parsed class what class tweakers asked for, and takes out what a mod marked for the other side. */
 function tweakClass(parsed){
+if(parsed.name.startsWith("net/minecraft/client/resources/SkinManager"))publicTextures(parsed);
 const t=tweaks.get(parsed.name);
 if(t!==undefined)for(let i=0;i<t.length;i++)if(parsed.interfaces.indexOf(t[i])<0)parsed.interfaces.push(t[i]);
 if(!classOwner.has(parsed.name))return;
@@ -91544,6 +91862,7 @@ rt._invalidateCaches();}
 installApi();
 engineFabric(rt,rt._engine);
 engineSoundPhysics(rt,rt._engine);
+engineBlocks(rt,rt._engine);
 rt._engine.options.tweak=tweakClass;
 setUpAdapters();
 if(opts.mixins!==false){

@@ -224,7 +224,8 @@ const EXTEfx = {
 
 const E = EXTEfx, A = AL10, C = ALC10;
 const SENDS = 4, SLOT = "AuxiliaryEffectSlot";
-const MONO = 96, STEREO = 12;
+const STEREO = 12;
+let MONO = 96;
 const AL_SOURCE_DISTANCE_MODEL = 0x200;
 const AL_EXTENSIONS = "AL_EXT_EFX AL_EXT_source_distance_model AL_EXT_LINEAR_DISTANCE";
 const alExtensions = new Set(AL_EXTENSIONS.toLowerCase().split(" "));
@@ -998,7 +999,7 @@ function createDevice(ctx, implicit) {
 	};
 }
 
-return {constants: {AL10, AL11, ALC10, ALC11, EXTEfx}, createDevice};
+return {constants: {AL10, AL11, ALC10, ALC11, EXTEfx}, createDevice, setSources(n) { MONO = Math.max(1, n - STEREO); }};
 }
 
 let backend, allowImplicitContext = true;
@@ -1013,6 +1014,15 @@ root.WebcraftOpenAL = {
 	context: null,
 	get() { return this.active || (this.active = load().createDevice(this.context, allowImplicitContext)); },
 	current() { return this.active || allowImplicitContext ? this.get().current() : 0; },
+	// An OpenAL Soft settings file: "sources" in its [general] section is the most sources a device offers.
+	configure(text) {
+		let section = "";
+		for (const line of String(text).split(/\r?\n/)) {
+			const l = line.replace(/#.*/, "").trim(), head = /^\[(.*)\]$/.exec(l), v = /^sources\s*=\s*(\d+)$/.exec(l);
+			if (head) section = head[1].trim().toLowerCase();
+			else if (v && (section === "" || section === "general") && +v[1] > 1) { load().setSources(+v[1]); if (root.WebcraftVoiceAudio) root.WebcraftVoiceAudio.sourceLimit = +v[1]; }
+		}
+	},
 	openDevice(name) {
 		if (name && name !== "WebAudio") return 0;
 		allowImplicitContext = false;
@@ -1229,7 +1239,7 @@ function createContext() {
 		},
 		bufferType: (format) => (FORMATS[format] || [0, ""])[1],
 		genSource() {
-			if (sources.size >= 256) return fail(A.INVALID_VALUE);
+			if (sources.size >= root.WebcraftVoiceAudio.sourceLimit) return fail(A.INVALID_VALUE);
 			const id = nextId++;
 			sources.set(id, {id, state: A.INITIAL, queue: [], done: 0, head: 0, gain: 1, minGain: 0, maxGain: 1, pitch: 1, looping: 0, relative: 0,
 				pos: [0, 0, 0], ref: 1, max: 3.4028235e38, roll: 1, model: 0xd002, dir: [0, 0, 0], inner: 360, outer: 360, outerGain: 0, out: null, pan: null, fixed: 0, fed: false, dry: 0});
@@ -1419,6 +1429,7 @@ function openCapture(name, rate, format, size) {
 
 root.WebcraftVoiceAudio = {
 	get micState() { return micState; },
+	sourceLimit: 256,
 	attenuation, createContext, FORMATS,
 	alcError() { const e = alcError; alcError = 0; return e; },
 	openDevice() { const id = nextHandle++; devices.add(id); return id; },
