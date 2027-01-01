@@ -7,6 +7,7 @@ import { basename, join, resolve } from "node:path";
 
 import {dataPack, eventEvidence, isDataOnly, loaderEvidence, logEvidence, stoppedSession, workerReady} from "./loader_evidence.mjs";
 import {observeRuntime,runtimeMessage} from "./runtime_events.mjs";
+import {readReviewed,reviewErrors,withoutReviewed} from "./reviewed_errors.mjs";
 import {testPlacement} from "./placement.mjs";
 import {generatedWorld} from "./world_evidence.mjs";
 import {sampleWorkerThreads} from "./worker_threads.mjs";
@@ -299,6 +300,16 @@ if (placedTemplate && !templates?.index.get(placedTemplate)?.attachments?.length
 const {log,append,waitLog,close:closeLog}=liveLog();
 const replies=trackReplies(log,waitLog);
 const errors = []; const t0 = Date.now();
+// Lines a desktop prints too (reviewed-errors.json) are reported, but do not fail the run.
+const reviewList = readReviewed(); let open = errors;
+const reviewSlugs = [...new Set(slugs.flatMap((s) => [s, ...(bySlug.get(s)?.items || []).map((it) => it.slug)]))];
+function weighLog() {
+	const split = reviewErrors(errors, reviewSlugs, reviewList);
+	open = split.open;
+	Object.assign(result, logEvidence(log));
+	result.shaderFailures = withoutReviewed(result.shaderFailures, split.reviewed);
+	result.reviewed = split.reviewed.map((x) => x.split("\n")[0].slice(0, 400));
+}
 let probe;
 if (worldProbe) {
 	const path = resolve(worldProbe);
@@ -952,7 +963,7 @@ try {
 		if (result.dataOnly[name]) return !result.serverPacks.some(p => p === result.dataOnly[name] || p === dataPack(name));
 		return !report;
 	});
-	Object.assign(result,logEvidence(log));
+	weighLog();
 	if (!result.clientLoader || !result.serverLoader) throw Error("Missing live mod loader");
 	result.loaderFailures = ["client","server"].flatMap(side => result[side+"Loader"]
 		.filter(m => m.errors.length || m.missing.length)
@@ -965,7 +976,7 @@ try {
 		!result.unhooked.length && !result.unverified.length && !result.left.length &&
 		!result.sitesWrong.length && !result.server.unhooked.length && !result.server.left.length &&
 		(result.server.packFailureCallbacks===undefined || result.server.packFailureCallbacks===0) &&
-		!result.server.sitesWrong.length && !result.server.failed.length && !errors.length && await ev(inWorld);
+		!result.server.sitesWrong.length && !result.server.failed.length && !open.length && await ev(inWorld);
 	code = result.ok ? 0 : 1;
 } catch (e) {
 	result.error = String(e && e.message || e);
@@ -980,13 +991,13 @@ try {
 	console.error("live_check " + runName + ": " + result.error);
 } finally {
 	try { await closeBrowser?.(); } catch { /* closing */ }
-	Object.assign(result,logEvidence(log));
 	try { result.conditionReplies = replies.verify(); }
 	catch (error) {
 		result.error ||= error.message;
 		errors.push(error.message);
 	}
-	result.errors = errors.length;
+	weighLog();
+	result.errors = open.length;
 	if (probe) {
 		result.generated = generatedWorld(log);
 		if (result.generated.invalid.length || !result.generated.chunks.length) {
@@ -1003,7 +1014,7 @@ try {
 	}
 	const norm = (x) => x.replace(/^[0-9.]+ /, "").replace(/\b\d{3,}\b/g, "#").slice(0, 400);
 	const tally = (list) => { const c = new Map(); for (const x of list) { const k = norm(x); c.set(k, (c.get(k) || 0) + 1); } return [...c].sort((a, b) => b[1] - a[1]).slice(0, 60); };
-	result.errorSamples = tally(errors.filter((x) => !/FakeClass\.fakeMethod|^\s+at /.test(x)));
+	result.errorSamples = tally(open.filter((x) => !/FakeClass\.fakeMethod|^\s+at /.test(x)));
 	result.warnSamples = tally(log.filter((x) => /\[WARN\]|\[warning\]|\[warn\]/.test(x)));
 	clearInterval(flush);
 	result.finished = true;
