@@ -33,6 +33,7 @@ const JDK25_SYS_PROPS={
 "user.home":"/",
 "user.name":"Player",
 "joml.nounsafe":"true",
+"io.netty.noUnsafe":"true",
 "polycompose.hud.textDilate":"0",
 "java.version.date":"2025-09-16",
 "java.vendor.url":"",
@@ -597,6 +598,10 @@ const _RET0N=function(){return 0n;};
 const _RETNULL=function(){return null;};
 const _RETSTR=function(){return"";};
 const _RETTHIS=function(){return this;};
+/** Whether an error comes from a native library that is not there, as no library has its native part here. */
+function lacksNative(err){
+for(let n=0;err&&n<8;n++,err=err.cause)if(err.__cls===_JL+"UnsatisfiedLinkError")return true;
+return false;}
 function withBare(m){
 const keys=_OK(m);
 const handBare=new Set();
@@ -6316,7 +6321,7 @@ return(typeof performance!=="undefined"&&typeof performance.now==="function")?pe
 // new String(char[]), (byte[], ...), (int[], int, int) and (StringBuilder) compile to one call that returns
 // a plain string: the value is then the same kind as a literal and takes the same fast paths everywhere.
 // new String() and new String(String) still make a distinct object, since code uses them as unique markers.
-const STRING_NEW_DESCS=new Set(["([C)V","([CII)V","([III)V","([B)V","([BI)V","([BII)V","([BLjava/nio/charset/Charset;)V","([BLjava/lang/String;)V",
+const STRING_NEW_DESCS=new Set(["([C)V","([CII)V","([III)V","([B)V","([BI)V","([BII)V","([BIII)V","([BLjava/nio/charset/Charset;)V","([BLjava/lang/String;)V",
 "([BIILjava/nio/charset/Charset;)V","([BIILjava/lang/String;)V","(Ljava/lang/StringBuilder;)V","(Ljava/lang/StringBuffer;)V"]);
 function rewriteStringNews(insns,cp){
 if(!cp)return;
@@ -16560,6 +16565,32 @@ const end=_iv(d,"getTime","()J",_EA);
 return awaitCondition(this,true,Number(end-_is(_JL+"System","currentTimeMillis","()J",_EA)));}),
 "signal()V"(){signalCondition(this,false);},
 "signalAll()V"(){signalCondition(this,true);}}});
+/** Waits for a latch: 1 when it is open, 0 when the time is up. */
+const awaitLatch=function(l,ms){
+const f=lockFiber();
+if(l._count<=0){if(f)f._latchWait=null;return 1;}
+interrupted();
+const end=ms===undefined?Infinity:rt._bgVirtualNowMs+ms;
+if(f&&rt._bgNativeDepth===0){
+// The call is made again when the latch opens or the time is up.
+const w=f._latchWait&&f._latchWait.l===l?f._latchWait:(f._latchWait={l,end}),left=w.end-rt._bgVirtualNowMs;
+if(left<=0){f._latchWait=null;return 0;}
+suspendLock(f,l,Number.isFinite(left)?left:0);}
+if(!f&&!rt._bgSteppingFromMain){
+const stop=bgNowMs()+(IS_HEADLESS_JS?5000:200);
+rt._bgSteppingFromMain=true;
+try{while(l._count>0&&rt._bgVirtualNowMs<end&&bgNowMs()<stop&&rt.hasBackgroundWork())rt.stepBackgroundThreads(Math.min(25,Math.max(1,end-rt._bgVirtualNowMs)));}
+finally{rt._bgSteppingFromMain=false;}}
+if(l._count<=0)return 1;
+if(ms!==undefined&&rt._bgVirtualNowMs<end)rt._advanceSleepClock(end-rt._bgVirtualNowMs);
+return 0;};
+_reg(_JUC+"CountDownLatch",{methods:{
+"<init>(I)V"(n){if(n<0)throw _mEx(_IAE,"count < 0");this._count=n;},
+"countDown()V"(){if(this._count>0&&--this._count===0)rt._bgNotifyObject(this,true);},
+"await()V":waiting(function(){awaitLatch(this);}),
+"await(JLjava/util/concurrent/TimeUnit;)Z":waiting(function(n,u){return awaitLatch(this,lockTimeout(n,u));}),
+"getCount()J"(){return BigInt(this._count|0);},
+"toString()Ljava/lang/String;"(){return _jts(this,true).split("[")[0]+"[Count = "+(this._count|0)+"]";}}});
 _reg(_JUC+"locks/Lock",{isInterface:true,methods:lockMethods});
 _reg(_JUC+"locks/ReentrantLock",{interfaces:[_JUC+"locks/Lock",_SER],methods:lockMethods});
 _reg(_JUC+"locks/ReadWriteLock",{isInterface:true,methods:{}});
@@ -21922,9 +21953,9 @@ if(this._host){const s=String(this._host);if(s.toLowerCase()==="localhost")retur
 return null;}}},false,true);
 // JNA's platform test. Mods ask it which native library to load; a page is none of the systems it knows.
 {const no=function(){return 0;},m={"is64Bit()Z"(){return 1;},"getOSType()I"(){return -1;}};
-for(const n of["Mac","Android","Linux","AIX","WindowsCE","Windows","Solaris","FreeBSD","OpenBSD","NetBSD","GNU","ARM","Intel","PPC","SPARC","MIPS","LoongArch"])m["is"+n+"()Z"]=no;
+for(const n of["Mac","Android","Linux","AIX","WindowsCE","Windows","Solaris","DragonFlyBSD","FreeBSD","OpenBSD","NetBSD","GNU","ARM","Intel","PPC","SPARC","MIPS","LoongArch"])m["is"+n+"()Z"]=no;
 for(const n of["iskFreeBSD","isX11","hasRuntimeExec"])m[n+"()Z"]=no;
-regNew("com/sun/jna/Platform",{staticMethods:m,staticFields:{RESOURCE_PREFIX:"browser",ARCH:"wasm",HAS_BUFFERS:1,HAS_AWT:0,HAS_JAWT:0,RO_FIELDS:1}});}
+regNew("com/sun/jna/Platform",{staticMethods:m,staticFields:{RESOURCE_PREFIX:"browser",ARCH:"wasm",HAS_BUFFERS:1,HAS_AWT:0,HAS_JAWT:0,RO_FIELDS:1,HAS_DLL_CALLBACKS:0,C_LIBRARY_NAME:"c",MATH_LIBRARY_NAME:"m"}});}
 /*sockets-v1*/
 // java.net / java.nio.channels sockets. A page cannot open TCP, UDP or Unix-domain sockets, so these
 // behave like a JVM whose peers refuse every connection and whose binds are denied: connect/bind throw
@@ -28692,6 +28723,7 @@ regAugment("javax/management/JMX",{staticMethods:withBare({
 "newMBeanProxy(Ljavax/management/MBeanServerConnection;Ljavax/management/ObjectName;Ljava/lang/Class;)Ljava/lang/Object;":_makeMxBeanProxy,
 "newMBeanProxy(Ljavax/management/MBeanServerConnection;Ljavax/management/ObjectName;Ljava/lang/Class;Z)Ljava/lang/Object;":_makeMxBeanProxy})},true);
 regNew("io/netty/util/internal/PlatformDependent",{
+fallbackOnly:true,
 staticMethods:withBare({
 "hasUnsafe()Z":_RET0,
 "isWindows()Z":_RET0,
@@ -54605,7 +54637,7 @@ delete cls.methodDefs["<clinit>()V"];}
 cls.initState=2;
 }catch(err){
 _CH.sd=savedSd;
-if(cls._fromMcPack&&!cls._restoredInit&&!(err&&(err.__jvmStepLimit||err.__bgYield))){
+if(cls._fromMcPack&&!cls._restoredInit&&!(err&&(err.__jvmStepLimit||err.__bgYield))&&!lacksNative(err)){
 // A vanilla static initializer that trips over a missing facade member keeps whatever it set;
 // failing the class would break every mod that touches it, which the stub it replaces never did.
 cls.initState=2;
@@ -78433,7 +78465,10 @@ return name.startsWith("net/minecraft/")||name.startsWith("com/mojang/")&&!name.
 /** Takes out the stand-ins that went in for classes the pack's own files serve. */
 function dropStandIns(){
 const names=[];
-for(const name of int.nativeClasses.keys())if(ownFile(name)&&int.nativeClasses.get(name).engine!==true)names.push(name);
+for(const name of int.nativeClasses.keys()){
+const c=int.nativeClasses.get(name);
+// Netty outside the engine is the library's own, but for the classes the bridge has to replace.
+if(c.engine!==true&&(ownFile(name)||c.fallbackOnly&&opts.keepStandIns!==true&&name.startsWith("io/netty/")&&hasFile(name)))names.push(name);}
 for(const name of names)int.nativeClasses.delete(name);
 if(names.length&&typeof rt._invalidateCaches==="function")rt._invalidateCaches();
 return names.length;}
@@ -79671,7 +79706,10 @@ c._engInit=c.methodDefs["<clinit>()V"]||null;
 delete c.methodDefs["<clinit>()V"];
 // What a JDK class above does is done by the engine's own copy of it.
 const up=c.superName;
-if(up&&up.startsWith(ENGINE_PORT)&&!classNo.has(up)){
+if(up==="io/netty/buffer/AbstractByteBufAllocator"){
+// The port's allocators have no pools: what makes a buffer is a default method of its interface.
+c.superName=_OBJ;
+}else if(up&&up.startsWith(ENGINE_PORT)&&!classNo.has(up)){
 // A class of the port nobody here knows: the engine answers what its objects are.
 c.superName=_OBJ;
 c._engSample=null;
@@ -79698,6 +79736,12 @@ else if((ms[i+3]&5)===1&&(access&(ACC_STATIC|ACC_PRIVATE))===0&&(CL[ci][2]&0x200
 // inEventLoop()): the engine's objects answer it themselves; a mod's class keeps the default it was made with.
 c.methodDefs[k]={name:ST[ms[i]],descriptor:ST[ms[i+1]],accessFlags:access,code:null};
 (c._engAsked||(c._engAsked=new Set())).add(k);}}
+// The port's buffers are in one piece. Composite ones are the library's own class, over parts that may be the port's.
+if(c.name==="io/netty/buffer/ByteBufAllocator"){
+const T="Lio/netty/buffer/CompositeByteBuf;",D="(Lio/netty/buffer/ByteBufAllocator;ZI)V";
+for(const n of["compositeBuffer","compositeHeapBuffer","compositeDirectBuffer"])for(const d of["()","(I)"]){
+c.methodDefs[n+d+T]={name:n,descriptor:d+T,accessFlags:ACC_PUBLIC,code:null};
+answer(c.name,n+d+T,function(r,self,max){return r.newInstance("io/netty/buffer/CompositeByteBuf",D,[self,0,max===undefined?16:max]);});}}
 // The engine owns SDL's mouse and surface classes. Keep their real input,
 // memory and window methods, and route image cursors to the browser encoder.
 if(c.name==="org/lwjgl/sdl/SDLMouse"&&rt.__bridgeCtx){
@@ -82129,12 +82173,12 @@ n++;}
 faces(u,0);
 u=u.superName?rt._resolveClassNoInit(u.superName):null;}
 if(n>0)rt._invalidateCaches(false);}
-/** A method of an engine class that such objects reach: on them it runs here. */
-function hereOr(c,md,fn){
+/** A method of an engine class that such objects reach: on them it runs here. always: on any object but the engine's own. */
+function hereOr(c,md,fn,always){
 let local=null;
 const run=function(r,a){
 const self=a[0];
-if(self!=null&&self.__only===true){
+if(self!=null&&(self.__only===true||always===true&&(self.__e===undefined||self.__ev!==undefined))){
 if(local===null)local=compileJvmMethod(rt,c,md);
 return local(r,a);}
 return fn(r,a);};
@@ -83236,7 +83280,10 @@ const s=stub(id),far=s!==null&&md.code?farArgs(methodOf(id).params):null;
 let fn=far===null?s:eitherWay(c,md,s,far);
 if(fn!==null&&md.code){
 if(md.name==="values"&&!watched.has(id)&&!replaced.has(id))fn=copiedConstants(c,md,fn)||fn;
-if(c._engBelow===true&&(md.accessFlags&ACC_STATIC)===0)fn=hereOr(c,md,fn);
+// A default method of the library's interface that the port's leaves to its classes (netty's Channel.newPromise()):
+// a class of a mod was made without one, so it has the default.
+const asked=c.isInterface&&(md.accessFlags&ACC_ABSTRACT)===0&&(CL[c._eng][5][(id-mBase[c._eng])*4+2]&ACC_ABSTRACT)!==0;
+if((c._engBelow===true||asked)&&(md.accessFlags&ACC_STATIC)===0)fn=hereOr(c,md,fn,asked);
 if(watched.has(id))fn=readyFirst(c,md,k,id,fn);}
 return wrapPw(fn);}
 const lacking=new Set();

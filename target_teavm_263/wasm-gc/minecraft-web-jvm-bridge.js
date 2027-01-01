@@ -3460,6 +3460,13 @@ strMethods["<init>([BLjava/nio/charset/Charset;)V"]=(_coreStrCs&&_coreStrCs["<in
 strMethods["<init>([BLjava/lang/String;)V"]=(_coreStrCs&&_coreStrCs["<init>([BLjava/lang/String;)V"])||strMethods["<init>([B)V"];
 strMethods["<init>([BIILjava/nio/charset/Charset;)V"]=(_coreStrCs&&_coreStrCs["<init>([BIILjava/nio/charset/Charset;)V"])||strMethods["<init>([BII)V"];
 strMethods["<init>([BIILjava/lang/String;)V"]=(_coreStrCs&&_coreStrCs["<init>([BIILjava/lang/String;)V"])||strMethods["<init>([BII)V"];
+// The deprecated ones: each byte is the low half of a char.
+strMethods["<init>([BIII)V"]=function(a,high,off,count){
+var arr=unwrapArray(a),s="";
+if(off<0||count<0||off>arr.length-count){throw rt.makeException(_JL+"StringIndexOutOfBoundsException","offset "+off+", count "+count+", length "+arr.length);}
+for(var i=0;i<count;i++){s+=String.fromCharCode((high&255)<<8|arr[off+i]&255);}
+setStrVal(this,s);};
+strMethods["<init>([BI)V"]=function(a,high){strMethods["<init>([BIII)V"].call(this,a,high,0,unwrapArray(a).length);};
 strMethods["<init>"]=function(a,b,c,d){
 if(arguments.length===0){setStrVal(this,"");return;}
 if(isJavaString(a)){setStrVal(this,toJsStr(a));return;}
@@ -7744,6 +7751,40 @@ function installNettyUdp(ctx){
 	const GRP = C + "group/ChannelGroup";
 	reg(GRP, {isInterface: true, interfaces: ["java/util/Set"]});
 	reg(C + "group/DefaultChannelGroup", {superName: "java/util/HashSet", interfaces: [GRP], methods: {["<init>(L" + N + "util/concurrent/EventExecutor;)V"]() { rt.invokeSpecial(this, "java/util/HashSet", "<init>", "()V", []); }, close: () => null}});
+}
+// What of Netty's transports mods name beside datagrams. Event loops are Netty's own classes from the class pack. A page
+// has no sockets to select on, so a loop made for them waits for tasks alone, as one for local channels does.
+function installNettyTransports(ctx){
+	const rt = ctx.rt, N = "io/netty/", C = N + "channel/", BOOT = N + "bootstrap/AbstractBootstrap", CF = ")L" + C + "ChannelFuture;", AB = ")L" + BOOT + ";";
+	if (typeof rt.invokeVirtual !== "function") return;
+	const reg = (name, spec) => rt.registerNativeClass(name, {fallbackOnly: true, ...spec});
+	const FACTORY = "()L" + C + "IoHandlerFactory;";
+	const tasks = () => rt.invokeStatic(C + "local/LocalIoHandler", "newFactory", FACTORY, []);
+	reg(C + "nio/NioIoHandler", {interfaces: [C + "IoHandler"], staticMethods: {newFactory: tasks}});
+	for (const [dir, name] of [["epoll/", "Epoll"], ["kqueue/", "KQueue"]]) {
+		const cause = () => rt.makeException("java/lang/UnsatisfiedLinkError", "no netty_transport_native_" + name.toLowerCase() + " in java.library.path: ");
+		const fail = () => { throw cause(); };
+		if (!rt.nativeClasses.has(C + dir + name)) reg(C + dir + name, {staticMethods: {isAvailable: () => 0, ensureAvailability: fail, unavailabilityCause: cause}});
+		reg(C + dir + name + "IoHandler", {interfaces: [C + "IoHandler"], staticMethods: {newFactory: fail}});
+	}
+	const self = function () { return this; };
+	// A bootstrap ends in the one connect and the one bind there are.
+	const bind = function () { return rt.invokeVirtual(this, "bind", "(" + CF, []); };
+	reg(BOOT, {methods: {
+		["channelFactory(Lio/netty/channel/ChannelFactory;" + AB](f) { this._factory = f; return this; },
+		["channelFactory(Lio/netty/bootstrap/ChannelFactory;" + AB](f) { this._factory = f; return this; },
+		["bind(I" + CF]: bind, ["bind(Ljava/net/SocketAddress;" + CF]: bind, ["bind(Ljava/lang/String;I" + CF]: bind, ["bind(Ljava/net/InetAddress;I" + CF]: bind
+	}});
+	const BS = N + "bootstrap/Bootstrap", SBS = N + "bootstrap/ServerBootstrap";
+	reg(BS, {superName: BOOT, methods: {
+		["remoteAddress(Ljava/net/SocketAddress;)L" + BS + ";"](a) { this._to = a; return this; },
+		["connect(" + CF]() {
+			if (!this._to) throw rt.makeException("java/lang/IllegalStateException", "remoteAddress not set");
+			return rt.invokeVirtual(this, "connect", "(Ljava/net/SocketAddress;" + CF, [this._to]);
+		},
+		["clone()L" + BS + ";"]() { return Object.assign(rt.newInstance(BS, []), {_grp: this._grp, _handler: this._handler, _kind: this._kind, _factory: this._factory, _to: this._to}); }
+	}});
+	reg(SBS, {superName: BOOT, methods: {"<init>()V"() {}, childHandler: self, childOption: self, childAttr: self, group(g) { this._grp = g; return this; }}});
 }
 // Both engines call the same OpenAL device as the TeaVM channel. Use the
 // translator's NIO copy operations for sliced, non-native order and Wasm buffers.
@@ -12070,12 +12111,6 @@ newSingleThreadScheduledExecutor(){return _O(_JUC+"ScheduledThreadPoolExecutor",
 newVirtualThreadPerTaskExecutor(){return _O(_JUC+"ThreadPoolExecutor",{_maxWorkers:0});},
 defaultThreadFactory(){return _O(_JUC+"ThreadFactory",{});}}});
 _R(_JUC+"LinkedBlockingQueue",{superName:_JU+"ArrayDeque"});
-_R(_JUC+"CountDownLatch",{
-methods:{
-"<init>"(c){this._count=Math.max(0,toInt(c));},
-countDown(){if(this._count>0){this._count--;}},
-await(){return true;},
-getCount(){return makeLong(ctx,this._count|0);}}});
 _R(_JL+"management/MemoryUsage",{
 methods:{
 getInit(){return makeLong(ctx,64*1024*1024);},
@@ -70222,6 +70257,7 @@ installJavaNioBuffers(ctx);
 installOpenAL(ctx);
 installOpus(ctx);
 installNettyUdp(ctx);
+installNettyTransports(ctx);
 installAudioFormat(ctx);
 installJavaUtil(ctx);
 installGsonAndLoggers(ctx);
