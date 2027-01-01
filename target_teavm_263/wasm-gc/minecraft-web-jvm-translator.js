@@ -86658,6 +86658,22 @@ if(at.indexOf(p+s2At(b,p+1))-u[0]!==to.indexOf(q+s2At(c,q+1))-v[0])return false;
 continue;}
 for(let i=1;i<s;i++)if(b[p+i]!==c[q+i])return false;}
 return true;}
+/** Whether both are the same bridge: load the arguments, one virtual call, return. An @Overwrite brings javac's own along. */
+function sameBridge(cp,old,to,md){
+if((old.accessFlags&md.accessFlags&0x40)===0||!old.code||!md.code)return false;
+const b=old.code.bytes,c=md.code.bytes,at=b.length===c.length?insnStarts(b):null;
+if(at===null)return false;
+let calls=0;
+for(const p of at){
+const op=b[p];
+if(p>=b.length)break;
+if(op!==c[p])return false;
+if(op===0xB6){
+const x=cp[u2At(b,p+1)],y=to[u2At(c,p+1)];
+if(++calls!==1||x.owner!==y.owner||x.name!==y.name||x.descriptor!==y.descriptor)return false;}
+else if(op>=0x15&&op<=0x19){if(b[p+1]!==c[p+1])return false;}
+else if(!(op>=0x1A&&op<=0x2D||op>=0xAC&&op<=0xB1))return false;}
+return calls===1;}
 /**
  * What mixins did to a class of the engine: edits are Mixin's own notes, three strings for each changed method; about
  * tells of a method how the engine has it: {returns, partial, made, blocked, other, maker}. Gives the keys of changed methods, the
@@ -86678,6 +86694,7 @@ const tries=[];
 for(let i=0;i<edits.length;i+=3){
 const k=edits[i],from=edits[i+1],md=now.get(k);
 if(md===undefined)continue;
+if(had.has(k)&&sameBridge(before.cp,had.get(k),after.cp,md))continue;
 const info=about(from===null?k:from);
 if(info.blocked){left.push([k,"not for mods"]);continue;}
 if(had.has(k)){
