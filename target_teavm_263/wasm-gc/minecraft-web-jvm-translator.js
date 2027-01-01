@@ -86685,6 +86685,22 @@ if(at.indexOf(p+s2At(b,p+1))-u[0]!==to.indexOf(q+s2At(c,q+1))-v[0])return false;
 continue;}
 for(let i=1;i<s;i++)if(b[p+i]!==c[q+i])return false;}
 return true;}
+/** Whether both are the same bridge: load the arguments, one virtual call, return. An @Overwrite brings javac's own along. */
+function sameBridge(cp,old,to,md){
+if((old.accessFlags&md.accessFlags&0x40)===0||!old.code||!md.code)return false;
+const b=old.code.bytes,c=md.code.bytes,at=b.length===c.length?insnStarts(b):null;
+if(at===null)return false;
+let calls=0;
+for(const p of at){
+const op=b[p];
+if(p>=b.length)break;
+if(op!==c[p])return false;
+if(op===0xB6){
+const x=cp[u2At(b,p+1)],y=to[u2At(c,p+1)];
+if(++calls!==1||x.owner!==y.owner||x.name!==y.name||x.descriptor!==y.descriptor)return false;}
+else if(op>=0x15&&op<=0x19){if(b[p+1]!==c[p+1])return false;}
+else if(!(op>=0x1A&&op<=0x2D||op>=0xAC&&op<=0xB1))return false;}
+return calls===1;}
 /**
  * What mixins did to a class of the engine: edits are Mixin's own notes, three strings for each changed method; about
  * tells of a method how the engine has it: {returns, partial, made, blocked, other, maker}. Gives the keys of changed methods, the
@@ -86705,6 +86721,7 @@ const tries=[];
 for(let i=0;i<edits.length;i+=3){
 const k=edits[i],from=edits[i+1],md=now.get(k);
 if(md===undefined)continue;
+if(had.has(k)&&sameBridge(before.cp,had.get(k),after.cp,md))continue;
 const info=about(from===null?k:from);
 if(info.blocked){left.push([k,"not for mods"]);continue;}
 if(had.has(k)){
@@ -90794,6 +90811,11 @@ const signedArr=new Int8Array(fixed.buffer,fixed.byteOffset,fixed.byteLength);
 signedArr.__cls="[B";signedArr.__elemType="B";
 return r.newInstance("java/io/ByteArrayInputStream","([B)V",[signedArr]);}}}
 return r.invokeStatic(_JNF+"Files","newInputStream","(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/io/InputStream;",[path,none]);});}
+/** The port frees the pixels of a still sprite once the atlas has them. A mixin into the class is there to read them
+    (Falling Leaves takes its colors from the first mip level), so then they stay until the atlas closes. */
+function keepSpritePixels(rt,targets){
+const C=_MC+"client/renderer/texture/SpriteContents",K="web263ReleaseStaticCpuImages()V";
+if(targets&&targets.has(C)&&rt._engine.own(C,K)!==null)rt._engine.replace(C,K,function(){});}
 /** The game's loop methods run up to their loop once, for what mods hook there. Where a mod needed the official body
     of one, that body would never come back from its loop: the game then starts without it, as it does without mods. */
 function ownLoops(rt){
@@ -92859,6 +92881,7 @@ wrapStaticCodec("net/minecraft/world/level/storage/loot/LootTable","DIRECT_CODEC
 wrapStaticCodec("net/minecraft/world/level/storage/loot/predicates/LootItemCondition","DIRECT_CODEC","webcraft/compat/LegacyDataCodec","loot_cond");}
 records=loadEngineMods(rt,jars,{side,onError:parts.onError,mixinCache:parts.mixinCache});
 if(rt._modLoader&&rt._modLoader.byId.size>0)try{modJarStreams(rt);}catch(x){warn("Files in mod jars cannot be opened by the game",x);}
+if(side==="client"&&rt._modLoader&&rt._modLoader.mixins)try{keepSpritePixels(rt,rt._modLoader.mixins.targets);}catch(x){warn("The pixels of sprites are freed although a mod reads them",x);}
 try{ownLoops(rt);if(side==="server")serverAlone(rt);}catch(x){warn("The start of the game's loops is not prepared for mods",x);}
 if(side==="server"&&rt._modLoader&&rt._modLoader.byId.size>0)try{const n=serverStart(rt,warn);if(n>0&&parts.log)parts.log("server start hooks of mods: "+n);}catch(x){warn("Hooks of mods into the start of the server are not in place",x);}
 if(side==="server"&&rt._modLoader&&rt._modLoader.byId.size>0)try{const n=serverLoopHooks(rt,warn);if(n>0&&parts.log)parts.log("server loop lifecycle hooks of mods: "+n);}catch(x){warn("Hooks of mods into the server loop lifecycle are not in place",x);}
