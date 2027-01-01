@@ -2650,6 +2650,10 @@ const LOOP_CHECK_MS=100;
 const LOOP_POISON_STEPS=65536;
 const LOOP_POISON_MS=100;
 const LOOP_POISON_CHUNK=64;
+// A loop whose every pass does real work (a file read, a recipe indexed) is slow, not stuck: one that waits for what never
+// comes makes its passes in microseconds. Such a loop gets this many times the budget.
+const LOOP_WORK_PASS_MS=0.1;
+const LOOP_WORK_FACTOR=10;
 const ACC_PUBLIC=0x0001;
 const ACC_PRIVATE=0x0002;
 const ACC_PROTECTED=0x0004;
@@ -4286,9 +4290,9 @@ function cSlot(id){
 return id<HOIST_LIMIT?("_c"+id):("C["+id+"]");}
 function stepStartSrc(){
 const id=addConst({cls:cls.name,m:method.name+method.descriptor,poison:0,modId:cls._ownerModId||null});
-return"const _stepMeta = C["+id+"]; let _stepLim = H.stepFirst(rt, _stepMeta), _stepT0 = _stepMeta.poison ? H.nowMs() : -1;";}
+return"const _stepMeta = C["+id+"]; let _stepLim = H.stepFirst(rt, _stepMeta), _stepT0 = _stepMeta.poison ? H.nowMs() : -1, _stepB0 = 0;";}
 function stepTripSrc(sdExpr){
-return"{ if (_stepT0 < 0) _stepT0 = H.nowMs(); _stepLim = H.stepTrip(rt, steps, _stepT0, _stepMeta"+(sdExpr?(", "+sdExpr):"")+"); }";}
+return"{ if (_stepT0 < 0) { _stepT0 = H.nowMs(); _stepB0 = rt._bgSpentMs; } _stepLim = H.stepTrip(rt, steps, _stepT0, _stepMeta, "+(sdExpr||"undefined")+", _stepB0); }";}
 const usePooledStack=!scalarStackMode&&maxStack<=STACK_POOL_SIZE;
 const exTableId=hasExTable?addConst(exTable):-1;
 let mCtxMetaCid=-1;
@@ -8265,7 +8269,7 @@ stepFirst(rt,meta){
 const hard=rt.stepLimit||DEFAULT_STEP_LIMIT;
 const first=meta&&meta.poison?LOOP_POISON_CHUNK:STEP_FIRST_CHUNK;
 return hard<first?hard:first;},
-stepTrip(rt,steps,t0,meta,sd){
+stepTrip(rt,steps,t0,meta,sd,b0){
 const hard=rt.stepLimit||DEFAULT_STEP_LIMIT;
 if(steps>hard){if(sd!==undefined)_CH.sd=sd;throw _CH.stepLimitError();}
 let bgStepped=0;
@@ -8289,7 +8293,9 @@ bgStepped=rt.stepBackgroundThreads(4);}}
 }finally{rt._bgSteppingInSpin=false;}}
 const el=_CH.nowMs()-t0;
 const poisoned=!!(meta&&meta.poison);
-const budget=poisoned?LOOP_POISON_MS:((rt.loopBudgetMs>0)?rt.loopBudgetMs:LOOP_BUDGET_MS);
+let budget=poisoned?LOOP_POISON_MS:((rt.loopBudgetMs>0)?rt.loopBudgetMs:LOOP_BUDGET_MS);
+// What background threads did in the meantime is not this loop's work.
+if(!poisoned&&el>budget&&el-(rt._bgSpentMs-b0)>(steps-STEP_FIRST_CHUNK)*LOOP_WORK_PASS_MS)budget*=LOOP_WORK_FACTOR;
 if(el>budget||(poisoned&&steps>LOOP_POISON_STEPS)){
 if(sd!==undefined)_CH.sd=sd;
 throw _CH.loopBudgetError(rt,meta,el,steps);}
@@ -52788,6 +52794,7 @@ _bgActiveFiber:null,
 _bgNativeDepth:0,
 _bgVirtualNowMs:0,
 _bgLastWallMs:0,
+_bgSpentMs:0,
 _bgRoundRobinIdx:0,
 _bgLoggedErrors:new Set(),
 _bgPendingExecs:new Set(),
@@ -53068,6 +53075,7 @@ if(this._bgPendingExecs&&this._bgPendingExecs.size>0&&bgNowMs()<deadline){
 const pend=Array.from(this._bgPendingExecs);
 for(let pi=0;pi<pend.length&&bgNowMs()<deadline;pi++){
 totalOps+=drainExecQueue(this,pend[pi],8,deadline);}}
+this._bgSpentMs+=bgNowMs()-wallNow;
 return totalOps;},
 parseMethodDescriptor,
 _invalidateCaches:invalidateCaches,
