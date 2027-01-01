@@ -88661,6 +88661,10 @@ const out=[],walk=function(p,rel){for(const n of t.get(p)){const q=p===""?n:p+"/
 walk(path,"");
 return out;}
 const files={
+/** A mod's jar as it lies in the mods folder, where its code source says it is. Null if none has that file name. */
+jar(file){
+for(const m of byId.values())if(m.parent===null&&m.file===file&&m.dir&&m.dir.bytes&&m.dir.bytes[0]===0x50&&m.dir.bytes[1]===0x4B)return m.dir.bytes;
+return null;},
 /** The bytes of a file of a mod, null when it has none of that name, undefined when there is no such mod. */
 read(id,path){
 if(id==="minecraft")return rt._gameResource(path);

@@ -5997,6 +5997,7 @@ slash=sub.indexOf("/",slash+1);}}
 return Array.from(names);},
 isDir:function(path){return !path||vanillaList(path+"/").length>0;}};
 function modJarReadBytes(normPath){
+if(rt&&rt._modFiles&&/^\/mods\/[^\/]+$/.test(normPath)){return rt._modFiles.jar(normPath.slice(6));}
 var mp=parseModJarPath(normPath);
 if(!mp||!mp.rel||!rt){return null;}
 if(rt._modFiles){var mfb=rt._modFiles.read(mp.modId,mp.rel);if(mfb!==undefined){return mfb;}}
