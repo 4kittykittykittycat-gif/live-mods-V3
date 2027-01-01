@@ -82471,7 +82471,8 @@ function enumOut(v){
 return peerRef(v);}
 // ---- Futures: each side waits for the other's.
 // What the game hangs on a future runs as soon as that is complete, and the game takes every call for one of its own
-// thread's. So a mod's thread does not complete it: the game's thread does, at its next turn.
+// thread's. So on the server, where chunks hang on such futures, a mod's thread does not complete it: the game's thread
+// does, at its next turn.
 function futureOut(v){
 const e=E.x_future();
 keep(v,e);
@@ -82480,7 +82481,7 @@ rt.invokeVirtual(v,"whenComplete","(Ljava/util/function/BiConsumer;)Ljava/util/c
 const tell=function(){
 if(error!=null)E.x_fail(e,ref(error));
 else E.x_complete(e,ref(value));};
-if(before||!rt._onGameThread)tell();else rt._onGameThread(tell);})]);
+if(before||typeof document!=="undefined"||!rt._onGameThread)tell();else rt._onGameThread(tell);})]);
 before=false;
 return e;}
 /** Lets the engine work off what it has queued until the future is done; false when that was not enough. */
