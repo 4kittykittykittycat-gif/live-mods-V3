@@ -89387,6 +89387,11 @@ const signedArr=new Int8Array(fixed.buffer,fixed.byteOffset,fixed.byteLength);
 signedArr.__cls="[B";signedArr.__elemType="B";
 return r.newInstance("java/io/ByteArrayInputStream","([B)V",[signedArr]);}}}
 return r.invokeStatic(_JNF+"Files","newInputStream","(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/io/InputStream;",[path,none]);});}
+/** The port frees the pixels of a still sprite once the atlas has them. A mixin into the class is there to read them
+    (Falling Leaves takes its colors from the first mip level), so then they stay until the atlas closes. */
+function keepSpritePixels(rt,targets){
+const C=_MC+"client/renderer/texture/SpriteContents",K="web263ReleaseStaticCpuImages()V";
+if(targets&&targets.has(C)&&rt._engine.own(C,K)!==null)rt._engine.replace(C,K,function(){});}
 /** The game's loop methods run up to their loop once, for what mods hook there. Where a mod needed the official body
     of one, that body would never come back from its loop: the game then starts without it, as it does without mods. */
 function ownLoops(rt){
@@ -91452,6 +91457,7 @@ wrapStaticCodec("net/minecraft/world/level/storage/loot/LootTable","DIRECT_CODEC
 wrapStaticCodec("net/minecraft/world/level/storage/loot/predicates/LootItemCondition","DIRECT_CODEC","webcraft/compat/LegacyDataCodec","loot_cond");}
 records=loadEngineMods(rt,jars,{side,onError:parts.onError,mixinCache:parts.mixinCache});
 if(rt._modLoader&&rt._modLoader.byId.size>0)try{modJarStreams(rt);}catch(x){warn("Files in mod jars cannot be opened by the game",x);}
+if(side==="client"&&rt._modLoader&&rt._modLoader.mixins)try{keepSpritePixels(rt,rt._modLoader.mixins.targets);}catch(x){warn("The pixels of sprites are freed although a mod reads them",x);}
 try{ownLoops(rt);if(side==="server")serverAlone(rt);}catch(x){warn("The start of the game's loops is not prepared for mods",x);}
 if(side==="server"&&rt._modLoader&&rt._modLoader.byId.size>0)try{const n=serverStart(rt,warn);if(n>0&&parts.log)parts.log("server start hooks of mods: "+n);}catch(x){warn("Hooks of mods into the start of the server are not in place",x);}
 if(side==="server"&&rt._modLoader&&rt._modLoader.byId.size>0)try{const n=serverLoopHooks(rt,warn);if(n>0&&parts.log)parts.log("server loop lifecycle hooks of mods: "+n);}catch(x){warn("Hooks of mods into the server loop lifecycle are not in place",x);}
