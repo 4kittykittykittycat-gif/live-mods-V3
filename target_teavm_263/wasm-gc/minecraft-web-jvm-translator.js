@@ -83018,9 +83018,22 @@ return c;}
 const row=rowOf(e);
 if(row===null&&kind==="Object"&&E.x_is(jdkRef("Ljava/lang/Number;"),e)!==0)c={_engMake:NumberIn};
 else if(row===null&&kind==="Object"&&String(E.x_className(e))==="com.mojang.authlib.properties.PropertyMap")c={_engMake:PropertyMapIn};
+else if(kind==="Object"&&enumHere(own)!==null)c={_engMake:constantHere};
 else c=otherClass(e,kind,row);
 unknownOf.set(r,c);}
 return c;}
+/** The game's enum of this name, or of this constant with a body of its own, when the table leaves it out and its class
+    file is here: code that runs here has the constants of that (RecipeCategory, which HoneycombItem's map holds). */
+function enumHere(n){
+for(let i=0;i<2&&n&&!classNo.has(n)&&hasFile(n);i++){
+const c=rt._resolveClassNoInit(n);
+if(c.superName===_JL+"Enum")return n;
+n=c.superName;}
+return null;}
+function constantHere(e){
+const n=enumHere(String(E.x_className(e)).replace(/[.]/g,"/"));
+const o=rt.getStatic(n,String(E.x_name(e)),"L"+n+";");
+return o==null?otherClass(e,"Object",null)._engMake(e):keep2(o,e);}
 function ofItsClass(e,kind){return new(itsClass(e,kind)._engMake)(e);}
 let rowClasses=null;
 /** The nearest class of the JDK with entries the object belongs to, or null. */
@@ -86738,6 +86751,14 @@ function replace(name,key,fn){
 const ci=classNo.get(name),id=ci===undefined?undefined:keysOf(ci).get(key);
 if(id===undefined||(methodOf(id).bits&2)===0)throw new Error("no hook for "+name+"."+key);
 replaceMethod(ci,id,fn);}
+/** Lets JavaScript run the initializer of one of the engine's classes from its bytecode. */
+function initHere(name){
+const ci=classNo.get(name),c=ci===undefined?null:classDef(ci);
+if(!c||!c._engInit||!c._engInit.code||c._engReady===true)return false;
+if(!(changed.get(c)||new Set()).has("<clinit>()V")){
+if(redirect(name,["<clinit>()V"])===0)return false;
+watch(c);}
+return true;}
 // When the port changed the signature of a call, the old method may have
 // no compatible engine entry. Reconnect direct callers *after* all targets
 // have been transformed. Never replace a caller already changed by a mixin.
@@ -87341,7 +87362,7 @@ return{
 lacking,lacks,portAsks,
 initialize:makeReady,
 options:opts,classBytes,madeClassBytes,outline,officialBytes,portOf,mixins,hasFile,generated,clearPackCache:function(){packFileCache.clear();},
-isTable,tableClasses,owns,resolve,compile,compileSplit,given,allocFor,sampleIs,arraySet,arrayPut,redirect,restoreCallers,replace,relayout,answer,watchCall,preWatch,postWatch,wakeDormant,drain,imports,
+isTable,tableClasses,owns,resolve,compile,compileSplit,given,allocFor,sampleIs,arraySet,arrayPut,redirect,initHere,restoreCallers,replace,relayout,answer,watchCall,preWatch,postWatch,wakeDormant,drain,imports,
 /** The engine's own body of a method, to call as (rt, [self,] ...arguments), or null if it has none for calls from here. */
 own(name,key){
 const ci=classNo.get(name),id=ci===undefined?undefined:keysOf(ci).get(key),s=id===undefined?null:stub(id);
@@ -94595,6 +94616,22 @@ if(cur!=null)return cur;
 if(_emptyDcm===null)_emptyDcm=r.getStatic("net/minecraft/core/component/DataComponentMap","EMPTY","Lnet/minecraft/core/component/DataComponentMap;");
 return _emptyDcm;});}}
 }catch(_eIcb){warn("Item bound components compat hook failed",_eIcb);}}
+// The engine's Stream.distinct() forgets what it has seen at each stream that flatMap strung together and at each element
+// an iterator takes, as JavaScript does (TDistinctStreamImpl). So the registries a RegistrySetBuilder makes came twice,
+// and no mod could build the game's own (Polymer's FakeWorld). Here the game's methods that return such a stream.
+if(rt._engine&&typeof rt._engine.replace==="function"&&rt._modLoader&&rt._modLoader.byId.size>0){
+try{
+const STREAM=_JUS+"Stream",RET=")L"+STREAM+";",once=function(r,s){return s==null?s:r.invokeInterface(s,STREAM,"distinct","()L"+STREAM+";",_EA);};
+const C="net/minecraft/core/RegistrySetBuilder",K="newRegistryKeys(L"+STREAM+";"+RET,keys=rt._engine.own(C,K);
+if(keys!==null)rt._engine.replace(C,K,function(r,_s,entries){return once(r,keys(r,entries));});
+for(const[c,k]of[["net/minecraft/world/level/biome/MultiNoiseBiomeSourceParameterList$Preset","usedBiomes("+RET],
+["net/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplateManager","listTemplates("+RET]])rt._engine.postWatch(c,k,function(r,_a,s){return once(r,s);});
+// The game's own data (loot tables, advancements, recipes) is made by classes the engine keeps to itself: a playing
+// game reads it from files. Where mods change such a class, their version is here, and so is what calls it.
+const datagen=/^net\/minecraft\/data\/(?:loot|advancements|recipes|tags)\//;
+const wanted=rt._modLoader.mixins&&rt._modLoader.mixins.targets;
+if(wanted&&Array.from(wanted.keys()).some(function(n){return datagen.test(n)&&!rt._engine.isTable(n);}))rt._engine.initHere("net/minecraft/data/registries/VanillaRegistries");
+}catch(_eDs){warn("Registries cannot be built by mods",_eDs);}}
 if(rt._engine&&typeof rt._engine.replace==="function"&&side==="server"){
 try{
 const rdlCls="net/minecraft/resources/RegistryDataLoader",rdlKey="logErrors(Ljava/util/Map;)Lnet/minecraft/ReportedException;";
