@@ -88008,6 +88008,23 @@ if(_IA(cfg.server))cfg.server=filterArr(cfg.server);
 return changed?encodeUtf8Bytes(JSON.stringify(cfg)):rawBytes;
 }catch(_eF){return rawBytes;}}
 const mixinConfigNames=new Map();
+// A config no fabric.mod.json names: a mod's plugin may add more of them with Mixins.addConfiguration.
+function mixinConfigIn(bytes){
+try{const j=parseLenientJson(decodeUtf8Bytes(bytes));return!!j&&typeof j.package==="string"&&(_IA(j.mixins)||_IA(j.client)||_IA(j.server));}catch(_e){return false;}}
+function ownerOfFile(p){
+for(const c of o.configs)if(c.mod&&c.mod.dir&&c.mod.dir.entries.has(p))return c.mod;
+return null;}
+function adoptAddedConfigs(seen){
+const ext="org/spongepowered/asm/mixin/extensibility/IMixinConfig",all=rt.getStatic("org/spongepowered/asm/mixin/transformer/Config","allConfigs","Ljava/util/Map;");
+if(!all)return;
+const known=rt.getStatic(WM,"CONFIGS","Ljava/util/List;");
+for(const x of rt.invokeInterface(rt.invokeInterface(all,_MAP,"values","()Ljava/util/Collection;",_EA),_COL,"toArray","()[Ljava/lang/Object;",_EA)){
+const c=rt.invokeVirtual(x,"getConfig","()L"+ext+";",_EA),name=rt.asJsString(rt.invokeInterface(c,ext,"getName",_DS,_EA)),m=seen.has(name)?null:ownerOfFile(name);
+if(!m)continue;
+seen.add(name);modOf.set(name,m.id);
+o.configs.push({name,mod:m,level:engineMixinLevel(m.json)});
+rt.invokeInterface(c,ext,"decorate","(Ljava/lang/String;Ljava/lang/Object;)V",[rt.getStatic("org/spongepowered/asm/mixin/FabricUtil","KEY_MOD_ID","Ljava/lang/String;"),m.id]);
+if(!rt.invokeInterface(known,_COL,"contains",_DOZ,[c]))rt.invokeInterface(known,_COL,"add",_DOZ,[c]);}}
 for(let ci=0;ci<o.configs.length;ci++)mixinConfigNames.set(o.configs[ci].name,o.configs[ci].mod);
 /** What the port changed in one of Mojang's classes; null for all others. */
 const portOf=function(n){const p=rt.isAuthProtectedClass(n)?null:EM.portOf(n);return p===null||p[3]!==0?null:p;};
@@ -88054,6 +88071,7 @@ for(let i=0;i<a.length;i++)a[i]=names[i];
 return a;});
 rt.addMethod(HN,"resource","(Ljava/lang/String;)[B",function(p){
 let b=rt.getResourceBytes(p);
+if(b&&p&&!mixinConfigNames.has(p)&&p.endsWith(".json")&&mixinConfigIn(b)){const m=ownerOfFile(p);if(m)mixinConfigNames.set(p,m);}
 if(b&&p&&mixinConfigNames.has(p)){
 b=filterMixinConfigJson(p,b,mixinConfigNames.get(p));}
 if(b&&(INTERMEDIARY_CLASSES.size>0||SRG_METHODS.size>0)&&p&&p.endsWith("refmap.json")){
@@ -88405,7 +88423,8 @@ c.mod.errors.push("Mixin config "+c.name+": "+reasonOf(x));
 o.say("Mixin config "+c.name+" of "+c.mod.id+" cannot be read",x);}}
 java("finish","()V",_EA);
 const first="net/minecraft/SharedConstants";
-java("transform","(Ljava/lang/String;[B)[B",[first.replace(/\//g,"."),signed(EM.classBytes(first))]);}
+java("transform","(Ljava/lang/String;[B)[B",[first.replace(/\//g,"."),signed(EM.classBytes(first))]);
+adoptAddedConfigs(seen);}
 function getEdits(){return lastCacheRec!==undefined?(lastCacheRec?lastCacheRec.edits:null):java("edits","()[Ljava/lang/String;",_EA);}
 function getBase(){
 if(lastCacheRec!==undefined)return lastCacheRec?lastCacheRec.base:null;

@@ -691,7 +691,7 @@ test("mixin plugins initialize on every boot and re-evaluate cached targets", ()
                     }
                 }
             },
-            getStatic(owner, field) { assert.equal(field, "CONFIGS"); return prepared; },
+            getStatic(owner, field) { if (field === "allConfigs") return null; assert.equal(field, "CONFIGS"); return prepared; },
             invokeVirtual(obj, method, desc, [name]) {
                 assert.equal(method, "getMixinsFor");
                 return obj.targets[name];
