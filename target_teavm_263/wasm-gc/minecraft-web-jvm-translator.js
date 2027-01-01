@@ -30133,253 +30133,248 @@ return 0;
 "stbi_failure_reason()Ljava/lang/String;"(){return _stbiLastErr==null?null:_js(_stbiLastErr);},
 "stbi_set_flip_vertically_on_load(Z)V"(v){_stbiFlip=!!v;}})});
 }
+/** An LWJGL struct class and its Buffer class: places in the memory of a ByteBuffer, so that views of one struct agree and
+    its address is real. fields: [name, type] in C's order, i int, s short, b byte, f float, z int read as a boolean,
+    p pointer, B pointer to bytes, or a number of bytes nobody asks for. */
+const regStruct=function(name,fields,more){
+const SYS="org/lwjgl/system/",MEM=SYS+"MemoryUtil",BUF=name+"$Buffer",BB="Ljava/nio/ByteBuffer;",width={b:1,s:2,i:4,z:4,f:4,p:8,B:8};
+const at={},consts={},own={},each={};
+let size=0,align=1;
+for(const[n,t]of fields){
+const w=typeof t==="number"?8:width[t];
+size=size+w-1&-w;
+consts[n.toUpperCase()]=at[n]=size;
+size+=typeof t==="number"?t:w;
+align=Math.max(align,w);}
+size=size+align-1&-align;
+const one=function(c,o){return{__cls:name,_c:c,_o:o};},many=function(c,o,n){return{__cls:BUF,_c:c,_o:o,_n:n,_p:0,_l:n,_m:-1};};
+const field=function(n,t,here){
+return function(v){
+const m=this._c._mem.dv,p=this._c._at+here(this)+at[n],set=arguments.length>0;
+switch(t){
+case"b":if(!set)return m.getInt8(p);m.setInt8(p,v);break;
+case"s":if(!set)return m.getInt16(p,true);m.setInt16(p,v,true);break;
+case"i":if(!set)return m.getInt32(p,true);m.setInt32(p,v,true);break;
+case"z":if(!set)return m.getInt32(p,true)!==0?1:0;m.setInt32(p,v?1:0,true);break;
+case"f":if(!set)return m.getFloat32(p,true);m.setFloat32(p,v,true);break;
+case"B":
+if(typeof v==="number"){const a=m.getBigInt64(p,true);return a===0n?null:_is(MEM,"memByteBuffer","(JI)"+BB,[a,v]);}
+m.setBigInt64(p,v==null?0n:BigInt(_is(MEM,"memAddress","("+BB+")J",[v])),true);
+break;
+default:if(!set)return m.getBigInt64(p,true);m.setBigInt64(p,BigInt(v),true);}
+return this;};};
+const ofOne=function(s){return s._o;},ofMany=function(s){return s._o+s._p*size;};
+for(const[n,t]of fields)if(typeof t!=="number"){own[n]=field(n,t,ofOne);each[n]=field(n,t,ofMany);}
+const copy=function(a,ao,b,bo,n){rt._buffers.putBytes(a,ao,rt._buffers.bytesOf(b,bo,n).slice());};
+const address=function(s,o){return _I64(BigInt(_is(MEM,"memAddress","("+BB+")J",[s._c]))+BigInt(o-s._c._pos));};
+const free=function(){_is(MEM,"memFree","("+BB+")V",[this._c]);};
+const common={sizeof(){return size;},address0(){return address(this,this._o);},free,close:free};
+/** malloc, calloc or create: one struct or a Buffer of them, in memory of their own, on a MemoryStack or at an address. */
+const maker=function(zero,collected){return function(a,b){
+const n=typeof a==="number"?a:1;
+if(typeof a==="bigint"){
+if(a===0n)return null;
+const k=typeof b==="number"?b:1,c=_is(MEM,"memByteBuffer","(JI)"+BB,[a,k*size]);
+return typeof b==="number"?many(c,0,k):one(c,0);}
+if(n<0)throw _mEx(_IAE,"Invalid number of elements: "+n);
+const stack=typeof a==="object"&&a!==null?a:b!=null&&typeof b==="object"?b:null;
+const c=stack!==null?_iv(stack,zero?"calloc":"malloc","(I)"+BB,[n*size]):
+_is(collected?"org/lwjgl/BufferUtils":MEM,collected?"createByteBuffer":zero?"memCalloc":"memAlloc","(I)"+BB,[n*size]);
+return typeof a==="number"?many(c,0,n):one(c,0);};};
+regNew(name,{superName:SYS+"Struct",interfaces:[SYS+"NativeResource",_JL+"AutoCloseable"],
+staticFields:_OA({SIZEOF:size,ALIGNOF:align},consts),
+staticMethods:{malloc:maker(false,false),calloc:maker(true,false),create:maker(true,true),createSafe:maker(false,false)},
+methods:_OA({"<init>"(c){this._c=c;this._o=c._pos;},address(){return address(this,this._o);},
+set(...v){
+if(v.length===1&&v[0]!==null&&v[0].__cls===name)copy(this._c,this._o,v[0]._c,v[0]._o,size);
+else{let i=0;for(const[n,t]of fields)if(typeof t!=="number")own[n].call(this,v[i++]);}
+return this;}},common,own,more)});
+const index=function(b,i){if(i<0||i>=b._l)throw _mEx(_JL+"IndexOutOfBoundsException");return b._o+i*size;};
+const moved=function(b,p,l){b._p=p;b._l=l;b._m=-1;return b;};
+const list=function(b){
+const l=_ni(_JU+"ArrayList",_EA);
+for(let i=b._p;i<b._l;i++)_iv(l,"add","(Ljava/lang/Object;)Z",[one(b._c,b._o+i*size)]);
+return l;};
+const next=function(b,ex){if(b._p>=b._l)throw _mEx(_JN+ex);return b._p++;};
+regNew(BUF,{superName:SYS+"StructBuffer",interfaces:[SYS+"NativeResource",_JL+"AutoCloseable",_ITB],methods:_OA({
+"<init>"(c,n){
+_OA(this,typeof c==="bigint"?many(_is(MEM,"memByteBuffer","(JI)"+BB,[c,n*size]),0,n):many(c,c._pos,Math.trunc((c._limit-c._pos)/size)));},
+address(i){return address(this,i===undefined?this._o+this._p*size:index(this,i));},
+capacity(){return this._n;},remaining(){return this._l-this._p;},hasRemaining(){return this._p<this._l?1:0;},
+position(p){
+if(p===undefined)return this._p;
+if(p<0||p>this._l)throw _mEx(_IAE);
+if(p<this._m)this._m=-1;
+this._p=p;
+return this;},
+limit(l){
+if(l===undefined)return this._l;
+if(l<0||l>this._n)throw _mEx(_IAE);
+this._l=l;
+if(this._p>l)this._p=l;
+if(this._m>l)this._m=-1;
+return this;},
+mark(){this._m=this._p;return this;},reset(){if(this._m<0)throw _mEx(_JN+"InvalidMarkException");this._p=this._m;return this;},
+clear(){return moved(this,0,this._n);},flip(){return moved(this,0,this._p);},rewind(){return moved(this,0,this._l);},
+slice(o,n){const all=o===undefined;return many(this._c,this._o+(this._p+(all?0:o))*size,all?this._l-this._p:n);},
+duplicate(){return _OA({},this);},
+get(i,to){
+const s=typeof i==="object"?i:to,o=this._o+(typeof i==="number"?(index(this,i)-this._o)/size:next(this,"BufferUnderflowException"))*size;
+if(s==null)return one(this._c,o);
+copy(s._c,s._o,this._c,o,size);
+return this;},
+put(i,from){
+const s=typeof i==="object"?i:from;
+if(s!==null&&s.__cls===BUF){
+const n=s._l-s._p;
+if(n>this._l-this._p)throw _mEx(_JN+"BufferOverflowException");
+copy(this._c,this._o+this._p*size,s._c,s._o+s._p*size,n*size);
+this._p+=n;
+s._p+=n;
+return this;}
+copy(this._c,typeof i==="number"?index(this,i):this._o+next(this,"BufferOverflowException")*size,s._c,s._o,size);
+return this;},
+iterator(){return _iv(list(this),"iterator",_DIT,_EA);},forEach(f){_iv(list(this),"forEach","(Ljava/util/function/Consumer;)V",[f]);},
+stream(){return _iv(list(this),"stream","()Ljava/util/stream/Stream;",_EA);},
+apply(i,f){
+const at=typeof i==="number";
+_ii(at?f:i,_CON,"accept",_DOV,[one(this._c,at?index(this,i):this._o+next(this,"BufferUnderflowException")*size)]);
+return this;},
+toString(){return BUF.replace(/\//g,".")+"[pos="+this._p+" lim="+this._l+" cap="+this._n+"]";}},common,each)});};
 {
-// Pure-JS TTF table parser + browser FontFace/Canvas2D glyph rasterizer for LWJGL STBTruetype
-// (used by PolyCompose's Inter font atlas and any mod calling org.lwjgl.stb.STBTruetype).
-let _stbttNextId=1;
-let _stbttCanvas=null,_stbttCtx=null;
-const _stbttInfos=new WeakMap();
-const _stbttInfoByHandle=new Map();
-let _stbttNextHandle=1;
-const _stbttGetCtx=function(w,h){
-if(typeof document==="undefined"||!document.createElement)return null;
-if(!_stbttCanvas){_stbttCanvas=document.createElement("canvas");_stbttCtx=_stbttCanvas.getContext("2d",{willReadFrequently:true});}
-if(!_stbttCtx)return null;
-const cw=Math.max(1,w|0),ch=Math.max(1,h|0);
-if(_stbttCanvas.width<cw)_stbttCanvas.width=cw;
-if(_stbttCanvas.height<ch)_stbttCanvas.height=ch;
-return _stbttCtx;};
-const _stbttReadBytes=function(buf){
-if(!buf)return null;
-const dup=_iv(buf,"duplicate","()Ljava/nio/ByteBuffer;",_EA);
-const rem=_iv(dup,"remaining","()I",_EA)|0;
-if(rem<=0)return new Uint8Array(0);
-const arr=new Int8Array(rem);arr.__cls="[B";arr.__elemType="B";
-_iv(dup,"get","([B)Ljava/nio/ByteBuffer;",[arr]);
-return new Uint8Array(arr.buffer,arr.byteOffset,arr.byteLength);};
-const _stbttU16=function(b,o){return((b[o]<<8)|b[o+1])>>>0;};
-const _stbttI16=function(b,o){const v=(b[o]<<8)|b[o+1];return(v&0x8000)?(v-0x10000):v;};
-const _stbttU32=function(b,o){return((b[o]<<24)|(b[o+1]<<16)|(b[o+2]<<8)|b[o+3])>>>0;};
-const _stbttTag=function(b,o){return String.fromCharCode(b[o],b[o+1],b[o+2],b[o+3]);};
-const _stbttParse=function(bytes,offset){
-const base=offset|0;
-if(!bytes||base<0||base+12>bytes.length)return null;
-const numTables=_stbttU16(bytes,base+4);
-if(base+12+numTables*16>bytes.length)return null;
-const tables=Object.create(null);
-for(let i=0;i<numTables;i++){
-const rec=base+12+i*16;
-tables[_stbttTag(bytes,rec)]={off:_stbttU32(bytes,rec+8),len:_stbttU32(bytes,rec+12)};}
-if(!tables.head||!tables.hhea||!tables.maxp||!tables.cmap)return null;
-const head=tables.head.off,hhea=tables.hhea.off,maxp=tables.maxp.off;
-if(head+44>bytes.length||hhea+36>bytes.length||maxp+6>bytes.length)return null;
-const unitsPerEm=_stbttU16(bytes,head+18)||1000;
-const ascent=_stbttI16(bytes,hhea+4);
-const descent=_stbttI16(bytes,hhea+6);
-const lineGap=_stbttI16(bytes,hhea+8);
-const numHMetrics=_stbttU16(bytes,hhea+34);
-const numGlyphs=_stbttU16(bytes,maxp+4);
-const advs=new Int32Array(numGlyphs);
-const lsbs=new Int32Array(numGlyphs);
-if(tables.hmtx){
-const hmtx=tables.hmtx.off;
-let lastAdv=0;
-for(let g=0;g<numGlyphs;g++){
-if(g<numHMetrics&&hmtx+g*4+4<=bytes.length){
-lastAdv=_stbttU16(bytes,hmtx+g*4);
-lsbs[g]=_stbttI16(bytes,hmtx+g*4+2);
-}else{
-const lo=hmtx+numHMetrics*4+(g-numHMetrics)*2;
-if(lo+2<=bytes.length)lsbs[g]=_stbttI16(bytes,lo);}
-advs[g]=lastAdv;}}
-const cpToGlyph=new Map();
-const glyphToCp=new Map();
-const addMap=function(cp,gid){
-if(gid<=0||gid>=numGlyphs)return;
-if(!cpToGlyph.has(cp))cpToGlyph.set(cp,gid);
-if(!glyphToCp.has(gid))glyphToCp.set(gid,cp);};
-const cmap=tables.cmap.off;
-if(cmap+4<=bytes.length){
-const nEnc=_stbttU16(bytes,cmap+2);
-let sub12=-1,sub4=-1;
-for(let i=0;i<nEnc;i++){
-const rec=cmap+4+i*8;
-if(rec+8>bytes.length)break;
-const pid=_stbttU16(bytes,rec),eid=_stbttU16(bytes,rec+2),sub=cmap+_stbttU32(bytes,rec+4);
-if(sub+2>bytes.length)continue;
-const fmt=_stbttU16(bytes,sub);
-if((pid===3&&eid===10||pid===0)&&fmt===12&&sub12<0)sub12=sub;
-else if((pid===3&&eid===1||pid===0)&&fmt===4&&sub4<0)sub4=sub;}
-if(sub12>=0&&sub12+16<=bytes.length){
-const nGrp=_stbttU32(bytes,sub12+12);
-for(let i=0;i<nGrp;i++){
-const go=sub12+16+i*12;
-if(go+12>bytes.length)break;
-const sc=_stbttU32(bytes,go),ec=_stbttU32(bytes,go+4),sg=_stbttU32(bytes,go+8);
-const lim=Math.min(ec,sc+65536);
-for(let c=sc;c<=lim;c++)addMap(c,sg+(c-sc));}}
-if(sub4>=0&&sub4+14<=bytes.length){
-const segCount=_stbttU16(bytes,sub4+6)>>1;
-const endOff=sub4+14;
-const startOff=endOff+segCount*2+2;
-const deltaOff=startOff+segCount*2;
-const rangeOff=deltaOff+segCount*2;
-if(rangeOff+segCount*2<=bytes.length){
-for(let i=0;i<segCount;i++){
-const ec=_stbttU16(bytes,endOff+i*2);
-const sc=_stbttU16(bytes,startOff+i*2);
-if(sc===0xFFFF&&ec===0xFFFF)break;
-const delta=_stbttI16(bytes,deltaOff+i*2);
-const roPos=rangeOff+i*2;
-const ro=_stbttU16(bytes,roPos);
-for(let c=sc;c<=ec;c++){
-let gid=0;
-if(ro===0){gid=(c+delta)&0xFFFF;}
-else{
-const gPos=roPos+ro+(c-sc)*2;
-if(gPos+2<=bytes.length){const gv=_stbttU16(bytes,gPos);if(gv!==0)gid=(gv+delta)&0xFFFF;}}
-if(gid!==0)addMap(c,gid);}}}}}
-let family=null,fontFace=null;
-if(typeof FontFace!=="undefined"&&typeof document!=="undefined"&&document.fonts){
-try{
-const fid="WebcraftSTB_"+(_stbttNextId++);
-const copy=new Uint8Array(bytes.byteLength-base);
-copy.set(bytes.subarray(base));
-fontFace=new FontFace(fid,copy.buffer);
-family=fid;
-document.fonts.add(fontFace);
-fontFace.load().catch(function(){});
-}catch(_fe){family=null;fontFace=null;}}
-return{unitsPerEm,ascent,descent,lineGap,numGlyphs,advs,lsbs,cpToGlyph,glyphToCp,family,fontFace,boxCache:new Map()};};
-const _stbttFontCss=function(info,fontPx){
-const fam=(info.fontFace&&info.fontFace.status==="loaded"&&info.family)?("\""+info.family+"\",sans-serif"):"sans-serif";
-return fontPx+"px "+fam;};
-const _stbttGlyphBox=function(info,gid,scaleX,scaleY,shiftX){
-const cp=info.glyphToCp.get(gid|0);
-if(cp===undefined||cp===32||cp===160||cp===9||cp===10||cp===13||cp<32)return null;
-const fontPx=Math.max(1,scaleY*info.unitsPerEm);
-const key=(gid|0)+":"+fontPx.toFixed(2)+":"+(shiftX||0).toFixed(2)+":"+((info.fontFace&&info.fontFace.status==="loaded")?1:0);
-const hit=info.boxCache.get(key);
-if(hit!==undefined)return hit;
-const ctx=_stbttGetCtx(4,4);
-if(!ctx){info.boxCache.set(key,null);return null;}
-const ch=String.fromCodePoint(cp);
-ctx.font=_stbttFontCss(info,fontPx);
-const m=ctx.measureText(ch);
-const abL=typeof m.actualBoundingBoxLeft==="number"?m.actualBoundingBoxLeft:0;
-const abR=typeof m.actualBoundingBoxRight==="number"?m.actualBoundingBoxRight:Math.max(1,m.width||fontPx*0.5);
-const abA=typeof m.actualBoundingBoxAscent==="number"?m.actualBoundingBoxAscent:fontPx*0.75;
-const abD=typeof m.actualBoundingBoxDescent==="number"?m.actualBoundingBoxDescent:0;
-const ix0=Math.floor(-abL+(shiftX||0));
-const ix1=Math.ceil(abR+(shiftX||0));
-const iy0=Math.floor(-abA);
-const iy1=Math.ceil(abD);
-const res=(ix1<=ix0||iy1<=iy0)?null:{cp,ch,fontPx,ix0,iy0,ix1,iy1,w:ix1-ix0,h:iy1-iy0};
-if(info.boxCache.size<2048)info.boxCache.set(key,res);
-return res;};
-const _stbttGetInfo=function(fi){return fi?_stbttInfos.get(fi)||null:null;};
-const _stbttInfoCls=regNew("org/lwjgl/stb/STBTTFontinfo",{
-fields:{_h:0},
-staticMethods:withBare({
-"malloc()Lorg/lwjgl/stb/STBTTFontinfo;"(){const o=_ni("org/lwjgl/stb/STBTTFontinfo",_EA);const h=_stbttNextHandle++;o._h=h;_stbttInfoByHandle.set(h,o);return o;},
-"calloc()Lorg/lwjgl/stb/STBTTFontinfo;"(){const o=_ni("org/lwjgl/stb/STBTTFontinfo",_EA);const h=_stbttNextHandle++;o._h=h;_stbttInfoByHandle.set(h,o);return o;},
-"create()Lorg/lwjgl/stb/STBTTFontinfo;"(){const o=_ni("org/lwjgl/stb/STBTTFontinfo",_EA);const h=_stbttNextHandle++;o._h=h;_stbttInfoByHandle.set(h,o);return o;}}),
-methods:withBare({
-"address()J"(){return _I64(this._h||0);},
-"free()V"(){if(this._h)_stbttInfoByHandle.delete(this._h);_stbttInfos.delete(this);},
-"close()V"(){if(this._h)_stbttInfoByHandle.delete(this._h);_stbttInfos.delete(this);}})});
-void _stbttInfoCls;
-regNew("org/lwjgl/stb/STBTruetype",{
-staticMethods:withBare({
-"stbtt_GetFontOffsetForIndex(Ljava/nio/ByteBuffer;I)I"(buf,idx){
-const b=_stbttReadBytes(buf);
-if(!b||b.length<12)return -1;
-const tag=_stbttTag(b,0);
-if(tag==="ttcf"){
-const cnt=_stbttU32(b,8);
-const i=idx|0;
-if(i<0||i>=cnt||12+i*4+4>b.length)return -1;
-return _stbttU32(b,12+i*4)|0;}
-return(idx|0)===0?0:-1;},
-"stbtt_InitFont(Lorg/lwjgl/stb/STBTTFontinfo;Ljava/nio/ByteBuffer;I)Z"(fi,buf,off){
-if(!fi||!buf)return 0;
-const bytes=_stbttReadBytes(buf);
-const parsed=_stbttParse(bytes,off|0);
-if(!parsed)return 0;
-_stbttInfos.set(fi,parsed);
-return 1;},
-"stbtt_ScaleForMappingEmToPixels(Lorg/lwjgl/stb/STBTTFontinfo;F)F"(fi,px){
-const info=_stbttGetInfo(fi);
-return info?((+px||0)/info.unitsPerEm):0;},
-"stbtt_ScaleForPixelHeight(Lorg/lwjgl/stb/STBTTFontinfo;F)F"(fi,px){
-const info=_stbttGetInfo(fi);
-if(!info)return 0;
-const span=info.ascent-info.descent;
-return span>0?((+px||0)/span):((+px||0)/info.unitsPerEm);},
-"stbtt_GetFontVMetrics(Lorg/lwjgl/stb/STBTTFontinfo;[I[I[I)V"(fi,asc,desc,gap){
-const info=_stbttGetInfo(fi);
-if(!info)return;
-if(asc&&asc.length)asc[0]=info.ascent|0;
-if(desc&&desc.length)desc[0]=info.descent|0;
-if(gap&&gap.length)gap[0]=info.lineGap|0;},
-"stbtt_FindGlyphIndex(Lorg/lwjgl/stb/STBTTFontinfo;I)I"(fi,cp){
-const info=_stbttGetInfo(fi);
-if(!info)return 0;
-return(info.cpToGlyph.get(cp|0)||0)|0;},
-"stbtt_GetGlyphHMetrics(Lorg/lwjgl/stb/STBTTFontinfo;I[I[I)V"(fi,gid,adv,lsb){
-const info=_stbttGetInfo(fi);
-if(!info)return;
-const g=gid|0;
-const ok=g>=0&&g<info.numGlyphs;
-if(adv&&adv.length)adv[0]=ok?(info.advs[g]|0):0;
-if(lsb&&lsb.length)lsb[0]=ok?(info.lsbs[g]|0):0;},
-"stbtt_GetGlyphBitmapBoxSubpixel(Lorg/lwjgl/stb/STBTTFontinfo;IFFFF[I[I[I[I)V"(fi,gid,sx,sy,shx,shy,ix0,iy0,ix1,iy1){
-const info=_stbttGetInfo(fi);
-const box=info?_stbttGlyphBox(info,gid|0,+sx||0,+sy||0,+shx||0):null;
-if(!box){
-if(ix0&&ix0.length)ix0[0]=0;
-if(iy0&&iy0.length)iy0[0]=0;
-if(ix1&&ix1.length)ix1[0]=0;
-if(iy1&&iy1.length)iy1[0]=0;
-return;}
-if(ix0&&ix0.length)ix0[0]=box.ix0|0;
-if(iy0&&iy0.length)iy0[0]=box.iy0|0;
-if(ix1&&ix1.length)ix1[0]=box.ix1|0;
-if(iy1&&iy1.length)iy1[0]=box.iy1|0;},
-"stbtt_MakeGlyphBitmapSubpixel(Lorg/lwjgl/stb/STBTTFontinfo;Ljava/nio/ByteBuffer;IIIFFFFI)V"(fi,outBuf,outW,outH,outStride,sx,sy,shx,shy,gid){
-const info=_stbttGetInfo(fi);
-const w=outW|0,h=outH|0,stride=(outStride|0)||w;
-if(!info||!outBuf||w<=0||h<=0)return;
-const box=_stbttGlyphBox(info,gid|0,+sx||0,+sy||0,+shx||0);
-if(!box)return;
-const ctx=_stbttGetCtx(w,h);
-if(!ctx)return;
-ctx.clearRect(0,0,w,h);
-ctx.font=_stbttFontCss(info,box.fontPx);
-ctx.fillStyle="#ffffff";
-ctx.textAlign="left";
-ctx.textBaseline="alphabetic";
-ctx.fillText(box.ch,-box.ix0+(+shx||0),-box.iy0+(+shy||0));
-const img=ctx.getImageData(0,0,w,h).data;
-const dup=_iv(outBuf,"duplicate","()Ljava/nio/ByteBuffer;",_EA);
-const basePos=_iv(dup,"position","()I",_EA)|0;
-if(stride===w){
-const out=new Int8Array(w*h);out.__cls="[B";out.__elemType="B";
-for(let i=0;i<w*h;i++)out[i]=img[i*4+3];
-_iv(dup,"put","([B)Ljava/nio/ByteBuffer;",[out]);
-}else{
-const row=new Int8Array(w);row.__cls="[B";row.__elemType="B";
-for(let r=0;r<h;r++){
-const src=r*w;
-for(let c=0;c<w;c++)row[c]=img[(src+c)*4+3];
-_iv(dup,"position","(I)Ljava/nio/Buffer;",[basePos+r*stride]);
-_iv(dup,"put","([B)Ljava/nio/ByteBuffer;",[row]);}}},
-"stbtt_GetGlyphKernAdvance(Lorg/lwjgl/stb/STBTTFontinfo;II)I"(){return 0;},
-"stbtt_GetGlyphShape(Lorg/lwjgl/stb/STBTTFontinfo;I)Lorg/lwjgl/stb/STBTTVertex$Buffer;"(){return null;},
-"stbtt_FreeShape(Lorg/lwjgl/stb/STBTTFontinfo;Lorg/lwjgl/stb/STBTTVertex$Buffer;)V"(){},
-"stbtt_Rasterize(Lorg/lwjgl/stb/STBTTBitmap;FLorg/lwjgl/stb/STBTTVertex$Buffer;FFFFIIZ)V"(){},
-"stbtt_GetGlyphSDF(Lorg/lwjgl/stb/STBTTFontinfo;FIIBF[I[I[I[I)Ljava/nio/ByteBuffer;"(){return null;},
-"stbtt_FreeSDF(Ljava/nio/ByteBuffer;)V"(){}})});
+// stb_truetype and stb_rect_pack as LWJGL has them: what they answer comes from the font's own bytes, so text is laid out
+// and drawn as on a desktop.
+const T=stbTruetype,R=Math.fround,STB="org/lwjgl/stb/",MEM="org/lwjgl/system/MemoryUtil",BB="Ljava/nio/ByteBuffer;",fonts=new WeakMap();
+const given=function(v){if(v==null)throw _mEx(_NPE);return v;};
+const bytesOf=function(b){return rt._buffers.bytesOf(given(b),b._pos,b._limit-b._pos);};
+/** What C writes through a pointer: into an array, or a buffer at its position. null is NULL. */
+const out=function(v,x){
+if(v==null)return;
+if((v._mem===undefined?v.length:v._limit-v._pos)<1)throw _mEx(_IAE,"Number of remaining elements is 0, must be at least 1");
+if(v._mem!==undefined)rt._buffers.store(v,v._pos,v._kind===5?Float32Array.of(x):Int32Array.of(x),0,1);
+else{v[0]=x;if(v.__e!==undefined&&rt._engine)rt._engine.arrayPut(v,0,1);}};
+const outs=function(to,from){for(let i=0;i<to.length;i++)out(to[i],from[i]);};
+/** Memory of its own with these bytes, for the caller to free. */
+const give=function(u8){const b=_is(MEM,"memAlloc","(I)"+BB,[u8.length]);rt._buffers.putBytes(b,0,u8);return b;};
+const free=function(b){_is(MEM,"memFree","("+BB+")V",[given(b)]);};
+const init=function(fi,buf,off){
+const d=bytesOf(buf).slice(),f=T.init(d,off|0);
+if(f!==null)fonts.set(given(fi),f);
+return f!==null?1:0;};
+// A font that was never set up: native code would read zeros there.
+const font=function(fi){const f=fonts.get(given(fi));return f===undefined?null:f;};
+const pixelScale=function(d,hhea,px){return R(px/(T.i16(d,hhea+4)-T.i16(d,hhea+6)));};
+const draw=function(f,sx,sy,dx,dy,g,to){
+if(sx===0)sx=sy;
+if(sy===0){if(sx===0)return null;sy=sx;}
+const b=T.bitmapBox(f,g,sx,sy,dx,dy),w=b[2]-b[0],h=b[3]-b[1];
+outs(to,[w,h,b[0],b[1]]);
+if(w===0||h===0)return null;
+const px=new Uint8Array(w*h);
+T.rasterize(px,0,w,h,w,R(0.35),T.shape(f,g),sx,sy,dx,dy,b[0],b[1],true);
+return give(px);};
+const drawInto=function(f,buf,w,h,stride,sx,sy,dx,dy,g,fx,fy){
+const b=T.bitmapBox(f,g,sx,sy,dx,dy),iw=w-(fx-1),ih=h-(fy-1);
+if(w<=0||h<=0)return;
+const px=new Uint8Array(w*h);
+for(let y=0;y<h;y++)px.set(rt._buffers.bytesOf(buf,buf._pos+y*stride,w),y*w);
+if(iw>0&&ih>0)T.rasterize(px,0,iw,ih,w,R(0.35),T.shape(f,g),sx,sy,dx,dy,b[0],b[1],true);
+if(fx>1)T.prefilter(px,w,h,w,1,fx);
+if(fy>1)T.prefilter(px,h,w,1,w,fy);
+for(let y=0;y<h;y++)rt._buffers.putBytes(buf,buf._pos+y*stride,px.subarray(y*w,y*w+w));};
+const shift=function(n){return n?R(-(n-1)/(2*n)):0;};
+/** Each of these by a glyph's number, and under its other name by a code point. at: which arguments those are. */
+const byGlyph={
+GetGlyphHMetrics:[[1],0,function(f,g,a,l){outs([a,l],T.metrics(f,g));}],
+GetGlyphKernAdvance:[[1,2],0,function(f,a,b){return T.kern(f,a,b);}],
+GetGlyphBox:[[1],0,function(f,g,a,b,c,d){const r=T.box(f,g);if(r!==null)outs([a,b,c,d],r);return r!==null?1:0;}],
+GetGlyphBitmapBox:[[1],0,function(f,g,sx,sy,a,b,c,d){outs([a,b,c,d],T.bitmapBox(f,g,sx,sy,0,0));}],
+GetGlyphBitmapBoxSubpixel:[[1],0,function(f,g,sx,sy,dx,dy,a,b,c,d){outs([a,b,c,d],T.bitmapBox(f,g,sx,sy,dx,dy));}],
+GetGlyphBitmap:[[3],null,function(f,sx,sy,g,w,h,x,y){return draw(f,sx,sy,0,0,g,[w,h,x,y]);}],
+GetGlyphBitmapSubpixel:[[5],null,function(f,sx,sy,dx,dy,g,w,h,x,y){return draw(f,sx,sy,dx,dy,g,[w,h,x,y]);}],
+MakeGlyphBitmap:[[7],0,function(f,b,w,h,n,sx,sy,g){drawInto(f,b,w,h,n,sx,sy,0,0,g,1,1);}],
+MakeGlyphBitmapSubpixel:[[9],0,function(f,b,w,h,n,sx,sy,dx,dy,g){drawInto(f,b,w,h,n,sx,sy,dx,dy,g,1,1);}],
+MakeGlyphBitmapSubpixelPrefilter:[[13],0,function(f,b,w,h,n,sx,sy,dx,dy,fx,fy,x,y,g){drawInto(f,b,w,h,n,sx,sy,dx,dy,g,fx,fy);outs([x,y],[shift(fx),shift(fy)]);}],
+GetGlyphSDF:[[2],null,function(f,s,g,pad,edge,dist,w,h,x,y){
+const r=T.sdf(f,s,g,pad,edge&255,dist);
+if(r===null)return null;
+outs([w,h,x,y],[r.w,r.h,r.x,r.y]);
+return give(r.data);}],
+GetGlyphShape:[[1],null,function(f,g){
+const v=T.shape(f,g),n=v.length/7;
+if(n===0&&(f.cff===null||T.isBroken(f,g)))return null;
+const b=_is(STB+"STBTTVertex","malloc","(I)L"+STB+"STBTTVertex$Buffer;",[n]),d=new Uint8Array(n*14),s=new DataView(d.buffer);
+for(let i=0;i<n;i++){
+for(let k=1;k<7;k++)s.setInt16(i*14+k*2-2,v[i*7+k],true);
+d[i*14+12]=v[i*7];}
+rt._buffers.putBytes(b._c,0,d);
+return b;}]};
+const api={
+stbtt_GetNumberOfFonts(b){return T.fontCount(bytesOf(b));},
+stbtt_GetFontOffsetForIndex(b,i){return T.fontOffset(bytesOf(b),i);},
+stbtt_InitFont(fi,b,off){return init(fi,b,off);},
+stbtt_FindGlyphIndex(fi,cp){const f=font(fi);return f===null?0:T.glyphOf(f,cp);},
+stbtt_ScaleForPixelHeight(fi,px){const f=font(fi);return f===null?0:pixelScale(f.d,f.hhea,px);},
+stbtt_ScaleForMappingEmToPixels(fi,px){const f=font(fi);return f===null?0:R(px/T.u16(f.d,f.head+18));},
+stbtt_GetFontVMetrics(fi,a,b,c){const f=font(fi);if(f!==null)outs([a,b,c],[4,6,8].map(function(o){return T.i16(f.d,f.hhea+o);}));},
+stbtt_GetFontVMetricsOS2(fi,a,b,c){
+const f=font(fi),t=f===null?0:T.findTable(f.d,f.start,"OS/2");
+if(t)outs([a,b,c],[68,70,72].map(function(o){return T.i16(f.d,t+o);}));
+return t?1:0;},
+stbtt_GetScaledFontVMetrics(b,i,size,x,y,z){
+const d=bytesOf(b),f=T.init(d,T.fontOffset(d,i));
+if(f===null)return;
+const k=size>0?pixelScale(d,f.hhea,size):R(-size/T.u16(d,f.head+18));
+outs([x,y,z],[4,6,8].map(function(o){return R(T.i16(d,f.hhea+o)*k);}));},
+stbtt_GetFontBoundingBox(fi,a,b,c,d){const f=font(fi);if(f!==null)outs([a,b,c,d],[36,38,40,42].map(function(o){return T.i16(f.d,f.head+o);}));},
+stbtt_IsGlyphEmpty(fi,g){const f=font(fi);return f===null||T.isEmpty(f,g)?1:0;},
+stbtt_GetKerningTableLength(fi){const f=font(fi);return f===null?0:T.kernCount(f);},
+stbtt_GetKerningTable(fi,to){
+const f=font(fi),n=f===null?0:Math.min(T.kernCount(f),to._l-to._p),v=new Int32Array(n*3);
+for(let i=0;i<n;i++)v.set(T.kernPair(f,i),i*3);
+rt._buffers.putBytes(to._c,to._o+to._p*12,new Uint8Array(v.buffer));
+return n;},
+stbtt_Rasterize(to,flatness,v,sx,sy,dx,dy,x,y,invert){
+const n=v._l-v._p,d=rt._buffers.bytesOf(v._c,v._o+v._p*14,n*14).slice(),s=new DataView(d.buffer),shape=[];
+for(let i=0;i<n;i++){shape.push(d[i*14+12]);for(let k=0;k<6;k++)shape.push(s.getInt16(i*14+k*2,true));}
+const num=function(k){return _iv(to,k,"()I",_EA);},w=num("w"),h=num("h"),stride=num("stride"),size=h>0?stride*(h-1)+w:0;
+if(w<=0||size<=0)return;
+const px=_iv(to,"pixels","(I)"+BB,[size]),u=rt._buffers.bytesOf(px,0,size).slice();
+T.rasterize(u,0,w,h,stride,flatness,shape,sx,sy,dx,dy,x,y,invert!==0);
+rt._buffers.putBytes(px,0,u);},
+stbtt_FreeShape(fi,v){_iv(given(v),"free","()V",_EA);},stbtt_FreeBitmap:free,stbtt_FreeSDF:free};
+for(const n in byGlyph){
+const[at,none,f]=byGlyph[n];
+api["stbtt_"+n]=function(fi,...a){const o=font(fi);return o===null?none:f(o,...a);};
+api["stbtt_"+n.replace("Glyph","Codepoint")]=function(fi,...a){
+const o=font(fi);
+if(o===null)return none;
+for(const i of at)a[i-1]=T.glyphOf(o,a[i-1]);
+return f(o,...a);};}
+regStruct(STB+"STBTTFontinfo",[["internals",160]],{free(){fonts.delete(this);_is(MEM,"memFree","("+BB+")V",[this._c]);},close(){_iv(this,"free","()V",_EA);}});
+regStruct(STB+"STBTTVertex",[["x","s"],["y","s"],["cx","s"],["cy","s"],["cx1","s"],["cy1","s"],["type","b"],["padding","b"]]);
+regStruct(STB+"STBTTKerningentry",[["glyph1","i"],["glyph2","i"],["advance","i"]]);
+regStruct(STB+"STBTTBitmap",[["w","i"],["h","i"],["stride","i"],["pixels","B"]]);
+regStruct(STB+"STBRPRect",[["id","i"],["w","i"],["h","i"],["x","i"],["y","i"],["was_packed","z"]]);
+regStruct(STB+"STBRPNode",[["x","i"],["y","i"],["next",8]]);
+regStruct(STB+"STBRPContext",[["width","i"],["height","i"],["align","i"],["init_mode","i"],["heuristic","i"],["num_nodes","i"],["active_head",8],["free_head",8],["extra",32]]);
+const packers=new WeakMap();
+const packer=function(c){const p=packers.get(given(c));if(p===undefined)throw _mEx(_ISE,"stbrp_init_target was not called");return p;};
+const tell=function(c,n,v){_iv(c,n,"(I)V",[v]);};
+regNew(STB+"STBRectPack",{staticMethods:{
+stbrp_init_target(c,w,h,nodes){
+const n=nodes._l-nodes._p,p=T.packer(w,h,n);
+packers.set(given(c),p);
+const s={width:w,height:h,align:p.align,init_mode:1,heuristic:0,num_nodes:n};
+for(const k in s)tell(c,k,s[k]);},
+stbrp_setup_allow_out_of_mem(c,allow){const p=packer(c);p.align=allow?1:Math.trunc((p.w+p.nodes-1)/p.nodes);tell(c,"align",p.align);},
+stbrp_setup_heuristic(c,h){packer(c).bestFit=h===1;tell(c,"heuristic",h);},
+stbrp_pack_rects(c,rects){
+const n=rects._l-rects._p,at=rects._o+rects._p*24,v=new Int32Array(rt._buffers.bytesOf(rects._c,at,n*24).slice().buffer);
+const all=T.packRects(packer(c),v);
+rt._buffers.putBytes(rects._c,at,new Uint8Array(v.buffer));
+return all;}}});
+regNew(STB+"STBTruetype",{staticMethods:api,staticFields:{STBTT_vmove:1,STBTT_vline:2,STBTT_vcurve:3,STBTT_vcubic:4}});
 }
 const _p2w={Z:_JL+"Boolean",B:_JL+"Byte",C:_JL+"Character",S:_JL+"Short",I:_JL+"Integer",J:_JL+"Long",F:_JL+"Float",D:_JL+"Double",V:_JL+"Void",boolean:_JL+"Boolean",byte:_JL+"Byte",char:_JL+"Character",short:_JL+"Short",int:_JL+"Integer",long:_JL+"Long",float:_JL+"Float",double:_JL+"Double",void:_JL+"Void"};
 const _w2p={};_w2p[_JL+"Boolean"]="Z";_w2p[_JL+"Byte"]="B";_w2p[_JL+"Character"]="C";_w2p[_JL+"Short"]="S";_w2p[_JL+"Integer"]="I";_w2p[_JL+"Long"]="J";_w2p[_JL+"Float"]="F";_w2p[_JL+"Double"]="D";_w2p[_JL+"Void"]="V";
@@ -77577,6 +77572,704 @@ const b=allocate(1,s.length),a=b._arr;
 for(let i=0;i<a.length;i++)a[i]=s.charCodeAt(i);
 return b;},
 text:shown};}
+// stb_truetype 1.26 as LWJGL has it, in JavaScript: metrics, kerning, outlines, its rasterizer and its distance fields.
+// Every C float is rounded as one, so bitmaps are those of the native library, byte for byte.
+const stbTruetype=(function(){
+const R=Math.fround,sqrtf=function(x){return R(Math.sqrt(x));};
+const u16=function(d,o){return d[o]<<8|d[o+1];},i16=function(d,o){return(d[o]<<8|d[o+1])<<16>>16;};
+const u32=function(d,o){return(d[o]<<24|d[o+1]<<16|d[o+2]<<8|d[o+3])>>>0;};
+const isFont=function(d,o){const v=u32(d,o);return v===0x31000000||v===0x74797031||v===0x4F54544F||v===0x10000||v===0x74727565;};
+const fontCount=function(d){return isFont(d,0)?1:u32(d,0)===0x74746366&&(u32(d,4)===0x10000||u32(d,4)===0x20000)?u32(d,8)|0:0;};
+const fontOffset=function(d,i){
+if(isFont(d,0))return i===0?0:-1;
+return i>=0&&i<fontCount(d)?u32(d,12+i*4)|0:-1;};
+const findTable=function(d,start,tag){
+const n=u16(d,start+4),want=(tag.charCodeAt(0)<<24|tag.charCodeAt(1)<<16|tag.charCodeAt(2)<<8|tag.charCodeAt(3))>>>0;
+for(let i=0,at=start+12;i<n;i++,at+=16)if(u32(d,at)===want)return u32(d,at+8);
+return 0;};
+// ---- CFF: [cursor, start, size] within the font's bytes.
+const buf=function(at,size){return{c:0,at,size};};
+const get=function(d,b,n){
+let v=0;
+for(let i=0;i<n;i++)v=(v<<8|(b.c<b.size?d[b.at+b.c++]:0))>>>0;
+return v;};
+const range=function(b,o,n){return o<0||n<0||o>b.size||n>b.size-o?buf(0,0):buf(b.at+o,n);};
+const cffIndex=function(d,b){
+const start=b.c,n=get(d,b,2);
+if(n){const size=get(d,b,1);b.c+=size*n;const last=get(d,b,size);b.c+=last-1;}
+return range(b,start,b.c-start);};
+const cffCount=function(d,b){b.c=0;return get(d,b,2);};
+const cffItem=function(d,b,i){
+const n=cffCount(d,b),size=get(d,b,1);
+b.c+=i*size;
+const from=get(d,b,size),to=get(d,b,size);
+return range(b,2+(n+1)*size+from,to-from);};
+const cffInt=function(d,b){
+const b0=get(d,b,1);
+if(b0>=32&&b0<=246)return b0-139;
+if(b0>=247&&b0<=250)return(b0-247)*256+get(d,b,1)+108;
+if(b0>=251&&b0<=254)return-(b0-251)*256-get(d,b,1)-108;
+if(b0===28)return get(d,b,2);
+if(b0===29)return get(d,b,4)|0;
+return 0;};
+const dictInts=function(d,b,key,out){
+b.c=0;
+while(b.c<b.size){
+const start=b.c;
+while(b.c<b.size&&d[b.at+b.c]>=28){
+if(d[b.at+b.c]===30){b.c++;while(b.c<b.size){const v=get(d,b,1);if((v&15)===15||v>>4===15)break;}}
+else cffInt(d,b);}
+const end=b.c;
+let op=get(d,b,1);
+if(op===12)op=get(d,b,1)|256;
+if(op===key){
+const a=range(b,start,end-start);
+for(let i=0;i<out.length&&a.c<a.size;i++)out[i]=cffInt(d,a);
+return out;}}
+return out;};
+const cffSubrs=function(d,cff,font){
+const priv=dictInts(d,font,18,[0,0]);
+if(!priv[1]||!priv[0])return buf(0,0);
+const off=dictInts(d,range(cff,priv[1],priv[0]),19,[0])[0];
+if(!off)return buf(0,0);
+cff.c=priv[1]+off;
+return cffIndex(d,cff);};
+/** What stbtt_InitFont keeps of a font, or null where it says no. */
+const init=function(d,start){
+const t=function(tag){return findTable(d,start,tag);};
+const f={d,start,loca:t("loca"),head:t("head"),glyf:t("glyf"),hhea:t("hhea"),hmtx:t("hmtx"),kern:t("kern"),gpos:t("GPOS"),cff:null,map:0,glyphs:0xffff,long:0};
+const cmap=t("cmap");
+if(!cmap||!f.head||!f.hhea||!f.hmtx)return null;
+if(f.glyf){if(!f.loca)return null;}
+else{
+const at=t("CFF ");
+if(!at)return null;
+const b=f.cff=buf(at,d.length-at);
+b.c=2;
+b.c=get(d,b,1);
+cffIndex(d,b);
+const top=cffItem(d,cffIndex(d,b),0);
+cffIndex(d,b);
+f.gsubrs=cffIndex(d,b);
+const int=function(key,v){return dictInts(d,top,key,[v])[0];};
+const shapes=int(17,0),type=int(256|6,2),dicts=int(256|36,0),select=int(256|37,0);
+f.subrs=cffSubrs(d,buf(b.at,b.size),top);
+if(type!==2||!shapes||dicts&&!select)return null;
+if(dicts){
+b.c=dicts;
+f.dicts=cffIndex(d,b);
+f.select=range(b,select,b.size-select);}
+b.c=shapes;
+f.shapes=cffIndex(d,b);}
+const maxp=t("maxp");
+if(maxp)f.glyphs=u16(d,maxp+4);
+for(let i=0,n=u16(d,cmap+2);i<n;i++){
+const at=cmap+4+8*i,platform=u16(d,at),kind=u16(d,at+2);
+if(platform===0||platform===3&&(kind===1||kind===10))f.map=cmap+u32(d,at+4);}
+if(!f.map)return null;
+f.long=u16(d,f.head+50);
+return f;};
+const glyphOf=function(f,cp){
+const d=f.d,m=f.map,format=u16(d,m);
+if(format===0)return cp<u16(d,m+2)-6?d[m+6+cp]|0:0;
+if(format===6){const first=u16(d,m+6);return cp>=first&&cp<first+u16(d,m+8)?u16(d,m+10+(cp-first)*2):0;}
+if(format===4){
+if(cp>0xffff||cp<0)return 0;
+const n=u16(d,m+6)>>1;
+let low=0,high=n-1;
+while(low<high){const mid=low+high>>1;if(u16(d,m+14+mid*2)<cp)low=mid+1;else high=mid;}
+const end=m+14+low*2,start=u16(d,end+2+n*2);
+if(cp<start||cp>u16(d,end))return 0;
+const at=end+2+n*6,off=u16(d,at);
+return off===0?cp+i16(d,end+2+n*4)&0xffff:u16(d,at+off+(cp-start)*2);}
+if(format===12||format===13){
+for(let low=0,high=u32(d,m+12)|0;low<high;){
+const mid=low+(high-low>>1),at=m+16+mid*12;
+if(cp>>>0<u32(d,at))high=mid;
+else if(cp>>>0>u32(d,at+4))low=mid+1;
+else return format===12?u32(d,at+8)+cp-u32(d,at)|0:u32(d,at+8)|0;}}
+return 0;};
+const glyfAt=function(f,g){
+if(g>=f.glyphs||f.long>=2)return-1;
+const a=f.long?u32(f.d,f.loca+g*4):u16(f.d,f.loca+g*2)*2,b=f.long?u32(f.d,f.loca+g*4+4):u16(f.d,f.loca+g*2+2)*2;
+return a===b?-1:f.glyf+a;};
+// ---- Outlines: seven shorts a vertex, its type (1 move, 2 line, 3 curve, 4 cubic), x, y, cx, cy, cx1, cy1.
+const shapeTT=function(f,g){
+const d=f.d,at=glyfAt(f,g),out=[];
+if(at<0)return out;
+const contours=i16(d,at),add=function(type,x,y,cx,cy){out.push(type,x,y,cx,cy,0,0);};
+if(contours>0){
+const ends=at+10,n=1+u16(d,ends+contours*2-2);
+let p=ends+contours*2+2+u16(d,ends+contours*2);
+const flags=new Uint8Array(n+1),xs=new Int16Array(n+1),ys=new Int16Array(n+1);
+for(let i=0,flag=0,again=0;i<n;i++){
+if(again===0){flag=d[p++];if(flag&8)again=d[p++];}else again--;
+flags[i]=flag;}
+const load=function(to,short,same){
+for(let i=0,v=0;i<n;i++){
+if(flags[i]&short){v+=flags[i]&same?d[p]:-d[p];p++;}
+else if(!(flags[i]&same)){v+=i16(d,p);p+=2;}
+to[i]=v;}};
+load(xs,2,16);
+load(ys,4,32);
+let next=0,j=0,off=false,startOff=false,sx=0,sy=0,scx=0,scy=0,cx=0,cy=0;
+const close=function(){
+if(startOff){
+if(off)add(3,cx+scx>>1,cy+scy>>1,cx,cy);
+add(3,sx,sy,scx,scy);
+}else if(off)add(3,sx,sy,cx,cy);
+else add(2,sx,sy,0,0);};
+for(let i=0;i<n;i++){
+const x=xs[i],y=ys[i],on=(flags[i]&1)!==0;
+if(next===i){
+if(i!==0)close();
+startOff=!on;
+sx=x;sy=y;
+if(startOff){
+scx=x;scy=y;
+if(flags[i+1]&1){sx=xs[i+1];sy=ys[i+1];i++;}
+else{sx=x+xs[i+1]>>1;sy=y+ys[i+1]>>1;}}
+add(1,sx,sy,0,0);
+off=false;
+next=1+u16(d,ends+j*2);
+j++;
+}else if(!on){
+if(off)add(3,cx+x>>1,cy+y>>1,cx,cy);
+cx=x;cy=y;
+off=true;
+}else{
+if(off)add(3,x,y,cx,cy);else add(2,x,y,0,0);
+off=false;}}
+close();
+}else if(contours<0){
+for(let p=at+10,more=true;more;){
+const flags=u16(d,p),part=u16(d,p+2);
+let a=1,b=0,c=0,e=1,tx=0,ty=0;
+p+=4;
+if(flags&2){
+if(flags&1){tx=i16(d,p);ty=i16(d,p+2);p+=4;}
+else{tx=d[p]<<24>>24;ty=d[p+1]<<24>>24;p+=2;}}
+const two=function(){const v=R(i16(d,p)/16384);p+=2;return v;};
+if(flags&8)a=e=two();
+else if(flags&64){a=two();e=two();}
+else if(flags&128){a=two();b=two();c=two();e=two();}
+const m=sqrtf(R(R(a*a)+R(b*b))),n=sqrtf(R(R(c*c)+R(e*e))),v=shape(f,part);
+const s16=function(x){return Math.trunc(x)<<16>>16;};
+for(let i=0;i<v.length;i+=7)for(let k=1;k<5;k+=2){
+const x=v[i+k],y=v[i+k+1];
+v[i+k]=s16(R(m*R(R(R(a*x)+R(c*y))+tx)));
+v[i+k+1]=s16(R(n*R(R(R(b*x)+R(e*y))+ty)));}
+for(let i=0;i<v.length;i++)out.push(v[i]);
+more=(flags&32)!==0;}}
+return out;};
+const subr=function(d,idx,n){
+const count=cffCount(d,idx);
+n+=count>=33900?32768:count>=1240?1131:107;
+return n<0||n>=count?buf(0,0):cffItem(d,idx,n);};
+const cidSubrs=function(f,g){
+const d=f.d,b=f.select;
+let found=-1;
+b.c=0;
+const format=get(d,b,1);
+if(format===0){b.c+=g;found=get(d,b,1);}
+else if(format===3){
+const n=get(d,b,2);
+let start=get(d,b,2);
+for(let i=0;i<n;i++){
+const v=get(d,b,1),end=get(d,b,2);
+if(g>=start&&g<end){found=v;break;}
+start=end;}}
+return found<0?buf(0,0):cffSubrs(d,buf(f.cff.at,f.cff.size),cffItem(d,f.dicts,found));};
+/** Runs a glyph's charstring: its outline, or null where it is broken. */
+const shapeT2=function(f,g){
+const d=f.d,out=[],s=new Float32Array(48),stack=[];
+let subrs=f.subrs,hasSubrs=false,header=true,bits=0,sp=0,x=0,y=0,fx=0,fy=0;
+const add=function(type,cx,cy,cx1,cy1){out.push(type,Math.trunc(x),Math.trunc(y),Math.trunc(cx),Math.trunc(cy),Math.trunc(cx1),Math.trunc(cy1));};
+const close=function(){if(fx!==x||fy!==y){const px=x,py=y;x=fx;y=fy;add(2,0,0,0,0);x=px;y=py;}};
+const move=function(dx,dy){close();fx=x=R(x+dx);fy=y=R(y+dy);add(1,0,0,0,0);};
+const line=function(dx,dy){x=R(x+dx);y=R(y+dy);add(2,0,0,0,0);};
+const curve=function(a,b,c,e,g1,h){
+const cx=R(x+a),cy=R(y+b),cx1=R(cx+c),cy1=R(cy+e);
+x=R(cx1+g1);y=R(cy1+h);
+add(4,cx,cy,cx1,cy1);};
+let b=cffItem(d,f.shapes,g);
+while(b.c<b.size){
+const op=get(d,b,1);
+let i=0,keep=false;
+switch(op){
+case 0x13:case 0x14:
+if(header)bits+=sp>>1;
+header=false;
+b.c+=bits+7>>3;
+break;
+case 0x01:case 0x03:case 0x12:case 0x17:bits+=sp>>1;break;
+case 0x15:header=false;if(sp<2)return null;move(s[sp-2],s[sp-1]);break;
+case 0x04:header=false;if(sp<1)return null;move(0,s[sp-1]);break;
+case 0x16:header=false;if(sp<1)return null;move(s[sp-1],0);break;
+case 0x05:if(sp<2)return null;for(;i+1<sp;i+=2)line(s[i],s[i+1]);break;
+case 0x06:case 0x07:
+if(sp<1)return null;
+for(let across=op===0x06;i<sp;i++,across=!across)if(across)line(s[i],0);else line(0,s[i]);
+break;
+case 0x1E:case 0x1F:
+if(sp<4)return null;
+for(let across=op===0x1F;i+3<sp;i+=4,across=!across){
+const last=sp-i===5?s[i+4]:0;
+if(across)curve(s[i],0,s[i+1],s[i+2],last,s[i+3]);else curve(0,s[i],s[i+1],s[i+2],s[i+3],last);}
+break;
+case 0x08:if(sp<6)return null;for(;i+5<sp;i+=6)curve(s[i],s[i+1],s[i+2],s[i+3],s[i+4],s[i+5]);break;
+case 0x18:
+if(sp<8)return null;
+for(;i+5<sp-2;i+=6)curve(s[i],s[i+1],s[i+2],s[i+3],s[i+4],s[i+5]);
+if(i+1>=sp)return null;
+line(s[i],s[i+1]);
+break;
+case 0x19:
+if(sp<8)return null;
+for(;i+1<sp-6;i+=2)line(s[i],s[i+1]);
+if(i+5>=sp)return null;
+curve(s[i],s[i+1],s[i+2],s[i+3],s[i+4],s[i+5]);
+break;
+case 0x1A:case 0x1B:{
+if(sp<4)return null;
+let v=0;
+if(sp&1)v=s[i++];
+for(;i+3<sp;i+=4,v=0)if(op===0x1B)curve(s[i],v,s[i+1],s[i+2],s[i+3],0);else curve(v,s[i],s[i+1],s[i+2],0,s[i+3]);
+break;}
+case 0x0A:case 0x1D:
+if(op===0x0A&&!hasSubrs){if(f.select&&f.select.size)subrs=cidSubrs(f,g);hasSubrs=true;}
+if(sp<1||stack.length>=10)return null;
+stack.push(b);
+b=subr(d,op===0x0A?subrs:f.gsubrs,Math.trunc(s[--sp]));
+if(!b.size)return null;
+keep=true;
+break;
+case 0x0B:if(!stack.length)return null;b=stack.pop();keep=true;break;
+case 0x0E:close();return out;
+case 0x0C:
+switch(get(d,b,1)){
+case 0x22:if(sp<7)return null;curve(s[0],0,s[1],s[2],s[3],0);curve(s[4],0,s[5],-s[2],s[6],0);break;
+case 0x23:if(sp<13)return null;curve(s[0],s[1],s[2],s[3],s[4],s[5]);curve(s[6],s[7],s[8],s[9],s[10],s[11]);break;
+case 0x24:if(sp<9)return null;curve(s[0],s[1],s[2],s[3],s[4],0);curve(s[5],0,s[6],s[7],s[8],-R(R(s[1]+s[3])+s[7]));break;
+case 0x25:{
+if(sp<11)return null;
+const dx=R(R(R(R(s[0]+s[2])+s[4])+s[6])+s[8]),dy=R(R(R(R(s[1]+s[3])+s[5])+s[7])+s[9]),flat=Math.abs(dx)>Math.abs(dy);
+curve(s[0],s[1],s[2],s[3],s[4],s[5]);
+curve(s[6],s[7],s[8],s[9],flat?s[10]:-dx,flat?-dy:s[10]);
+break;}
+default:return null;}
+break;
+default:
+if(op<32&&op!==28||sp>=48)return null;
+if(op===255)s[sp++]=R(get(d,b,4)|0)/65536;
+else{b.c--;s[sp++]=cffInt(d,b)<<16>>16;}
+keep=true;}
+if(!keep)sp=0;}
+return null;};
+const isBroken=function(f,g){return f.cff!==null&&shapeT2(f,g)===null;};
+const shape=function(f,g){return f.cff?shapeT2(f,g)||[]:shapeTT(f,g);};
+/** [x0, y0, x1, y1] of a glyph's outline, or null if it has none. */
+const box=function(f,g){
+if(!f.cff){
+const at=glyfAt(f,g);
+return at<0?null:[i16(f.d,at+2),i16(f.d,at+4),i16(f.d,at+6),i16(f.d,at+8)];}
+const v=shapeT2(f,g);
+if(v===null||!v.length)return[0,0,0,0];
+let x0=v[1],y0=v[2],x1=x0,y1=y0;
+for(let i=0;i<v.length;i+=7)for(let k=1,n=v[i]===4?7:3;k<n;k+=2){
+const x=v[i+k],y=v[i+k+1];
+if(x<x0)x0=x;
+if(x>x1)x1=x;
+if(y<y0)y0=y;
+if(y>y1)y1=y;}
+return[x0,y0,x1,y1];};
+const isEmpty=function(f,g){
+if(f.cff){const v=shapeT2(f,g);return v===null||!v.length;}
+const at=glyfAt(f,g);
+return at<0||i16(f.d,at)===0;};
+const metrics=function(f,g){
+const d=f.d,n=u16(d,f.hhea+34);
+return g<n?[i16(d,f.hmtx+4*g),i16(d,f.hmtx+4*g+2)]:[i16(d,f.hmtx+4*(n-1)),i16(d,f.hmtx+4*n+2*(g-n))];};
+// ---- Kerning
+const kernCount=function(f){const k=f.kern;return!k||u16(f.d,k+2)<1||u16(f.d,k+8)!==1?0:u16(f.d,k+10);};
+const kernPair=function(f,i){const at=f.kern+18+i*6;return[u16(f.d,at),u16(f.d,at+2),i16(f.d,at+4)];};
+/** The record with this glyph in a sorted list; cover: records are ranges. */
+const search=function(d,at,n,size,g,cover){
+for(let l=0,r=n-1;l<=r;){
+const m=l+r>>1,p=at+size*m;
+if(g<u16(d,p))r=m-1;else if(g>u16(d,cover?p+2:p))l=m+1;else return p;}
+return-1;};
+const coverage=function(d,t,g){
+const format=u16(d,t),n=u16(d,t+2);
+if(format===1){const p=search(d,t+4,n,2,g,false);return p<0?-1:p-t-4>>1;}
+if(format===2){const p=search(d,t+4,n,6,g,true);return p<0?-1:u16(d,p+4)+g-u16(d,p);}
+return-1;};
+const glyphClass=function(d,t,g){
+const format=u16(d,t);
+if(format===1){const first=u16(d,t+2);return g>=first&&g<first+u16(d,t+4)?u16(d,t+6+2*(g-first)):0;}
+if(format===2){const p=search(d,t+4,u16(d,t+2),6,g,true);return p<0?0:u16(d,p+4);}
+return-1;};
+const gposKern=function(f,a,b){
+const d=f.d,t=f.gpos;
+if(u16(d,t)!==1||u16(d,t+2)!==0)return 0;
+const list=t+u16(d,t+8);
+for(let i=0,n=u16(d,list);i<n;i++){
+const lookup=list+u16(d,list+2+2*i);
+if(u16(d,lookup)!==2)continue;
+for(let k=0,subs=u16(d,lookup+4);k<subs;k++){
+const s=lookup+u16(d,lookup+6+2*k),at=coverage(d,s+u16(d,s+2),a),format=u16(d,s);
+if(at===-1)continue;
+if(format!==1&&format!==2||u16(d,s+4)!==4||u16(d,s+6)!==0)return 0;
+if(format===1){
+if(at>=u16(d,s+8))return 0;
+const pairs=s+u16(d,s+10+2*at),p=search(d,pairs+2,u16(d,pairs),4,b,false);
+if(p>=0)return i16(d,p+2);
+}else{
+const ca=glyphClass(d,s+u16(d,s+8),a),cb=glyphClass(d,s+u16(d,s+10),b),m=u16(d,s+14);
+return ca<0||ca>=u16(d,s+12)||cb<0||cb>=m?0:i16(d,s+16+2*(ca*m+cb));}}}
+return 0;};
+const kern=function(f,a,b){
+if(f.gpos)return gposKern(f,a,b);
+const needle=(a<<16|b)>>>0;
+for(let l=0,r=kernCount(f)-1;l<=r;){
+const m=l+r>>1,at=f.kern+18+m*6,v=u32(f.d,at);
+if(needle<v)r=m-1;else if(needle>v)l=m+1;else return i16(f.d,at+4);}
+return 0;};
+/** The pixels a glyph touches: [x0, y0, x1, y1], y downwards. */
+const bitmapBox=function(f,g,sx,sy,dx,dy){
+const b=box(f,g);
+return b===null?[0,0,0,0]:[Math.floor(R(R(b[0]*sx)+dx)),Math.floor(R(R(-b[3]*sy)+dy)),Math.ceil(R(R(b[2]*sx)+dx)),Math.ceil(R(R(-b[1]*sy)+dy))];};
+// ---- Rasterizer
+const flatten=function(v,flatness){
+const pts=[],ends=[],limit=R(flatness*flatness),mid=function(a,b){return R(R(a+b)/2);};
+const quad=function(x0,y0,x1,y1,x2,y2,n){
+const mx=R(R(R(x0+R(2*x1))+x2)/4),my=R(R(R(y0+R(2*y1))+y2)/4),dx=R(R(R(x0+x2)/2)-mx),dy=R(R(R(y0+y2)/2)-my);
+if(n>16)return;
+if(R(R(dx*dx)+R(dy*dy))>limit){
+quad(x0,y0,mid(x0,x1),mid(y0,y1),mx,my,n+1);
+quad(mx,my,mid(x1,x2),mid(y1,y2),x2,y2,n+1);
+}else pts.push(x2,y2);};
+const len=function(x,y){return Math.sqrt(R(R(x*x)+R(y*y)));};
+const cubic=function(x0,y0,x1,y1,x2,y2,x3,y3,n){
+const long=R(len(R(x1-x0),R(y1-y0))+len(R(x2-x1),R(y2-y1))+len(R(x3-x2),R(y3-y2))),short=R(len(R(x3-x0),R(y3-y0)));
+if(n>16)return;
+if(R(R(long*long)-R(short*short))>limit){
+const ax=mid(x0,x1),ay=mid(y0,y1),bx=mid(x1,x2),by=mid(y1,y2),cx=mid(x2,x3),cy=mid(y2,y3);
+const px=mid(ax,bx),py=mid(ay,by),qx=mid(bx,cx),qy=mid(by,cy),mx=mid(px,qx),my=mid(py,qy);
+cubic(x0,y0,ax,ay,px,py,mx,my,n+1);
+cubic(mx,my,qx,qy,cx,cy,x3,y3,n+1);
+}else pts.push(x3,y3);};
+for(let i=0,x=0,y=0;i<v.length;i+=7){
+if(v[i]===1&&i>0)ends.push(pts.length);
+if(v[i]===3)quad(x,y,v[i+3],v[i+4],v[i+1],v[i+2],0);
+else if(v[i]===4)cubic(x,y,v[i+3],v[i+4],v[i+5],v[i+6],v[i+1],v[i+2],0);
+else pts.push(v[i+1],v[i+2]);
+x=v[i+1];
+y=v[i+2];}
+if(v.length)ends.push(pts.length);
+return{pts,ends};};
+// The order of edges that start level decides how their areas round, so the sort is the library's own.
+const sortEdges=function(e,from,n){
+const swap=function(a,b){const t=e[a];e[a]=e[b];e[b]=t;},less=function(a,b){return e[a].y0<e[b].y0;};
+while(n>12){
+const p=from,m=p+(n>>1),last=p+n-1,a=less(p,m),b=less(m,last);
+if(a!==b)swap(less(p,last)===b?p:last,m);
+swap(p,m);
+let i=1,j=n-1;
+for(;;){
+while(less(p+i,p))i++;
+while(less(p,p+j))j--;
+if(i>=j)break;
+swap(p+i,p+j);
+i++;
+j--;}
+if(j<n-i){sortEdges(e,p,j);from=p+i;n-=i;}
+else{sortEdges(e,p+i,n-i);n=j;}}};
+const sortAll=function(e){
+sortEdges(e,0,e.length);
+for(let i=1;i<e.length;i++){
+const t=e[i];
+let j=i;
+for(;j>0&&t.y0<e[j-1].y0;j--)e[j]=e[j-1];
+e[j]=t;}};
+/** What a piece of an edge inside column x covers of it. a[o+x] is that column. */
+const clipped=function(a,o,x,e,x0,y0,x1,y1){
+if(y0===y1||y0>e.ey||y1<e.sy)return;
+if(y0<e.sy){x0=R(x0+R(R(R(x1-x0)*R(e.sy-y0))/R(y1-y0)));y0=e.sy;}
+if(y1>e.ey){x1=R(x1+R(R(R(x1-x0)*R(e.ey-y1))/R(y1-y0)));y1=e.ey;}
+if(x0<=x&&x1<=x)a[o+x]+=R(e.dir*R(y1-y0));
+else if(!(x0>=x+1&&x1>=x+1))a[o+x]+=R(R(e.dir*R(y1-y0))*R(1-R(R(R(x0-x)+R(x1-x))/2)));};
+const fillEdges=function(line,fill,len,e,top){
+const bottom=R(top+1),trapezoid=function(h,w0,w1){return R(R(R(w0+w1)/2)*h);};
+for(;e!==null;e=e.next){
+let x0=e.fx,dx=e.fdx,dy=e.fdy;
+if(dx===0){
+if(x0<len){
+if(x0>=0){clipped(line,0,x0|0,e,x0,top,x0,bottom);clipped(fill,-1,(x0|0)+1,e,x0,top,x0,bottom);}
+else clipped(fill,-1,0,e,x0,top,x0,bottom);}
+continue;}
+let xb=R(x0+dx),from,to,sy0,sy1;
+if(e.sy>top){from=R(x0+R(dx*R(e.sy-top)));sy0=e.sy;}else{from=x0;sy0=top;}
+if(e.ey<bottom){to=R(x0+R(dx*R(e.ey-top)));sy1=e.ey;}else{to=xb;sy1=bottom;}
+if(from>=0&&to>=0&&from<len&&to<len){
+if((from|0)===(to|0)){
+const x=from|0,h=R(R(sy1-sy0)*e.dir);
+line[x]+=trapezoid(h,R(R(x+1)-from),R(R(x+1)-to));
+fill[x]+=h;
+continue;}
+if(from>to){
+let t=R(bottom-R(sy0-top));
+sy0=R(bottom-R(sy1-top));
+sy1=t;
+t=to;to=from;from=t;
+dx=-dx;
+dy=-dy;
+t=x0;x0=xb;xb=t;}
+const x1=from|0,x2=to|0,dir=e.dir;
+let cross=R(top+R(dy*R(x1+1-x0))),final=R(top+R(dy*R(x2-x0)));
+if(cross>bottom)cross=bottom;
+let area=R(dir*R(cross-sy0));
+line[x1]+=R(R(area*R(x1+1-from))/2);
+if(final>bottom){final=bottom;dy=R(R(final-cross)/(x2-(x1+1)));}
+const step=R(R(dir*dy)*1);
+for(let x=x1+1;x<x2;x++){line[x]+=R(area+R(step/2));area=R(area+step);}
+line[x2]+=R(area+R(dir*trapezoid(R(sy1-final),1,R(R(x2+1)-to))));
+fill[x2]+=R(dir*R(sy1-sy0));
+}else for(let x=0;x<len;x++){
+// Part of the edge lies outside the bitmap: piece by piece.
+const a=x,b=x+1,x3=xb,y3=bottom,y1=R(R(R(x-x0)/dx)+top),y2=R(R(R(x+1-x0)/dx)+top);
+if(x0<a&&x3>b){clipped(line,0,x,e,x0,top,a,y1);clipped(line,0,x,e,a,y1,b,y2);clipped(line,0,x,e,b,y2,x3,y3);}
+else if(x3<a&&x0>b){clipped(line,0,x,e,x0,top,b,y2);clipped(line,0,x,e,b,y2,a,y1);clipped(line,0,x,e,a,y1,x3,y3);}
+else if(x0<a&&x3>a||x3<a&&x0>a){clipped(line,0,x,e,x0,top,a,y1);clipped(line,0,x,e,a,y1,x3,y3);}
+else if(x0<b&&x3>b||x3<b&&x0>b){clipped(line,0,x,e,x0,top,b,y2);clipped(line,0,x,e,b,y2,x3,y3);}
+else clipped(line,0,x,e,x0,top,x3,y3);}}};
+/** Draws an outline into bytes: out[at+y*stride+x]. */
+const rasterize=function(out,at,w,h,stride,flatness,v,sx,sy,dx,dy,offX,offY,invert){
+const{pts,ends}=flatten(v,R(flatness/(sx>sy?sy:sx))),e=[],ky=invert?-sy:sy;
+if(!ends.length)return;
+for(let c=0,start=0;c<ends.length;start=ends[c++])for(let k=start,j=ends[c]-2;k<ends[c];j=k,k+=2){
+if(pts[j+1]===pts[k+1])continue;
+const down=invert?pts[j+1]>pts[k+1]:pts[j+1]<pts[k+1],a=down?j:k,b=down?k:j;
+e.push({x0:R(R(pts[a]*sx)+dx),y0:R(R(pts[a+1]*ky)+dy),x1:R(R(pts[b]*sx)+dx),y1:R(R(pts[b+1]*ky)+dy),invert:down});}
+sortAll(e);
+const line=new Float32Array(w),fill=new Float32Array(w+1);
+let active=null,next=0;
+for(let j=0,y=offY;j<h;j++,y++){
+const top=y,bottom=y+1;
+line.fill(0);
+fill.fill(0);
+for(let p=null,z=active;z!==null;z=z.next)if(z.ey<=top){if(p===null)active=z.next;else p.next=z.next;}else p=z;
+for(;next<e.length&&e[next].y0<=bottom;next++){
+const n=e[next];
+if(n.y0===n.y1)continue;
+const slope=R(R(n.x1-n.x0)/R(n.y1-n.y0));
+const z={next:active,fdx:slope,fdy:slope!==0?R(1/slope):0,fx:R(R(n.x0+R(slope*R(top-n.y0)))-offX),dir:n.invert?1:-1,sy:n.y0,ey:n.y1};
+if(j===0&&offY!==0&&z.ey<top)z.ey=top;
+active=z;}
+// fill[x] counts for everything right of x-1: the native code passes its second line one element in.
+if(active!==null)fillEdges(line,fill.subarray(1),w,active,top);
+let sum=0;
+for(let i=0;i<w;i++){
+sum=R(sum+fill[i]);
+const m=R(R(Math.abs(R(line[i]+sum))*255)+0.5)|0;
+out[at+j*stride+i]=m>255?255:m;}
+for(let z=active;z!==null;z=z.next)z.fx=R(z.fx+z.fdx);}};
+/** The box filter of stbtt's oversampling over n pixels step apart, in each of m lines that are line apart. */
+const prefilter=function(px,n,m,line,step,width){
+for(let j=0;j<m;j++){
+const kept=new Uint8Array(8);
+let total=0,i=0;
+for(;i<=n-width;i++){
+const p=j*line+i*step;
+total+=px[p]-kept[i&7];
+kept[i+width&7]=px[p];
+px[p]=total/width;}
+for(;i<n;i++){total-=kept[i&7];px[j*line+i*step]=total/width;}}};
+// ---- Distance field
+/** Where a row at height y meets an outline: for each place the least x of its part, x0 and two terms whose sum is how
+    far it is from a point, and which way the outline goes there. */
+const crossings=function(y,v){
+const frac=R(y%1),hits=[];
+if(frac<R(0.01))y=R(y+R(0.01));else if(frac>R(0.99))y=R(y-R(0.01));
+const line=function(x0,y0,x1,y1){
+if(y>Math.min(y0,y1)&&y<Math.max(y0,y1))hits.push(Math.min(x0,x1),R(R(R(R(y-y0)/R(y1-y0))*(x1-x0))+x0),0,0,1,y0<y1?1:-1);};
+for(let i=0;i<v.length;i+=7){
+if(v[i]===2)line(v[i-6],v[i-5],v[i+1],v[i+2]);
+else if(v[i]===3){
+const x0=v[i-6],y0=v[i-5],x1=v[i+3],y1=v[i+4],x2=v[i+1],y2=v[i+2];
+if(!(y>Math.min(y0,y1,y2)&&y<Math.max(y0,y1,y2)))continue;
+if(x0===x1&&y0===y1||x1===x2&&y1===y2){line(x0,y0,x2,y2);continue;}
+const a=y0-2*y1+y2,b=y1-y0,c=R(y0-y);
+let s0=0,s1=0,n=0;
+if(a!==0){
+const disc=R(R(b*b)-R(a*c));
+if(disc>0){
+const k=R(-1/a),e=sqrtf(disc);
+s0=R(R(b+e)*k);
+s1=R(R(b-e)*k);
+if(s0>=0&&s0<=1)n=1;
+if(e>0&&s1>=0&&s1<=1){if(n===0)s0=s1;n++;}}
+}else{s0=R(c/R(-2*b));if(s0>=0&&s0<=1)n=1;}
+for(let k=0;k<n;k++){
+const s=k===0?s0:s1;
+hits.push(Math.min(x0,x1,x2),x0,R(R(s*R(2-R(2*s)))*(x1-x0)),R(R(s*s)*(x2-x0)),0,R(R(a*s)+b)<0?-1:1);}}}
+return hits;};
+const inside=function(x,hits){
+let winding=0;
+for(let i=0;i<hits.length;i+=6)
+if(x>hits[i]&&(hits[i+4]===1?hits[i+1]<x:R(R(R(hits[i+1]-x)+hits[i+2])+hits[i+3])<0))winding+=hits[i+5];
+return winding!==0;};
+const cuberoot=function(x){return x<0?-R(Math.pow(-x,R(1/3))):R(Math.pow(x,R(1/3)));};
+const roots=new Float32Array(3);
+const solveCubic=function(a,b,c){
+const s=R(-a/3),p=R(b-R(R(a*a)/3)),q=R(R(R(a*R(R(R(2*a)*a)-R(9*b)))/27)+c),p3=R(R(p*p)*p),d=R(R(q*q)+R(R(4*p3)/27));
+if(d>=0){
+const z=sqrtf(d);
+roots[0]=R(R(s+cuberoot(R(R(-q+z)/2)))+cuberoot(R(R(-q-z)/2)));
+return 1;}
+const u=sqrtf(R(-p/3)),v=R(R(Math.acos(-Math.sqrt(R(-27/p3))*q/2))/3),m=R(Math.cos(v)),n=R(R(Math.cos(v-3.141592/2))*R(1.732050808));
+roots[0]=R(s+R(R(u*2)*m));
+roots[1]=R(s-R(u*R(m+n)));
+roots[2]=R(s-R(u*R(m-n)));
+return 3;};
+/** {w, h, x, y, data} or null where there is nothing to draw. */
+const sdf=function(f,scale,g,padding,edge,distScale){
+if(scale===0)return null;
+const b=bitmapBox(f,g,scale,scale,0,0);
+if(b[0]===b[2]||b[1]===b[3])return null;
+const ix=b[0]-padding,iy=b[1]-padding,w=b[2]+padding-ix,h=b[3]+padding-iy,v=shape(f,g),data=new Uint8Array(w*h);
+const eps=R(1/1024),eps2=R(eps*eps),sy=-scale,X=function(i){return R(v[i]*scale);},Y=function(i){return R(v[i]*sy);};
+// Lines and curves, 18 numbers each: the box around it, its kind (2 a line, 3 a curve, 0 a point), its start x0 y0 and
+// what does not depend on the pixel.
+const P=[];
+for(let i=0,j=v.length-7;i<v.length;j=i,i+=7){
+if(v[i]!==2&&v[i]!==3)continue;
+const x0=X(i+1),y0=Y(i+2);
+if(v[i]===2){
+const x1=X(j+1),y1=Y(j+2),dx=R(x1-x0),dy=R(y1-y0),dist=sqrtf(R(R(dx*dx)+R(dy*dy)));
+if(dist>=eps)P.push(Math.min(x0,x1),Math.min(y0,y1),Math.max(x0,x1),Math.max(y0,y1),2,x0,y0,dx,dy,R(1/dist),R(R(dx*dx)+R(dy*dy)),0,0,0,0,0,0,0);
+}else{
+const x2=X(j+1),y2=Y(j+2),x1=X(i+3),y1=Y(i+4),ax=R(x1-x0),ay=R(y1-y0),bx=R(R(x0-R(2*x1))+x2),by=R(R(y0-R(2*y1))+y2),len2=R(R(bx*bx)+R(by*by));
+P.push(Math.min(x0,x1,x2),Math.min(y0,y1,y2),Math.max(x0,x1,x2),Math.max(y0,y1,y2),3,x0,y0,x1,y1,x2,y2,ax,ay,bx,by,
+len2>=eps2?R(1/len2):0,R(3*R(R(ax*bx)+R(ay*by))),R(2*R(R(ax*ax)+R(ay*ay))));}}
+// The library passes over cubics, so the end of one is no place near which the distance is small.
+const parts=Float64Array.from(P),above=new Float64Array(w).fill(Infinity),whole=f.cff===null;
+for(let y=0;y<h;y++){
+const py=R(y+iy+0.5),hits=crossings(R(py/sy),v);
+for(let x=0;x<w;x++){
+const px=R(x+ix+0.5);
+// One pixel on, the outline is at most one pixel farther: what lies beyond that cannot be nearest.
+let min=999999,far=whole?Math.min(above[x],x>0?above[x-1]:Infinity)+1.01:Infinity;
+far*=far;
+for(let i=0;i<parts.length;i+=18){
+const ex=px<parts[i]?parts[i]-px:px>parts[i+2]?px-parts[i+2]:0,ey=py<parts[i+1]?parts[i+1]-py:py>parts[i+3]?py-parts[i+3]:0;
+if(ex*ex+ey*ey>far)continue;
+const x0=parts[i+5],y0=parts[i+6],mx=R(x0-px),my=R(y0-py);
+if(parts[i+4]===2){
+const dx=parts[i+7],dy=parts[i+8],d2=R(R(mx*mx)+R(my*my));
+if(d2<R(min*min))min=sqrtf(d2);
+const dist=R(Math.abs(R(R(dx*my)-R(dy*mx)))*parts[i+9]);
+if(dist<min){
+const t=R(-R(R(mx*dx)+R(my*dy))/parts[i+10]);
+if(t>=0&&t<=1)min=dist;}
+far=Math.min(far,(min+0.01)*(min+0.01));
+continue;}
+if(!(px>R(parts[i]-min)&&px<R(parts[i+2]+min)&&py>R(parts[i+1]-min)&&py<R(parts[i+3]+min)))continue;
+const x1=parts[i+7],y1=parts[i+8],x2=parts[i+9],y2=parts[i+10],ax=parts[i+11],ay=parts[i+12],bx=parts[i+13],by=parts[i+14],inv=parts[i+15];
+const c1=R(parts[i+17]+R(R(mx*bx)+R(my*by))),c0=R(R(mx*ax)+R(my*ay));
+let num=0;
+if(inv===0){
+const a=parts[i+16];
+if(Math.abs(a)<eps2){if(Math.abs(c1)>=eps2)roots[num++]=R(-c0/c1);}
+else{
+const disc=R(R(c1*c1)-R(R(4*a)*c0));
+if(disc>=0){
+const root=sqrtf(disc);
+roots[0]=R(R(-c1-root)/R(2*a));
+roots[1]=R(R(-c1+root)/R(2*a));
+num=2;}}
+}else num=solveCubic(R(parts[i+16]*inv),R(c1*inv),R(c0*inv));
+let d2=R(R(mx*mx)+R(my*my));
+if(d2<R(min*min))min=sqrtf(d2);
+for(let k=0;k<num;k++){
+const t=roots[k];
+if(!(t>=0&&t<=1))continue;
+const it=R(1-t),p=R(it*it),q=R(R(2*t)*it),r=R(t*t);
+const dx=R(R(R(R(p*x0)+R(q*x1))+R(r*x2))-px),dy=R(R(R(R(p*y0)+R(q*y1))+R(r*y2))-py);
+d2=R(R(dx*dx)+R(dy*dy));
+if(d2<R(min*min))min=sqrtf(d2);}
+far=Math.min(far,(min+0.01)*(min+0.01));}
+above[x]=min;
+const val=R(edge+R(distScale*(inside(R(px/scale),hits)?min:-min)));
+data[y*w+x]=val<0?0:val>255?255:val;}}
+return{w,h,x:ix,y:iy,data};};
+// ---- stb_rect_pack 1.01: a skyline of nodes, the last one a sentinel.
+const packer=function(w,h,nodes){
+return{w,h,nodes,free:nodes,align:Math.trunc((w+nodes-1)/nodes),bestFit:false,head:{x:0,y:0,next:{x:w,y:1<<30,next:null}}};};
+const place=function(c,width,height){
+const w=width+c.align-1-(width+c.align-1)%c.align;
+if(w>c.w||height>c.h)return null;
+/** How high a box from x on would lie, and what it wastes below it. */
+const level=function(node,x){
+let y=0,waste=0,seen=0;
+for(let n=node;n.x<x+w;n=n.next){
+if(n.y>y){
+waste+=seen*(n.y-y);
+y=n.y;
+seen+=n.next.x-Math.max(n.x,x);
+}else{
+const under=Math.min(n.next.x-n.x,w-seen);
+waste+=under*(y-n.y);
+seen+=under;}}
+return[y,waste];};
+let bestY=1<<30,bestWaste=1<<30,bestX=0,found=false,prev=null,before=null;
+for(let n=c.head;n.x+w<=c.w;prev=n,n=n.next){
+const[y,waste]=level(n,n.x);
+if(c.bestFit?y+height<=c.h&&(y<bestY||y===bestY&&waste<bestWaste):y<bestY){
+found=true;
+bestY=y;
+bestWaste=c.bestFit?waste:bestWaste;
+bestX=n.x;
+before=prev;}}
+if(c.bestFit){
+let tail=c.head,n=c.head;
+prev=null;
+while(tail.x<w)tail=tail.next;
+for(;tail!==null;tail=tail.next){
+const x=tail.x-w;
+while(n.next.x<=x){prev=n;n=n.next;}
+const[y,waste]=level(n,x);
+if(y+height<=c.h&&y<=bestY&&(y<bestY||waste<bestWaste||waste===bestWaste&&x<bestX)){
+found=true;
+bestX=x;
+bestY=y;
+bestWaste=waste;
+before=prev;}}}
+if(!found||bestY+height>c.h||c.free===0)return null;
+const node={x:bestX,y:bestY+height,next:null};
+c.free--;
+let cur=before===null?c.head:before.next;
+if(cur.x<bestX){const next=cur.next;cur.next=node;cur=next;}
+else if(before===null)c.head=node;
+else before.next=node;
+for(;cur.next!==null&&cur.next.x<=bestX+width;cur=cur.next)c.free++;
+node.next=cur;
+if(cur.x<bestX+width)cur.x=bestX+width;
+return[bestX,bestY];};
+/** Places boxes of six ints (id, w, h, x, y, packed); 1 if all fit. */
+const packRects=function(c,v){
+const order=[];
+for(let i=0;i<v.length;i+=6)order.push(i);
+order.sort(function(a,b){return v[b+2]-v[a+2]||v[b+1]-v[a+1];});
+let all=1;
+for(const i of order){
+const at=v[i+1]===0||v[i+2]===0?[0,0]:place(c,v[i+1],v[i+2]);
+v[i+3]=at===null?0x7fffffff:at[0];
+v[i+4]=at===null?0x7fffffff:at[1];
+v[i+5]=at===null?0:1;
+if(at===null)all=0;}
+return all;};
+return{R,prefilter,packer,packRects,isBroken,u16,i16,u32,findTable,fontCount,fontOffset,init,glyphOf,shape,box,isEmpty,metrics,kernCount,kernPair,kern,bitmapBox,rasterize,sdf};})();
 /*engine-mode-v1*/
 // Engine mode. In the engine scripts/mod_engine prepares, every class, method and field of the game has a place
 // in a table, and JavaScript can call it. Mods then run on the game's own classes instead of the bridge's
