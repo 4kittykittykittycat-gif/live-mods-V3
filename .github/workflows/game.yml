@@ -233,6 +233,11 @@ jobs:
             target_teavm_263/build/mod-engine
             target_teavm_263/build/classes
             target_teavm_263/build/viaversion-assets
+      - name: What belongs to the links comes from their commit
+        if: needs.plan.outputs.links != github.sha
+        run: |
+          git fetch -q --depth 1 origin ${{ needs.plan.outputs.links }}
+          git checkout -q ${{ needs.plan.outputs.links }} -- patches scripts/mod_engine/engine.txt
       - name: Cache of tools and staging results
         uses: actions/cache@v4
         with:
