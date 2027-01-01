@@ -40,3 +40,25 @@ test("submitted tasks that wait do so in their thread, one after the other with 
     assert.equal(rt.invokeStatic("Submits", "answer", "()Ljava/lang/String;", []), "after b");
     assert.equal(rt.hasBackgroundWork(), false);
 });
+
+/* javac --release 21 -g:none
+import java.util.concurrent.*;
+public class OwnWork {
+    interface Step { String go(int n) throws Exception; }
+    static String log = ""; static final CompletableFuture<String> LATE = new CompletableFuture<>();
+    static Step step(String name) { return n -> name + n + LATE.get(); }
+    static void start() { Step s = step("step "); new Thread(() -> { try { log += s.go(1) + s.go(2); } catch (Exception e) { log += e; } }).start(); }
+    static void done() { LATE.complete("!"); }
+}
+*/
+for (const c of ["yv66vgAAAEEADwcAAgEADE93bldvcmskU3RlcAcABAEAEGphdmEvbGFuZy9PYmplY3QBAAJnbwEAFShJKUxqYXZhL2xhbmcvU3RyaW5nOwEACkV4Y2VwdGlvbnMHAAkBABNqYXZhL2xhbmcvRXhjZXB0aW9uAQAITmVzdEhvc3QHAAwBAAdPd25Xb3JrAQAMSW5uZXJDbGFzc2VzAQAEU3RlcAYAAAEAAwAAAAAAAQQBAAUABgABAAcAAAAEAAEACAACAAoAAAACAAsADQAAAAoAAQABAAsADgYI",
+    "yv66vgAAAEEAeQoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClWEgAAAAgMAAkACgEAAmdvAQAiKExqYXZhL2xhbmcvU3RyaW5nOylMT3duV29yayRTdGVwOwgADAEABXN0ZXAgCgAOAA8HABAMABEACgEAB093bldvcmsBAARzdGVwBwATAQAQamF2YS9sYW5nL1RocmVhZBIAAQAVDAAWABcBAANydW4BACQoTE93bldvcmskU3RlcDspTGphdmEvbGFuZy9SdW5uYWJsZTsKABIAGQwABQAaAQAXKExqYXZhL2xhbmcvUnVubmFibGU7KVYKABIAHAwAHQAGAQAFc3RhcnQJAA4AHwwAIAAhAQAETEFURQEAKExqYXZhL3V0aWwvY29uY3VycmVudC9Db21wbGV0YWJsZUZ1dHVyZTsIACMBAAEhCgAlACYHACcMACgAKQEAJmphdmEvdXRpbC9jb25jdXJyZW50L0NvbXBsZXRhYmxlRnV0dXJlAQAIY29tcGxldGUBABUoTGphdmEvbGFuZy9PYmplY3Q7KVoJAA4AKwwALAAtAQADbG9nAQASTGphdmEvbGFuZy9TdHJpbmc7CwAvADAHADEMAAkAMgEADE93bldvcmskU3RlcAEAFShJKUxqYXZhL2xhbmcvU3RyaW5nOxIAAgA0DAA1ADYBABdtYWtlQ29uY2F0V2l0aENvbnN0YW50cwEASihMamF2YS9sYW5nL1N0cmluZztMamF2YS9sYW5nL1N0cmluZztMamF2YS9sYW5nL1N0cmluZzspTGphdmEvbGFuZy9TdHJpbmc7BwA4AQATamF2YS9sYW5nL0V4Y2VwdGlvbgoAOgA7BwA8DAA9AD4BABBqYXZhL2xhbmcvU3RyaW5nAQAHdmFsdWVPZgEAJihMamF2YS9sYW5nL09iamVjdDspTGphdmEvbGFuZy9TdHJpbmc7EgADAEAMADUAQQEAOChMamF2YS9sYW5nL1N0cmluZztMamF2YS9sYW5nL1N0cmluZzspTGphdmEvbGFuZy9TdHJpbmc7CgAlAEMMAEQARQEAA2dldAEAFCgpTGphdmEvbGFuZy9PYmplY3Q7EgACAEcMADUASAEAOShMamF2YS9sYW5nL1N0cmluZztJTGphdmEvbGFuZy9TdHJpbmc7KUxqYXZhL2xhbmcvU3RyaW5nOwgASgEAAAoAJQADAQAJU2lnbmF0dXJlAQA8TGphdmEvdXRpbC9jb25jdXJyZW50L0NvbXBsZXRhYmxlRnV0dXJlPExqYXZhL2xhbmcvU3RyaW5nOz47AQAEQ29kZQEABGRvbmUBAA5sYW1iZGEkc3RhcnQkMAEAEShMT3duV29yayRTdGVwOylWAQANU3RhY2tNYXBUYWJsZQEADWxhbWJkYSRzdGVwJDABACcoTGphdmEvbGFuZy9TdHJpbmc7SSlMamF2YS9sYW5nL1N0cmluZzsBAApFeGNlcHRpb25zAQAIPGNsaW5pdD4BAAtOZXN0TWVtYmVycwEAEEJvb3RzdHJhcE1ldGhvZHMQADIPBgBbCgAOAFwMAFMAVBAABg8GAF8KAA4AYAwAUABRCABiAQADAQEBCABkAQACAQEPBgBmCgBnAGgHAGkMAGoAawEAImphdmEvbGFuZy9pbnZva2UvTGFtYmRhTWV0YWZhY3RvcnkBAAttZXRhZmFjdG9yeQEAzChMamF2YS9sYW5nL2ludm9rZS9NZXRob2RIYW5kbGVzJExvb2t1cDtMamF2YS9sYW5nL1N0cmluZztMamF2YS9sYW5nL2ludm9rZS9NZXRob2RUeXBlO0xqYXZhL2xhbmcvaW52b2tlL01ldGhvZFR5cGU7TGphdmEvbGFuZy9pbnZva2UvTWV0aG9kSGFuZGxlO0xqYXZhL2xhbmcvaW52b2tlL01ldGhvZFR5cGU7KUxqYXZhL2xhbmcvaW52b2tlL0NhbGxTaXRlOw8GAG0KAG4AbwcAcAwANQBxAQAkamF2YS9sYW5nL2ludm9rZS9TdHJpbmdDb25jYXRGYWN0b3J5AQCYKExqYXZhL2xhbmcvaW52b2tlL01ldGhvZEhhbmRsZXMkTG9va3VwO0xqYXZhL2xhbmcvU3RyaW5nO0xqYXZhL2xhbmcvaW52b2tlL01ldGhvZFR5cGU7TGphdmEvbGFuZy9TdHJpbmc7W0xqYXZhL2xhbmcvT2JqZWN0OylMamF2YS9sYW5nL2ludm9rZS9DYWxsU2l0ZTsBAAxJbm5lckNsYXNzZXMBAARTdGVwBwB1AQAlamF2YS9sYW5nL2ludm9rZS9NZXRob2RIYW5kbGVzJExvb2t1cAcAdwEAHmphdmEvbGFuZy9pbnZva2UvTWV0aG9kSGFuZGxlcwEABkxvb2t1cAAhAA4AAgAAAAIACAAsAC0AAAAYACAAIQABAEwAAAACAE0ABwABAAUABgABAE4AAAARAAEAAQAAAAUqtwABsQAAAAAACAARAAoAAQBOAAAAEwABAAEAAAAHKroABwAAsAAAAAAACAAdAAYAAQBOAAAAIwADAAEAAAAXEgu4AA1LuwASWSq6ABQAALcAGLYAG7EAAAAAAAgATwAGAAEATgAAABYAAgAAAAAACrIAHhIitgAkV7EAAAAAEAoAUABRAAEATgAAAE4ABAACAAAALbIAKioEuQAuAgAqBbkALgIAugAzAACzACqnABNMsgAqK7gAOboAPwAAswAqsQABAAAAGQAcADcAAQBSAAAABwACXAcANw8QCgBTAFQAAgBOAAAAHQADAAIAAAARKhuyAB62AELAADq6AEYAALAAAAAAAFUAAAAEAAEANwAIAFYABgABAE4AAAAcAAIAAAAAABASSbMAKrsAJVm3AEuzAB6xAAAAAAADAFcAAAAEAAEALwBYAAAAIgAEAGUAAwBZAFoAWQBlAAMAXQBeAF0AbAABAGEAbAABAGMAcgAAABIAAgAvAA4AcwYIAHQAdgB4ABk="])
+    rt.defineClass(ctx.EaglerJvmTranslator.parseClass(new ctx.Uint8Array(Buffer.from(c, "base64"))));
+
+test("a thread can wait in a lambda behind an interface of the mod's own", () => {
+    const own = name => rt.invokeStatic("OwnWork", name, "()V", []), said = () => rt.getStatic("OwnWork", "log", "Ljava/lang/String;");
+    own("start"); turns(5);
+    assert.equal(said(), "");
+    own("done"); turns(5);
+    assert.equal(said(), "step 1!step 2!");
+});

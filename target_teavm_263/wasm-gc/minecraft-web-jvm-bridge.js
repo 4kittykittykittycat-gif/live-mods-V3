@@ -7962,7 +7962,7 @@ function installOpus(ctx){
 }
 // SQLite for mods. sqlite-jdbc ships the library as native code; this is the same database for its JNI calls: the SQL that
 // mods use, on tables held in memory, read from and written to files in SQLite's own format. No views, triggers, virtual
-// tables, tables without a rowid, or foreign key checks: those statements fail as errors, they are not skipped.
+// tables, or foreign key checks: those statements fail as errors, they are not skipped.
 const SqliteDb = (() => {
 	const ERROR = 1, BUSY = 5, READONLY = 8, CORRUPT = 11, CANTOPEN = 14, CONSTRAINT = 19, CHECK = 275, NOTNULL = 1299, PRIMARYKEY = 1555, UNIQUE = 2067, ROWID = 2579, MISMATCH = 20, NOTADB = 26;
 	class SqlError extends Error { constructor(message, code = ERROR) { super(message); this.code = code; } }
@@ -8201,17 +8201,18 @@ const SqliteDb = (() => {
 		onConflict() { if (this.take("ON", "CONFLICT")) this.i++; }
 		references() { this.name(); if (this.is("(")) this.names1(); while (this.tok && !this.is(",") && !this.is(")") && !this.is("NOT", "NULL") && !this.is("UNIQUE") && !this.is("DEFAULT")) this.i++; }
 		columns() {
-			this.need("("); const cols = [], pk = [], uniques = [], checks = []; let auto = false, colEnd = 0;
+			this.need("("); const cols = [], pk = [], uniques = [], checks = []; let auto = false, colEnd = 0, down = false;
 			do {
 				if (this.take("CONSTRAINT")) this.name();
-				if (this.take("PRIMARY", "KEY")) { this.need("("); pk.push(...this.list(() => { const n = this.name(); if (!this.take("DESC")) this.take("ASC"); if (this.take("AUTOINCREMENT")) auto = true; return n; })); this.need(")"); this.onConflict(); uniques.push(pk); }
+				if (this.take("PRIMARY", "KEY")) { this.need("("); pk.push(...this.list(() => { const n = this.name(); if (this.take("DESC")) down = true; else this.take("ASC"); if (this.take("AUTOINCREMENT")) auto = true; return n; })); this.need(")"); this.onConflict(); uniques.push(pk); }
 				else if (this.take("UNIQUE")) { uniques.push(this.names1()); this.onConflict(); }
 				else if (this.take("CHECK")) { this.need("("); checks.push(this.expr()); this.need(")"); }
 				else if (this.take("FOREIGN", "KEY")) { this.names1(); this.need("REFERENCES"); this.references(); }
 				else { const c = this.column(); cols.push(c); colEnd = this.toks[this.i - 1].end; if (c.pk) { if (pk.length) fail(`table has more than one primary key`); pk.push(c.name); uniques.push(pk); } if (c.unique) uniques.push([c.name]); if (c.auto) auto = true; checks.push(...c.checks); }
 			} while (this.take(","));
-			this.need(")"); if (this.take("WITHOUT")) fail("tables WITHOUT ROWID are not available"); if (this.take("STRICT")) fail("STRICT tables are not available");
-			return {cols, pk, uniques, checks, auto, colEnd};
+			this.need(")"); let bare = false; if (this.take("WITHOUT")) { bare = true; if (this.name().toUpperCase() !== "ROWID") this.bad(); this.take(","); } if (this.take("STRICT")) fail("STRICT tables are not available");
+			if (bare && (down || cols.some(c => c.pk && c.desc))) fail("a descending key of a table WITHOUT ROWID is not available");
+			return {cols, pk, uniques, checks, auto, colEnd, bare};
 		}
 	}
 
@@ -8401,7 +8402,7 @@ const SqliteDb = (() => {
 			let src;
 			if (f.sel) { const q = query(f.sel, conn, outer); src = {name: f.as || "", cols: q.cols.map(x => ({...x, aff: x.aff})), read: env => q.run(env.outer || {...env, row: []})}; src.size = q.cols.length; }
 			else { const t = conn.db.table(f.table) || fail(`no such table: ${f.table}`); src = {t, name: f.as || f.table, cols: t.cols.map(x => ({name: x.name, aff: x.aff, table: t.name, type: x.type})), size: t.cols.length + 1}; }
-			src.at = width; if (src.t) src.rowid = width + src.size - 1; width += src.size; src.join = f.join; src.on = f.on; src.using = f.using; sources.push(src);
+			src.at = width; if (src.t && !src.t.bare) src.rowid = width + src.size - 1; width += src.size; src.join = f.join; src.on = f.on; src.using = f.using; sources.push(src);
 		}
 		const names = new Map(); for (const x of c.cols) if (x.as) names.set(x.as.toLowerCase(), x.e);
 		const withAlias = {...scope, alias: n => names.get(n)};
@@ -8450,19 +8451,28 @@ const SqliteDb = (() => {
 		constructor(db, def, sql) {
 			this.db = db; this.name = def.table; this.sql = sql; this.temp = def.temp; this.rows = new Map(); this.last = 0n; this.sorted = true; this.auto = def.auto; this.seq = 0n; this.keys = []; this.pk = def.pk.map(n => n.toLowerCase());
 			this.cols = def.cols.map(c => ({...c, aff: affinityOf(c.type)}));
+			// WITHOUT ROWID: kept in the order of its key, which has to be complete. The number rows have here is not for the SQL.
+			this.bare = !!def.bare; if (this.bare && !def.pk.length) fail(`PRIMARY KEY missing on table ${this.name}`); if (this.bare && this.auto) fail("AUTOINCREMENT not allowed on WITHOUT ROWID tables");
 			const seen = new Set(); for (const c of this.cols) { const n = c.name.toLowerCase(); if (seen.has(n)) fail(`duplicate column name: ${c.name}`); seen.add(n); }
-			const p = def.pk.length === 1 ? this.cols[this.colAt(def.pk[0])] : null; this.alias = p && p.type.toUpperCase() === "INTEGER" && !p.desc ? this.cols.indexOf(p) : -1; if (this.auto && this.alias < 0) fail("AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY");
+			const p = def.pk.length === 1 ? this.cols[this.colAt(def.pk[0])] : null; this.alias = p && !this.bare && p.type.toUpperCase() === "INTEGER" && !p.desc ? this.cols.indexOf(p) : -1; if (this.auto && this.alias < 0) fail("AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY");
 			let n = 0; const made = new Set();
 			for (const u of def.uniques) { const cols = u.map(x => { const i = this.colAt(x); if (i < 0) fail(`table ${this.name} has no column named ${x}`); return i; }); if (u === def.pk && this.alias >= 0 || made.has(cols.join())) continue; made.add(cols.join()); this.keys.push({name: `sqlite_autoindex_${this.name}_${++n}`, unique: true, cols, map: new Map(), sql: null, where: null, desc: cols.map(() => false)}); }
+			if (this.bare) for (const i of this.order.slice(0, this.keyed)) this.cols[i].notNull = true;
 			this.checks = def.checks; this.compileRow();
 		}
 		colAt(n) { n = n.toLowerCase(); return this.cols.findIndex(c => c.name.toLowerCase() === n); }
-		get scope() { return {sources: [{name: this.name, cols: this.cols, at: 0, rowid: this.cols.length}], outer: null, conn: this.db.any}; }
+		/** The columns as a file has them in a table WITHOUT ROWID: those of the key first. */
+		get order() { const k = [...new Set(this.pk.map(n => this.colAt(n)))]; return [...k, ...this.cols.keys().filter(i => !k.includes(i))]; }
+		get keyed() { return new Set(this.pk).size; }
+		get rowid() { return this.bare ? undefined : this.cols.length; }
+		get scope() { return {sources: [{name: this.name, cols: this.cols, at: 0, rowid: this.rowid}], outer: null, conn: this.db.any}; }
 		compileRow() { this.tests = this.checks.map(e => compile(e, this.scope)); for (const k of this.keys) { k.test = k.where && compile(k.where, this.scope); if (k.exprs) k.fs = k.exprs.map(e => compile(e, this.scope)); } }
-		scan() { if (!this.sorted) { this.rows = new Map([...this.rows].sort((a, b) => a[0] < b[0] ? -1 : 1)); this.sorted = true; } return [...this.rows.values()]; }
+		scan() {
+			if (!this.sorted && this.bare) { const o = this.order.slice(0, this.keyed); this.rows = new Map([...this.rows].sort(([, a], [, b]) => { for (const i of o) { const d = compare(a[i], b[i]); if (d) return d; } return 0; })); this.sorted = true; }
+			if (!this.sorted) { this.rows = new Map([...this.rows].sort((a, b) => a[0] < b[0] ? -1 : 1)); this.sorted = true; } return [...this.rows.values()]; }
 		part(k, row) { const env = {row, params: []}; return k.cols ? k.cols.map(i => row[i]) : k.fs.map(f => f(env)); }
 		keyFor(k, row) { return k.test && !truth(k.test({row, params: []})) ? null : keyOf(this.part(k, row)); }
-		put(row) { const id = row[this.cols.length]; if (this.rows.size && id < this.last) this.sorted = false; if (id > this.last || !this.rows.size) this.last = id; if (id > this.seq) this.seq = id; this.rows.set(id, row); for (const k of this.keys) if (k.unique) { const s = this.keyFor(k, row); if (s !== null) k.map.set(s, id); } }
+		put(row) { const id = row[this.cols.length]; if (this.rows.size && (this.bare || id < this.last)) this.sorted = false; if (id > this.last || !this.rows.size) this.last = id; if (id > this.seq) this.seq = id; this.rows.set(id, row); for (const k of this.keys) if (k.unique) { const s = this.keyFor(k, row); if (s !== null) k.map.set(s, id); } }
 		cut(row) { const id = row[this.cols.length]; this.rows.delete(id); for (const k of this.keys) if (k.unique) { const s = this.keyFor(k, row); if (s !== null && k.map.get(s) === id) k.map.delete(s); } if (id === this.last) { this.last = 0n; for (const r of this.rows.keys()) if (r > this.last) this.last = r; } }
 		insert(row) { this.put(row); this.db.undo.push(() => this.cut(row)); }
 		remove(row) { this.cut(row); this.db.undo.push(() => this.put(row)); }
@@ -8472,6 +8482,8 @@ const SqliteDb = (() => {
 			for (const k of this.keys) if (k.unique) { const s = this.keyFor(k, row), at = s === null ? undefined : k.map.get(s), x = at === undefined ? null : this.rows.get(at); if (x && x !== self) out.push([k.cols ? k.cols.map(i => `${this.name}.${this.cols[i].name}`).join(", ") : `index '${k.name}'`, x, k]); }
 			return out;
 		}
+		/** Whether an index is the table itself, as the key of one WITHOUT ROWID is. */
+		isKey(k) { return this.bare && !k.sql && k.cols.join() === this.pk.map(n => this.colAt(n)).join(); }
 		codeOf(k) { return k ? k.cols && !k.sql && k.cols.map(i => this.cols[i].name.toLowerCase()).join() === this.pk.join() ? PRIMARYKEY : UNIQUE : this.alias >= 0 ? PRIMARYKEY : ROWID; }
 		check(row) {
 			for (let i = 0; i < this.cols.length; i++) if (row[i] === null && this.cols[i].notNull) fail(`NOT NULL constraint failed: ${this.name}.${this.cols[i].name}`, NOTNULL);
@@ -8563,9 +8575,11 @@ const SqliteDb = (() => {
 		const seqs = [...db.tables.values()].filter(t => t.auto);
 		for (const t of db.tables.values()) {
 			if (t.temp) continue; const rows = t.scan(), c = t.cols.length;
-			master.push(["table", t.name, t.name, BigInt(w.tree(rows.map(r => { const v = r.slice(0, c); if (t.alias >= 0) v[t.alias] = null; return [record(v), r[c]]; }), false, false)), t.sql]);
+			master.push(["table", t.name, t.name, BigInt(t.bare ? w.tree(rows.map(r => [record(t.order.map(i => r[i])), 0n]), true, false) : w.tree(rows.map(r => { const v = r.slice(0, c); if (t.alias >= 0) v[t.alias] = null; return [record(v), r[c]]; }), false, false)), t.sql]);
 			for (const k of t.keys) {
-				const list = []; for (const r of rows) if (!k.test || truth(k.test({row: r, params: []}))) list.push([...t.part(k, r), r[c]]);
+				if (t.isKey(k)) continue;
+				const list = [], tail = t.bare ? t.order.slice(0, t.keyed).filter(i => !k.cols || !k.cols.includes(i)) : [c];
+				for (const r of rows) if (!k.test || truth(k.test({row: r, params: []}))) list.push([...t.part(k, r), ...tail.map(i => r[i])]);
 				list.sort((a, b) => { for (let i = 0; i < a.length; i++) { const d = compare(a[i], b[i]); if (d) return k.desc[i] ? -d : d; } return 0; });
 				master.push(["index", k.name, t.name, BigInt(w.tree(list.map(v => [record(v), 0n]), true, false)), k.sql]);
 			}
@@ -8578,24 +8592,25 @@ const SqliteDb = (() => {
 	const load = (db, d) => {
 		if (!d.length) return; if (d.length < 100 || text.decode(d.subarray(0, 15)) !== "SQLite format 3") fail("file is not a database", NOTADB);
 		const dv = new DataView(d.buffer, d.byteOffset, d.byteLength), size = dv.getUint16(16) === 1 ? 65536 : dv.getUint16(16), use = size - d[20]; if (dv.getUint32(56) > 1) fail("UTF-16 databases are not available"); db.version = dv.getUint32(24); db.schema = dv.getUint32(40); db.user = dv.getInt32(60); db.app = dv.getInt32(68);
-		const walk = (no, f, depth = 0) => {
+		const walk = (no, f, depth = 0, index = false) => {
 			const o = (no - 1) * size, h = o + (no === 1 ? 100 : 0), type = d[h]; if (no < 1 || o + size > d.length || depth > 20) fail("database disk image is malformed", CORRUPT);
-			const n = dv.getUint16(h + 3), leaf = type === 13; if (!leaf && type !== 5) fail("database disk image is malformed", CORRUPT);
+			const n = dv.getUint16(h + 3), leaf = type === (index ? 10 : 13), most = index ? ((use - 12) * 64 / 255 | 0) - 23 : use - 35; if (!leaf && type !== (index ? 2 : 5)) fail("database disk image is malformed", CORRUPT);
 			for (let i = 0; i < n; i++) {
-				let p = o + dv.getUint16(h + (leaf ? 8 : 12) + 2 * i); if (!leaf) { walk(dv.getUint32(p), f, depth + 1); continue; }
-				let len, id; [len, p] = readVar(d, p); [id, p] = readVar(d, p); len = Number(len); let keep = len; const min = ((use - 12) * 32 / 255 | 0) - 23;
-				if (len > use - 35) { const k = min + (len - min) % (use - 4); keep = k <= use - 35 ? k : min; }
+				let p = o + dv.getUint16(h + (leaf ? 8 : 12) + 2 * i); if (!leaf) { walk(dv.getUint32(p), f, depth + 1, index); if (!index) continue; p += 4; }
+				let len, id = 0; [len, p] = readVar(d, p); if (!index) [id, p] = readVar(d, p); len = Number(len); let keep = len; const min = ((use - 12) * 32 / 255 | 0) - 23;
+				if (len > most) { const k = min + (len - min) % (use - 4); keep = k <= most ? k : min; }
 				let body = d.subarray(p, p + keep); if (keep < len) { const all = new Uint8Array(len); all.set(body); let at = keep, next = dv.getUint32(p + keep); while (at < len) { const q = (next - 1) * size; if (next < 1 || q + size > d.length) fail("database disk image is malformed", CORRUPT); const m = Math.min(use - 4, len - at); all.set(d.subarray(q + 4, q + 4 + m), at); at += m; next = dv.getUint32(q); } body = all; }
 				f(BigInt(id), unrecord(body));
 			}
-			if (!leaf) walk(dv.getUint32(h + 8), f, depth + 1);
+			if (!leaf) walk(dv.getUint32(h + 8), f, depth + 1, index);
 		};
 		const master = []; walk(1, (_, r) => master.push(r)); let seq = null;
 		for (const [type, name, , root, sql] of master) if (type === "table") {
 			if (name === "sqlite_sequence") { seq = Number(root); continue; } if (name.startsWith("sqlite_")) continue;
 			const def = new Parser(sql).next(), t = new Table(db, {...def, table: name}, sql), c = t.cols.length; db.tables.set(name.toLowerCase(), t);
 			const fill = t.cols.map(x => x.dflt ? affine(compile(x.dflt, {sources: [], conn: db.any})({params: [], row: []}), x.aff) : null);
-			walk(Number(root), (id, r) => { const row = new Array(c + 1); for (let i = 0; i < c; i++) { const v = i < r.length ? r[i] : fill[i]; row[i] = i === t.alias ? id : t.cols[i].aff === "R" && typeof v === "bigint" ? Number(v) : v; } row[c] = id; t.put(row); });
+			const at = t.order.map((_, i) => t.bare ? t.order.indexOf(i) : i); let no = 0n;
+			walk(Number(root), (id, r) => { const row = new Array(c + 1); if (t.bare) id = ++no; for (let i = 0; i < c; i++) { const v = at[i] < r.length ? r[at[i]] : fill[i]; row[i] = i === t.alias ? id : t.cols[i].aff === "R" && typeof v === "bigint" ? Number(v) : v; } row[c] = id; t.put(row); }, 0, t.bare); t.sorted = true;
 		} else if (type !== "index") fail(`a ${type} is not available: ${name}`);
 		for (const [type, , tab, , sql] of master) if (type === "index" && sql) db.index(new Parser(sql).next(), sql, db.tables.get(tab.toLowerCase()));
 		if (seq) walk(seq, (_, [name, v]) => { const t = db.tables.get(String(name).toLowerCase()); if (t) t.seq = v; });
@@ -8605,7 +8620,7 @@ const SqliteDb = (() => {
 		constructor() { this.tables = new Map(); this.undo = []; this.owner = null; this.user = 0; this.app = 0; this.schema = 1; this.version = 0; this.any = {db: this, lastRowid: 0n, changed: 0, total: 0}; this.dirty = false; this.conns = 0; this.onDirty = null; }
 		table(n) {
 			n = n.toLowerCase(); const t = this.tables.get(n), m = /^sqlite_(temp_)?(master|schema)$/.exec(n); if (t || !m) return t;
-			const rows = []; let id = 0n; for (const x of this.tables.values()) if (!x.temp === !m[1]) { rows.push(["table", x.name, x.name, 2n, x.sql, ++id]); for (const k of x.keys) rows.push(["index", k.name, x.name, 2n, k.sql, ++id]); }
+			const rows = []; let id = 0n; for (const x of this.tables.values()) if (!x.temp === !m[1]) { rows.push(["table", x.name, x.name, 2n, x.sql, ++id]); for (const k of x.keys) if (!x.isKey(k)) rows.push(["index", k.name, x.name, 2n, k.sql, ++id]); }
 			return {name: n, system: true, alias: -1, keys: [], cols: ["type", "name", "tbl_name", "rootpage", "sql"].map(name => ({name, type: name === "rootpage" ? "INT" : "TEXT", aff: name === "rootpage" ? "I" : "T"})), rows: new Map(rows.map(r => [r[5], r])), scan: () => rows, colAt(c) { return this.cols.findIndex(x => x.name === c.toLowerCase()); }};
 		}
 		index(def, sql, t) {
@@ -8657,9 +8672,9 @@ const SqliteDb = (() => {
 		// A statement outlives changes of the tables it names.
 		fresh() { const {db} = this.conn; if (this.seen !== db.schema) { this.seen = db.schema; const n = new Statement(this.conn, this.s); this.q = n.q; this.cols = n.cols; this.act = n.act; } }
 		insert(t) {
-			const {s, conn} = this, {db} = conn, c = t.cols.length, into = s.cols ? s.cols.map(n => { const i = t.colAt(n); return i >= 0 ? i : /^(rowid|oid|_rowid_)$/i.test(n) ? c : fail(`table ${t.name} has no column named ${n}`); }) : t.cols.map((_, i) => i);
+			const {s, conn} = this, {db} = conn, c = t.cols.length, into = s.cols ? s.cols.map(n => { const i = t.colAt(n); return i >= 0 ? i : !t.bare && /^(rowid|oid|_rowid_)$/i.test(n) ? c : fail(`table ${t.name} has no column named ${n}`); }) : t.cols.map((_, i) => i);
 			const q = s.sel && query(s.sel, conn); if (q && q.cols.length !== into.length) fail(s.cols ? `${q.cols.length} values for ${into.length} columns` : `table ${t.name} has ${c} columns but ${q.cols.length} values were supplied`);
-			const dflt = t.cols.map(x => x.dflt ? compile(x.dflt, {sources: [], conn}) : null), both = {sources: [{name: s.as || t.name, cols: t.cols, at: 0, rowid: c}, {name: "excluded", cols: t.cols.map(x => ({name: x.name, aff: x.aff})), at: c + 1}], outer: null, conn};
+			const dflt = t.cols.map(x => x.dflt ? compile(x.dflt, {sources: [], conn}) : null), both = {sources: [{name: s.as || t.name, cols: t.cols, at: 0, rowid: t.rowid}, {name: "excluded", cols: t.cols.map(x => ({name: x.name, aff: x.aff})), at: c + 1}], outer: null, conn};
 			// In DO UPDATE a bare name means the row that is there.
 			const mine = {...both, sources: [both.sources[0]], outer: null}, comp = e => compile(e, {...both, sources: both.sources.map((x, i) => i ? {...x, cols: x.cols} : x), bare: mine});
 			const ups = s.up.map(u => ({key: u.cols && u.cols.map(n => { const i = t.colAt(n); return i < 0 ? fail(`no such column: ${n}`) : i; }).sort().join(), sets: u.sets && u.sets.map(([n, e]) => { const i = t.colAt(n); return [i < 0 ? fail(`no such column: ${n}`) : i, comp(bare(e, s.as || t.name))]; }), where: u.where && comp(bare(u.where, s.as || t.name))}));
@@ -8678,7 +8693,7 @@ const SqliteDb = (() => {
 						if (u) { if (!u.sets) continue; const old = (u.key === null ? clash[0] : clash.find(y => on(y) === u.key))[1], e = {...env, row: [...old, ...row]}; if (u.where && !truth(u.where(e))) continue; const next = old.slice(); for (const [i, f] of u.sets) next[i] = affine(f(e), t.cols[i].aff); this.replace(t, old, next, "ABORT"); n++; continue; }
 						if (s.or === "IGNORE") continue; if (s.or !== "REPLACE") fail(`UNIQUE constraint failed: ${clash[0][0]}`, t.codeOf(clash[0][2])); for (const r of new Set(clash.map(y => y[1]))) t.remove(r);
 					}
-					t.insert(row); conn.lastRowid = id; n++;
+					t.insert(row); if (!t.bare) conn.lastRowid = id; n++;
 				}
 				return n;
 			};
@@ -8690,7 +8705,7 @@ const SqliteDb = (() => {
 			t.remove(old); t.insert(next); return true;
 		}
 		change(t) {
-			const {s, conn} = this, scope = {sources: [{name: s.as || t.name, cols: t.cols, at: 0, rowid: t.cols.length}], outer: null, conn}, where = s.where && compile(s.where, scope), rows = planned(t, s.as || t.name, s.where, scope);
+			const {s, conn} = this, scope = {sources: [{name: s.as || t.name, cols: t.cols, at: 0, rowid: t.rowid}], outer: null, conn}, where = s.where && compile(s.where, scope), rows = planned(t, s.as || t.name, s.where, scope);
 			const sets = s.sets && s.sets.map(([n, e]) => { const i = t.colAt(n); return [i < 0 ? fail(`no such column: ${n}`) : i, compile(e, scope)]; });
 			return env => {
 				const hits = rows(env).filter(r => { env.row = r; return !where || truth(where(env)); }); let n = 0;
@@ -13815,25 +13830,31 @@ return;}
 var d=ctx._execDepth|0;
 // a pool class with beforeExecute, afterExecute or terminated of its own hears of its tasks
 var hooked=!!rt._poolHook&&rt._poolHook(exec),inFiber=false,failed=null;
-if(d>=4){queueScheduledTask(hooked?function(){execRunBridgeTask(exec,r,true);}:r,1,0,"MILLISECONDS",false);return;}
+if(d>=4){queueScheduledTask(hooked?function(){execRunBridgeTask(exec,r,true);}:poolTask(exec,r),1,0,"MILLISECONDS",false);return;}
 ctx._execDepth=d+1;
 try{
+if(r.__inThread){r.__inThread();return;}
 if(hooked){rt._poolHook(exec,"beforeExecute","(Ljava/lang/Thread;Ljava/lang/Runnable;)V",[rt.invokeStatic(_JL+"Thread","currentThread","()Ljava/lang/Thread;",[]),r]);}
 var bgFrame=(typeof r==="object"&&!rt.isInstanceOf(r,_JUC+"FutureTask")&&!rt.isInstanceOf(r,_JUC+"ForkJoinTask")&&typeof rt._resolveBgEntryFrame==="function")?rt._resolveBgEntryFrame(r):null;
 if(bgFrame&&typeof rt._runBgRunnable==="function"){
 if(exec&&!exec._runQueuedTask){exec._runQueuedTask=function(nr,fq){execRunBridgeTask(exec,nr,fq);};}
 inFiber=true;
 rt._runBgRunnable(r,bgFrame,exec);}
-else{invokeJavaCallback(rt,r,"run","()V",[]);}
+else{onPoolThread(exec,function(){invokeJavaCallback(rt,r,"run","()V",[]);});}
 }catch(e){failed=e&&e.__cls?e:null;logHookErrorOnce(ctx,"Executor.execute","",e);}
 finally{ctx._execDepth=d;}
 if(hooked&&!inFiber){rt._poolAfter(exec,r,failed);}}
+/** Runs something as the pool's own thread, if the pool has a factory for its threads. */
+function onPoolThread(exec,run){return rt._asPoolThread&&exec&&exec._threadFactory?rt._asPoolThread(rt,exec,run):run();}
+function poolTask(exec,task){
+return exec&&exec._threadFactory&&task?function(){return onPoolThread(exec,function(){return invokeJavaCallback(rt,task,["call","run"],null,[]);});}:task;}
 var execMethods={
 execute(r){execRunBridgeTask(this,r,false);},
 submit(task,res){
 if(this._shut||this._shutdown){
 throw rt.makeException(_JUC+"RejectedExecutionException","Executor has been shut down");}
 if(!task){throw rt.makeException(_JL+"NullPointerException","task");}
+if(rt._submitNamed){const d=rt._submitNamed(this,task,!rt.isInstanceOf(task,_JL+"Runnable"),res===undefined?null:res);if(d!==null){return d;}}
 if(this._maxWorkers>0&&this._bgFibers&&this._bgFibers.length>=this._maxWorkers){
 var qFut=_O(_JUC+"CompletableFuture",{_val:null,_err:null,_done:false});
 var qWrap={
@@ -13850,21 +13871,22 @@ return qFut;}
 var out=res!==undefined?res:null,err=null;
 var d=ctx._execDepth|0;
 if(d>=4){
-var wrappedTask=res!==undefined?function(){invokeJavaCallback(rt,task,["call","run"],null,[]);return res;}:task;
+var own=poolTask(this,task);
+var wrappedTask=res!==undefined?function(){invokeJavaCallback(rt,own,["call","run"],null,[]);return res;}:own;
 return queueScheduledTask(wrappedTask,1,0,"MILLISECONDS",false);}
 ctx._execDepth=d+1;
 try{
-var rVal=invokeJavaCallback(rt,task,["call","run"],null,[]);
+var rVal=onPoolThread(this,function(){return invokeJavaCallback(rt,task,["call","run"],null,[]);});
 if(res===undefined&&rVal!==undefined){out=rVal;}}catch(e){err=e;}
 finally{ctx._execDepth=d;}
 return _O(_JUC+"CompletableFuture",{_val:out,_err:err,_done:true});},
-schedule(task,delay,unit){return queueScheduledTask(task,delay,0,unit,false);},
+schedule(task,delay,unit){return queueScheduledTask(poolTask(this,task),delay,0,unit,false);},
 scheduleAtFixedRate(task,initDelay,period,unit){
 if(period<=0){throw rt.makeException(_JL+"IllegalArgumentException",null);}
-return queueScheduledTask(task,initDelay,period,unit,false);},
+return queueScheduledTask(poolTask(this,task),initDelay,period,unit,false);},
 scheduleWithFixedDelay(task,initDelay,delay,unit){
 if(delay<=0){throw rt.makeException(_JL+"IllegalArgumentException",null);}
-return queueScheduledTask(task,initDelay,delay,unit,true);},
+return queueScheduledTask(poolTask(this,task),initDelay,delay,unit,true);},
 shutdown(){this._shut=true;this._shutdown=true;},
 shutdownNow(){
 this._shut=true;
@@ -13892,7 +13914,7 @@ if(typeof rt._execAwaitTermination==="function"){return!!rt._execAwaitTerminatio
 return execIsTerminatedBridge(this);},{__waits:true})};
 _R(_JUC+"ExecutorService",{isInterface:true,interfaces:[_JUC+"Executor"],methods:execMethods});
 _R(_JUC+"ScheduledExecutorService",{isInterface:true,interfaces:[_JUC+"ExecutorService",_JUC+"Executor"],methods:execMethods});
-_R(_JUC+"ThreadPoolExecutor",{interfaces:[_JUC+"ExecutorService",_JUC+"Executor"],methods:Object.assign({"<init>"(c,m){var mc=toInt(m);var cc=toInt(c);this._maxWorkers=mc>0?mc:(cc>0?cc:0);},allowCoreThreadTimeOut:NOOP_FN,allowsCoreThreadTimeOut:RET_FALSE,setCorePoolSize:NOOP_FN,getCorePoolSize(){return 1;},setMaximumPoolSize:NOOP_FN,getMaximumPoolSize(){return 4;},setKeepAliveTime:NOOP_FN,prestartCoreThread:RET_FALSE,prestartAllCoreThreads(){return 0;},getActiveCount(){return this._bgFibers?this._bgFibers.length:0;},getPoolSize(){return 1;},purge:NOOP_FN,getQueue(){return _O(_JUC+"LinkedBlockingQueue",{_arr:[]});}},execMethods)});
+_R(_JUC+"ThreadPoolExecutor",{interfaces:[_JUC+"ExecutorService",_JUC+"Executor"],methods:Object.assign({"<init>"(c,m){var mc=toInt(m);var cc=toInt(c);this._maxWorkers=mc>0?mc:(cc>0?cc:0);for(const x of arguments){if(x&&typeof x==="object"&&rt.isInstanceOf(x,_JUC+"ThreadFactory")){this._threadFactory=x;}}},allowCoreThreadTimeOut:NOOP_FN,allowsCoreThreadTimeOut:RET_FALSE,setCorePoolSize:NOOP_FN,getCorePoolSize(){return 1;},setMaximumPoolSize:NOOP_FN,getMaximumPoolSize(){return 4;},setKeepAliveTime:NOOP_FN,prestartCoreThread:RET_FALSE,prestartAllCoreThreads(){return 0;},getActiveCount(){return this._bgFibers?this._bgFibers.length:0;},getPoolSize(){return 1;},purge:NOOP_FN,getQueue(){return _O(_JUC+"LinkedBlockingQueue",{_arr:[]});}},execMethods)});
 // java.util.concurrent.AbstractExecutorService: submit/invokeAll/invokeAny go through the subclass's
 // own newTaskFor and execute, as in the JDK. A task execute() left queued runs when get() reaches it.
 function aesTaskFor(self,task,val,isCallable){
@@ -13942,11 +13964,11 @@ return _O(_JUC+"FutureTask",{_done:false,_cancelled:false,_val:null,_err:null,_r
 if(!toBool(rt.invokeVirtual(this,"isTerminated","()Z",[]))){rt.invokeVirtual(this,"shutdown","()V",[]);}}}});
 _R(_JUC+"Executors",{
 staticMethods:{
-newSingleThreadExecutor(){return _O(_JUC+"ThreadPoolExecutor",{_maxWorkers:1});},
-newFixedThreadPool(n){var c=toInt(n);return _O(_JUC+"ThreadPoolExecutor",{_maxWorkers:c>0?c:1});},
-newCachedThreadPool(){return _O(_JUC+"ThreadPoolExecutor",{_maxWorkers:0});},
-newScheduledThreadPool(n){var c=toInt(n);return _O(_JUC+"ScheduledThreadPoolExecutor",{_maxWorkers:c>0?c:1});},
-newSingleThreadScheduledExecutor(){return _O(_JUC+"ScheduledThreadPoolExecutor",{_maxWorkers:1});},
+newSingleThreadExecutor(tf){return _O(_JUC+"ThreadPoolExecutor",{_maxWorkers:1,_threadFactory:tf||null});},
+newFixedThreadPool(n,tf){var c=toInt(n);return _O(_JUC+"ThreadPoolExecutor",{_maxWorkers:c>0?c:1,_threadFactory:tf||null});},
+newCachedThreadPool(tf){return _O(_JUC+"ThreadPoolExecutor",{_maxWorkers:0,_threadFactory:tf||null});},
+newScheduledThreadPool(n,tf){var c=toInt(n);return _O(_JUC+"ScheduledThreadPoolExecutor",{_maxWorkers:c>0?c:1,_threadFactory:tf||null});},
+newSingleThreadScheduledExecutor(tf){return _O(_JUC+"ScheduledThreadPoolExecutor",{_maxWorkers:1,_threadFactory:tf||null});},
 newVirtualThreadPerTaskExecutor(){return _O(_JUC+"ThreadPoolExecutor",{_maxWorkers:0});},
 defaultThreadFactory(){return _O(_JUC+"ThreadFactory",{});}}});
 _R(_JUC+"LinkedBlockingQueue",{superName:_JU+"ArrayDeque"});
