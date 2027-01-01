@@ -13148,6 +13148,9 @@ const AUTH_PROTECTED_CLASSES=Object.freeze(new Set([
 "com/mojang/authlib/minecraft/client/MinecraftClient",
 "com/mojang/authlib/minecraft/MinecraftServicesDiscoveryService",
 "com/mojang/authlib/minecraft/HttpDiscoveryService",
+"com/mojang/authlib/HttpDiscoveryService",
+"com/mojang/authlib/DiscoveryService",
+"net/minecraft/client/multiplayer/WebLoginHooks",
 "net/minecraft/client/multiplayer/AccountProfileKeyPairManager",
 "net/minecraft/class_7434",
 "net/minecraft/client/multiplayer/ProfileKeyPairManager",
@@ -13165,6 +13168,9 @@ const AUTH_PROTECTED_CLASSES=Object.freeze(new Set([
 "net/minecraft/class_3515",
 "com/mojang/realmsclient/client/FileUpload"]));
 const AUTH_PROTECTED_PREFIXES=Object.freeze(["com/mojang/authlib/yggdrasil/"]);
+// 26.3 has authlib's services in a package of their own. All of it is closed, what comes later too, except public data.
+const AUTH_SERVICES="com/mojang/authlib/services/",AUTH_PUBLIC_SERVICES=Object.freeze(new Set(["ProfileResult","ProfileActionType","ProfileNotFoundException","ToggleValue",
+"ServicesKeyInfo","ServicesKeySet","ServicesKeyType","response/NameAndId","response/ProfileAction","response/discovery/Service","response/PresenceStatus","response/PresenceStatusDto"]));
 const AUTH_SENSITIVE_MEMBERS=Object.freeze(new Set([
 "accessToken","field_1983","getAccessToken","method_1674",
 "sessionId","getSessionId","method_1675","xuid","getXuid","clientId","getClientId",
@@ -13177,7 +13183,7 @@ const hit=_matchesAuthCache.get(name);
 if(hit!==undefined)return hit;
 const inner=name.indexOf("$");
 const base=inner<0?name:name.slice(0,inner);
-let res=AUTH_PROTECTED_CLASSES.has(base);
+let res=AUTH_PROTECTED_CLASSES.has(base)||base.startsWith(AUTH_SERVICES)&&!AUTH_PUBLIC_SERVICES.has(base.slice(AUTH_SERVICES.length));
 if(!res){
 for(let i=0;i<AUTH_PROTECTED_PREFIXES.length;i++)if(base.startsWith(AUTH_PROTECTED_PREFIXES[i])){res=true;break;}}
 if(_matchesAuthCache.size>=8192)_matchesAuthCache.clear();
@@ -81929,11 +81935,31 @@ const unknownOf=new WeakMap();
 let unknownCount=0;
 const COLLECTION_KIND={"-11":"List","-12":"Map","-13":"Collection","-20":"Set"};
 function unknown(e){return ofItsClass(e,"Object");}
+/** An account object of the game that reached a mod through a method or field of another class: a thing without methods,
+    text or interfaces. Who the player is anyone may ask, so a User is the one Minecraft.getUser() gives. */
+const GUARDED=ENGINE_NS+"Guarded",guardedRefs=new WeakMap();
+function guardedIn(e,n){
+let o=guardedRefs.get(e);
+if(o!==undefined)return o;
+reportAuthBlock("engine",n,"an object of the game");
+if(n===_MC+"User"&&rt.nativeClasses.has(n))o={__cls:n};
+else{
+if(!rt.nativeClasses.has(GUARDED))rt.registerNativeClass(GUARDED,{engine:true,_ownMethods:true,methods:{
+"toString()Ljava/lang/String;"(){return"protected";},"equals(Ljava/lang/Object;)Z"(x){return x===this?1:0;},"hashCode()I"(){return 0;}}});
+o={__cls:GUARDED};}
+o.__e=e;
+guardedRefs.set(e,o);
+return o;}
 /** The class JavaScript sees in an object of the engine outside the table; the first one seen is its sample. */
 function itsClass(e,kind){
 const r=E.x_classOf(e);
 let c=unknownOf.get(r);
 if(c===undefined){
+const own=String(E.x_className(e)).replace(/[.]/g,"/");
+if(rt.isAuthProtectedClass(own)){
+c={_engMake:function(x){return guardedIn(x,own);}};
+unknownOf.set(r,c);
+return c;}
 const row=rowOf(e);
 if(row===null&&kind==="Object"&&E.x_is(jdkRef("Ljava/lang/Number;"),e)!==0)c={_engMake:NumberIn};
 else if(row===null&&kind==="Object"&&String(E.x_className(e))==="com.mojang.authlib.properties.PropertyMap")c={_engMake:PropertyMapIn};
@@ -84906,6 +84932,7 @@ const wraps=new Array(nClasses);
 /** The JavaScript object for an engine object seen for the first time. */
 function wrap(ci,e){
 let f=wraps[ci];
+if(f===undefined&&rt.isAuthProtectedClass(ST[CL[ci][0]]))return guardedIn(e,ST[CL[ci][0]]);
 if(f===undefined){
 const c=classDef(ci);
 f=ctorOf(c);
