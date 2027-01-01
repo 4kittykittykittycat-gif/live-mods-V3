@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Two players in the real game with Simple Voice Chat, on a real Fabric server: does each of them hear the other?
 //   node scripts/voice_e2e/game.mjs --site site --java /jdk25/bin/java --relay /path/to/vex [--out build/voice-game]
-//   ... --alone        only Alice: does her voice connection come up? One game instead of two, for small machines
+//   ... --alone        only Alice, and VoiceEcho.java on the server hears her and plays 660 Hz: one game, for small machines
 //   ... --check-server   only starts the server, the relays and a first connection through them: needs no site
 // Alice's microphone is a 440 Hz tone and Bob's a 660 Hz tone. Passed means: both joined, the server validated both
 // voice connections, Bob's page plays 440 Hz and Alice's page plays 660 Hz. Everything runs on this machine.
-import fs from "node:fs"; import path from "node:path"; import { spawn } from "node:child_process";
+import fs from "node:fs"; import path from "node:path"; import { spawn, execFileSync } from "node:child_process";
 import { createRelay } from "../voice_relay.mjs";
 
 const args = process.argv.slice(2), opt = (n, d) => { const i = args.indexOf("--" + n); return i < 0 ? d : args[i + 1]; };
@@ -47,6 +47,12 @@ async function server() {
 	fs.writeFileSync(dir + "/server.properties", ["online-mode=false", "white-list=false", "enforce-whitelist=false", "server-ip=127.0.0.1", "server-port=25565", "level-type=minecraft\\:flat", "generate-structures=false", "enforce-secure-profile=false",
 		"spawn-protection=0", "view-distance=3", "simulation-distance=3", "gamemode=creative", "difficulty=peaceful", "network-compression-threshold=256", "max-tick-time=-1", ""].join("\n"));
 	for (const m of mods) fs.copyFileSync(m.file, path.join(dir, "mods", m.name));
+	if (ALONE) {
+		const made = path.join(W, "echo"), bin = path.dirname(JAVA), env = { ...process.env }; delete env.JAVA_TOOL_OPTIONS; delete env._JAVA_OPTIONS;
+		execFileSync(path.join(bin, "javac"), ["-nowarn", "-d", made, "-cp", mods.map((m) => m.file).join(path.delimiter), path.join(REPO, "scripts/voice_e2e/VoiceEcho.java")], { env, stdio: "inherit" });
+		fs.writeFileSync(made + "/fabric.mod.json", JSON.stringify({ schemaVersion: 1, id: "voiceecho", version: "1.0.0", environment: "server", entrypoints: { voicechat: ["VoiceEcho"] } }));
+		execFileSync(path.join(bin, "jar"), ["cf", path.join(dir, "mods/voiceecho.jar"), "-C", made, "."], { env });
+	}
 	const p = start("server", JAVA, ["-Xmx1500m", "-jar", "server.jar", "nogui"], { cwd: dir });
 	await until("the server", 300000, () => { if (p.gone) throw new Error("The server ended"); return /Done \(/.test(p.text); });
 	p.stdin.write("gamerule minecraft:respawn_radius 0\ngamerule minecraft:spawn_mobs false\n");
@@ -178,13 +184,15 @@ try {
 	say("listening for " + LISTEN_S + " s");
 	const heard = await Promise.all(players.map((p) => p.ev(LISTEN(LISTEN_S))));
 	players.forEach((p, i) => {
-		const other = players[1 - i] || p, h = heard[i], all = Object.values(h.heard).reduce((a, b) => a + b, 0), right = h.heard[other.hz] || 0;
+		const other = players[1 - i] || { hz: 660 }, h = heard[i], all = Object.values(h.heard).reduce((a, b) => a + b, 0), right = h.heard[other.hz] || 0;
 		result.players[p.name] = { ...h, expected: other.hz, share: all ? right / all : 0, of: right / h.samples, voice: p.lines.filter((l) => /voicechat|voice chat/i.test(l)).slice(0, 30) };
 	});
 	const valid = (srv.text.match(/Successfully validated connection of player/g) || srv.text.match(/Successfully connected/g) || []).length;
 	for (const p of players) await p.shot("end");
 	result.relay = udp.stats;
-	result.ok = ALONE ? valid > 0 : Object.values(result.players).every((p) => p.of > 0.5 && p.share > 0.6);
+	result.echo = [...srv.text.matchAll(/ECHO packets=(\d+) tone=(\d+)Hz level=(\d+)/g)].map((m) => m.slice(1).map(Number)).slice(-20);
+	result.ok = valid >= players.length && Object.values(result.players).every((p) => p.of > 0.5 && p.share > 0.6);
+	if (ALONE) result.ok = result.ok && result.echo.length > 2 && result.echo.every((e) => Math.abs(e[1] - 440) < 15);
 	if (DRIVE_S) { // steps by hand: put the body of an async function into drive.js, the answer comes as drive.out
 		say("result so far: " + result.ok); const file = path.join(W, "drive.js"), F = (async () => {}).constructor;
 		for (const end = Date.now() + DRIVE_S * 1000; Date.now() < end; await sleep(500)) {
@@ -198,4 +206,4 @@ try {
 } catch (e) { failure = e; result.error = String(e && e.stack || e); }
 fs.writeFileSync(path.join(W, "result.json"), JSON.stringify(result, null, 1)); console.log(JSON.stringify(result, null, 1).slice(0, 6000));
 for (const p of children) p.kill("SIGKILL"); if (udp) udp.close();
-console.log(result.ok ? ALONE ? "VOICE_GAME CONNECTED (one player, nothing heard yet)" : "VOICE_GAME PASS" : "VOICE_GAME FAIL" + (failure ? ": " + failure.message : "")); process.exit(result.ok ? 0 : 1);
+console.log(result.ok ? ALONE ? "VOICE_GAME ALONE PASS (one game and a server plugin, not two players)" : "VOICE_GAME PASS" : "VOICE_GAME FAIL" + (failure ? ": " + failure.message : "")); process.exit(result.ok ? 0 : 1);
