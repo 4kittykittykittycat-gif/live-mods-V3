@@ -10,7 +10,8 @@ export class ServerReplyError extends Error {}
 
 // A server parser error has no following test result. Surface it immediately
 // so a later success can never stand in for the command that failed.
-const conditionReply=/\[CHAT\] (?:\[[\d:]+\] )?(?:Test (?:passed|failed)|That position is out of this world!|That position is not loaded|Unknown item component '|.*<--\[HERE\]$)/;
+// Chat mods put the time before a message, some of them in colour.
+const conditionReply=/\[CHAT\] (?:(?:§.)*\[[\d:]+\] (?:§.)*)?(?:Test (?:passed|failed)|That position is out of this world!|That position is not loaded|Unknown item component '|.*<--\[HERE\]$)/;
 
 // Replies can cross multiple CDP deliveries, even after the last request
 // completed. Audit all reply positions through browser close. Duplicate

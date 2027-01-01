@@ -3,50 +3,34 @@
     "start": 19587,
     "delete": 0,
     "insert": [
-      "   private AtlasManager.@Nullable PendingStitchResults web263DeferredStitch;\n   private @Nullable ResourceManager web263DeferredManager;\n   private boolean web263Bound;\n\n   private void web263BindDeferred() {\n      AtlasManager.PendingStitchResults pending = this.web263DeferredStitch;",
+      "   private @Nullable SharedState web263DeferredReload;\n   private boolean web263Bound;\n   private boolean web263Binding;\n\n   private CompletableFuture<Void> web263Defer",
       {
-        "copy": 19791,
-        "length": 33
+        "copy": 19640,
+        "length": 47
       },
-      "this.web263DeferredManager;\n      if (pending == null || manager == null) {\n         return;\n      }\n      this.web263DeferredStitch = null;\n      this.web263DeferredManager = null;\n      Preparations sprites = pending.get(AtlasIds.PARTICLES).join();\n      Map<Identifier, Resource> definitionsToScan = PARTICLE_LISTER.listMatchingResources(manager);\n      if (this.onReload != null) {\n         this.onReload.run();\n      }\n      ",
+      "AtlasManager.PendingStitchResults stitchResults",
       {
-        "copy": 21458,
-        "length": 49
+        "copy": 19708,
+        "length": 90
       },
-      "\n      ",
+      "this.web263DeferredReload = currentReload;\n      this.web263Bound = false;\n      stitchResults.web263OnAtlasUploaded(AtlasIds.PARTICLES, this::web263BindDeferred);\n      return preparationBarrier.wait(net.minecraft.util.Unit.INSTANCE",
       {
-        "copy": 21517,
-        "length": 53
+        "copy": 21133,
+        "length": 111
       },
-      "\n      definitionsToScan.forEach((resourceId, resource) -> {\n         Identifier particleId = PARTICLE_LISTER.fileToId(resourceId);\n         ",
       {
-        "copy": 21631,
-        "length": 39
+        "copy": 22607,
+        "length": 36
       },
-      "this.loadParticleDescription(particleId, resource);\n         if (!spriteIds.isEmpty()) {\n            ",
+      "// Mojang's reload itself binds the sprites, later and on this thread: mods hook into its steps.\n   private void web263BindDeferred() {\n      SharedState currentReload = this.web263DeferredReload;\n      if (currentReload == null) {\n         return;\n      }\n      this.web263DeferredReload = null;\n      this.web263Binding = true;\n      try {\n         this.reload(currentReload, Runnable::run, new PreparationBarrier() {\n            @Override\n            public <T> CompletableFuture<T> wait(final T value) {\n               return CompletableFuture.completedFuture(value);\n            }\n         }, Runnable::run).join();\n      } finally {\n         this.web263Binding",
       {
-        "copy": 21738,
-        "length": 54
+        "copy": 21488,
+        "length": 3
       },
-      "\n            ",
+      "false",
       {
-        "copy": 21809,
-        "length": 45
-      },
-      "\n               ",
-      {
-        "copy": 21873,
-        "length": 56
-      },
-      "\n               if (sprite == null) {\n                  missingSprites.add(spriteId);\n                  contents.add(missingSprite);\n               } else {\n                  contents.add(sprite);\n               }\n            }\n            if (contents.isEmpty()) {\n               contents.add(missingSprite);\n            }\n            this.spriteSets.get(particleId).rebind(contents);\n         }\n      });\n      this.web263Bound = true;\n      ",
-      {
-        "copy": 22382,
-        "length": 32
-      },
-      "\n         ",
-      {
-        "copy": 22427,
-        "length": 137
+        "copy": 22563,
+        "length": 1
       },
       "\n      }\n   }\n\n"
     ]
@@ -60,7 +44,7 @@
         "copy": 20951,
         "length": 49
       },
-      ";\n      if (stitchResults.web263IsDeferred(AtlasIds.PARTICLES)) {\n         this.web263DeferredStitch = stitchResults;\n         this.web263DeferredManager = manager;\n         this.web263Bound = false;\n         stitchResults.web263OnAtlasUploaded(AtlasIds.PARTICLES, this::web263BindDeferred);\n         return preparationBarrier.wait(net.minecraft.util.Unit.INSTANCE).thenAcceptAsync(unused -> {\n            if (this.onReload != null) {\n               this.onReload.run();\n            }\n         }, reloadExecutor);\n      }\n      this.web263DeferredStitch = null;\n      this.web263DeferredManager = null;\n"
+      ";\n      if (!this.web263Binding && stitchResults.web263IsDeferred(AtlasIds.PARTICLES)) {\n         return this.web263Defer(currentReload, stitchResults, preparationBarrier, reloadExecutor);\n      }\n      this.web263DeferredReload = null;\n"
     ]
   },
   {
@@ -76,7 +60,7 @@
   {
     "start": 23495,
     "delete": 6,
-    "insert": "void web263EnsureBound() {\n      if (!this.web263Bound && this.web263DeferredStitch != null) {\n         this.web263BindDeferred();\n      }\n   }\n\n   private"
+    "insert": "void web263EnsureBound() {\n      if (!this.web263Bound && this.web263DeferredReload != null) {\n         this.web263BindDeferred();\n      }\n   }\n\n   private"
   },
   {
     "start": 23595,

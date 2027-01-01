@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {runInNewContext} from "node:vm";
-import {screenProbe,openingState,transferSlots,experimentalWorldButton,hoverSlot,pressButton,tapSlot,withModifiers} from "./screen_probe.mjs";
+import {screenProbe,openingState,answerWelcome,transferSlots,experimentalWorldButton,hoverSlot,pressButton,tapSlot,withModifiers} from "./screen_probe.mjs";
 
 test("both menu edges are queued once and either failed response stops the transaction",async()=>{
     for(const bad of [null,0,1]) {
@@ -270,4 +270,17 @@ test("transfers use the real slot origin, ownership and current window size", ()
     assert.throws(() => transferSlots(probe(), stack.id), /destination/);
     contents[1].stack = null;
     assert.equal(transferSlots(probe(), stack.id,true).to.slot,7);
+});
+
+test("a mod's welcome screens are answered until they close, or the check says why not",async()=>{
+    const b=(label,active=true)=>({label,active,point:[1,label.length]});
+    const pages=[{title:"Who?",buttons:[b("Random"),b("Accept")]},{title:"Where?",buttons:[b("Somewhere"),b("Village")]},
+        {title:"Story",buttons:[b("Next")]},null];
+    let at=0;
+    const run=more=>answerWelcome({probe:async()=>pages[at],click:async()=>{at++;},sleep:async()=>{},...more});
+    assert.deepEqual(await run(),["Accept","Somewhere","Next"]);
+    assert.deepEqual(await run(),[]);
+    at=0;
+    await assert.rejects(run({click:async()=>{},presses:2}),/Who\? does not close: Accept, Accept/);
+    await assert.rejects(run({probe:async()=>({title:"Stuck",buttons:[b("No",false)]})}),/No button goes on from the screen Stuck/);
 });

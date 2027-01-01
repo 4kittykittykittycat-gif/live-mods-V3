@@ -502,3 +502,24 @@ test("code at the very start of main runs before the entrypoints",()=>{
     assert.deepEqual(f.seen,["first","register","second","last"]);
     assert.equal(f.hooks.left.length,0);
 });
+
+test("what a mod adds to the launcher's end runs once, with the first server; earlier exits are not the worker's",()=>{
+    const value=fixture(),{c,cp,bytes,mixins,hooks,seen,rt}=value,at=cp.length;
+    cp.push({tag:10,owner:"net/minecraft/server/MinecraftServer",name:"spin",descriptor:"()V"},{tag:10,owner,name:"handler$end",descriptor:full});
+    const end=[0x2a,1,0xb8,0,at+1];
+    const code=c.methodDefs[key].code,old=bytes.length-1;
+    // an early exit inside the settings part, then spin and the real end
+    code.bytes=Uint8Array.of(...bytes.slice(0,old),...end,0xb1,0xb8,0,at,...end,0xb1);
+    c.methodDefs["handler$end"+full]={name:"handler$end",descriptor:full,accessFlags:10,code:null};
+    c.methods["handler$end"+full]=()=>{ seen.push("end"); };
+    mixins.launcher=[key,key,"=1+2=1+16=2+3=2+3=1"];
+    value.run(()=>seen.push("start"));
+    assert.equal(hooks.left.length,0);
+    assert.ok(!seen.includes("end"));
+    const count=owner+".web$started(["+"Ljava/lang/String;)Z";
+    assert.equal(hooks.bytecodeOnly[count],0);
+    rt._workerStarted();
+    assert.equal(seen.at(-1),"end");
+    assert.equal(rt._workerStarted,null);
+    assert.equal(hooks.bytecodeOnly[count],1);
+});

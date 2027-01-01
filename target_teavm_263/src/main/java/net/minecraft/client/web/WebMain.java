@@ -78,6 +78,9 @@ public class WebMain {
 		}
 	}
 
+	@JSBody(script = "var s = typeof window !== 'undefined' && window.__minecraftEngineSite; return !!s && s.mode === 'engine';")
+	private static native boolean modsRun();
+
 	public static void main(String[] args) {
 		// boot (every engine instance): each block state's shape/occlusion/light caches and the unifont glyphs
 		// are built on first use, an advancement criterion codec's debug name only if asked for, and block and
@@ -86,7 +89,8 @@ public class WebMain {
 		System.setProperty("web263.lazyBlockCache", Boolean.toString(WebWorkerTransport.queryInt("lazyblockcache", 1) != 0));
 		System.setProperty("web263.lazyCriterionName", Boolean.toString(WebWorkerTransport.queryInt("lazycriterion", 1) != 0));
 		System.setProperty("web263.lazyUnifont", Boolean.toString(WebWorkerTransport.queryInt("lazyunifont", 1) != 0));
-		System.setProperty("web263.lazyModels", Boolean.toString(WebWorkerTransport.queryInt("lazymodels", 1) != 0));
+		// Under Java mods models and atlases load with the resources: mods tell by that reload when they are complete.
+		System.setProperty("web263.lazyModels", Boolean.toString(WebWorkerTransport.queryInt("lazymodels", modsRun() ? 0 : 1) != 0));
 		if (WebWorkerTransport.inWorker()) {
 			WebServerMain.main(args);
 			return;
