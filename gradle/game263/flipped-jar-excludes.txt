@@ -24,6 +24,8 @@ com/mojang/renderpearl/backend/opengl/GlCompat.class
 com/mojang/renderpearl/backend/opengl/GlCompat$*.class
 com/mojang/blaze3d/platform/NativeImage.class
 com/mojang/blaze3d/platform/NativeImage$*.class
+net/minecraft/server/packs/FixedPathPackResources.class
+net/minecraft/server/packs/FixedPathPackResources$*.class
 net/minecraft/server/packs/VanillaPackResources.class
 net/minecraft/server/packs/VanillaPackResources$*.class
 net/minecraft/server/packs/VanillaPackResourcesBuilder.class
