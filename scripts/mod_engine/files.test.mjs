@@ -55,3 +55,18 @@ test("mismatch, content types and free space", () => {
 	assert.deepEqual(["a.txt", "a.PNG", "x.tar.gz", "a.json", "dir.png/a", "a.nonsense"].map(type), ["text/plain", "image/png", "application/gzip", "application/json", null, null]);
 	assert.ok(Number(rt.invokeVirtual(call("getFileStore", "(" + P + ")Ljava/nio/file/FileStore;", f), "getUsableSpace", "()J", [])) > 0);
 });
+test("a zip opens as a file system of its own, and close() writes it back", () => {
+	const FS = "java/nio/file/FileSystem", FSS = FS + "s", LFS = "L" + FS + ";", PI = "java/nio/file/Path", zip = path("fc/a.zip"), SA = "[Ljava/lang/String;";
+	const iv = (o, n, d, ...a) => rt.invokeVirtual(o, n, d, a), pi = (o, n, d, ...a) => rt.invokeInterface(o, PI, n, d, a), has = p => +call("exists", "(" + P + LO + ")Z", p);
+	const uri = s => rt.invokeStatic("java/net/URI", "create", "(Ljava/lang/String;)Ljava/net/URI;", [s]), jar = uri("jar:file:///fc/a.zip"), env = (...kv) => { const m = rt.newInstance("java/util/HashMap", "()V", []); if (kv.length) iv(m, "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", ...kv); return m; };
+	const byUri = (...kv) => rt.invokeStatic(FSS, "newFileSystem", "(Ljava/net/URI;Ljava/util/Map;)" + LFS, [jar, env(...kv)]), open = p => rt.invokeStatic(FSS, "newFileSystem", "(" + P + ")" + LFS, [p]), at = (fs, s) => iv(fs, "getPath", "(Ljava/lang/String;" + SA + ")" + P, s, arr("java/lang/String"));
+	fails(() => byUri(), NSF, "/fc/a.zip"); fails(() => open(zip), NSF, "fc/a.zip"); fails(() => open(f), "nio/file/ProviderNotFoundException", "Provider not found");
+	let fs = byUri("create", "true"); fails(() => byUri(), "nio/file/FileSystemAlreadyExistsException"); assert.equal(rt.invokeStatic(FSS, "getFileSystem", "(Ljava/net/URI;)" + LFS, [jar]), fs);
+	fails(() => write(at(fs, "/data/é.txt"), "x"), NSF, "/data"); call("createDirectories", "(" + P + FA + ")" + P, at(fs, "/data")); write(at(fs, "/data/é.txt"), "in the zip"); assert.equal(has(path("/data")), 0);
+	iv(fs, "close", "()V"); fails(() => rt.invokeStatic(FSS, "getFileSystem", "(Ljava/net/URI;)" + LFS, [jar]), "nio/file/FileSystemNotFoundException");
+	fs = open(zip); const q = pi(at(fs, "data"), "resolve", "(Ljava/lang/String;)" + P, "é.txt");
+	assert.equal(read(q), "in the zip"); assert.equal(text(q), "data/é.txt"); assert.equal(pi(pi(q, "getParent", "()" + P), "getFileSystem", "()" + LFS), fs); assert.equal(+iv(q, "equals", "(Ljava/lang/Object;)Z", path("data/é.txt")), 0);
+	assert.equal(text(pi(q, "toUri", "()Ljava/net/URI;")), "jar:file:///fc/a.zip!/data/%C3%A9.txt"); fails(() => pi(q, "toFile", "()Ljava/io/File;"), UOE); fails(() => pi(path("fc"), "resolve", "(" + P + ")" + P, q), "nio/file/ProviderMismatchException");
+	call("copy", "(" + P + P + CO + ")" + P, q, path("fc/out")); assert.equal(read(path("fc/out")), "in the zip"); iv(fs, "close", "()V"); iv(fs, "close", "()V"); assert.equal(+iv(fs, "isOpen", "()Z"), 0); fails(() => read(q), "nio/file/ClosedFileSystemException");
+	fails(() => iv(rt.invokeStatic(FSS, "getDefault", "()" + LFS, []), "close", "()V"), UOE);
+});

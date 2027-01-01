@@ -18293,6 +18293,7 @@ _iv(os,"write","([BII)V",[jb,0,u8.length]);};
 const pathStrOf=function(p){
 if(p==null)return"";
 if(typeof p==="string")return p;
+if(p._zfs)return p._zfs.at(p._path);
 if(typeof p._path==="string")return p._path;
 try{return _js(_iv(p,"toString",_DS,_EA));}catch(_e){return String(p);}};
 const readVfsBytes=function(p){
@@ -29196,6 +29197,7 @@ const raw=String(uri._raw||uri._str||_js(_iv(uri,"toString",_DS,_EA))||"");
 const ci=raw.indexOf(":");
 if(ci<=0)throw _mEx(_IAE,"Missing scheme: "+raw);
 const sch=raw.slice(0,ci).toLowerCase();
+if(sch==="jar"&&rt._zipFs)return rt._zipFs.path(uri);
 if(sch!=="file")throw _mEx(_JNF+"FileSystemNotFoundException","Provider \""+sch+"\" not installed");
 let p=raw.slice(ci+1);
 if(p.startsWith("//")){const sl=p.indexOf("/",2);p=sl>=0?p.slice(sl):"/";}
@@ -29214,7 +29216,7 @@ regNew(_JNF+"NoSuchFileException",{
 superName:_JNF+"FileSystemException",
 methods:{"<init>(Ljava/lang/String;)V"(f){_isp(this,_JNF+"FileSystemException","<init>","(Ljava/lang/String;)V",[f]);}}});
 const _fspCls=_JNF+"spi/FileSystemProvider";
-const _defFsp={__cls:_fspCls,_scheme:"file"};
+const _defFsp={__cls:_fspCls,_scheme:"file"},_zipFsp={__cls:_fspCls,_scheme:"jar"};
 const _defFsObj={__cls:_JNF+"FileSystem",_provider:_defFsp};
 const _getDefFs=function(){
 const fss=rt.nativeClasses.get(_JNF+"FileSystems");
@@ -29222,7 +29224,7 @@ if(fss&&fss.staticMethods&&typeof fss.staticMethods.getDefault==="function"&&fss
 return _defFsObj;};
 regNew(_fspCls,{
 staticMethods:withBare({
-"installedProviders()Ljava/util/List;"(){return _is(_JU+"Collections","unmodifiableList","(Ljava/util/List;)Ljava/util/List;",[{__cls:_JU+"ArrayList",_items:[_defFsp]}]);}}),
+"installedProviders()Ljava/util/List;"(){return _is(_JU+"Collections","unmodifiableList","(Ljava/util/List;)Ljava/util/List;",[{__cls:_JU+"ArrayList",_items:[_defFsp,_zipFsp]}]);}}),
 methods:withBare({
 "getScheme()Ljava/lang/String;"(){return this._scheme||"file";},
 "getFileSystem(Ljava/net/URI;)Ljava/nio/file/FileSystem;"(uri){
@@ -29230,10 +29232,11 @@ if(!uri)throw _mEx(_NPE,"uri");
 const raw=String(uri._raw||uri._str||_js(_iv(uri,"toString",_DS,_EA))||"");
 const ci=raw.indexOf(":"),sch=ci>0?raw.slice(0,ci).toLowerCase():"";
 const want=this._scheme||"file";
+if(sch==="jar"&&want==="jar")return rt._zipFs.find(uri);
 if(sch!==want)throw _mEx(_IAE,"URI scheme is not '"+want+"'");
 return _getDefFs();},
-"newFileSystem(Ljava/net/URI;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(uri){if(!uri)throw _mEx(_NPE,"uri");return _getDefFs();},
-"newFileSystem(Ljava/nio/file/Path;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(p){if(!p)throw _mEx(_NPE,"path");return _getDefFs();},
+"newFileSystem(Ljava/net/URI;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(uri,env){if(!uri)throw _mEx(_NPE,"uri");const f=this._scheme==="jar"?rt._zipFs.byUri(uri,env):null;if(f)return f;throw this._scheme==="jar"?_mEx(_IAE,"URI scheme is not 'jar'"):_mEx(_JNF+"FileSystemAlreadyExistsException",null);},
+"newFileSystem(Ljava/nio/file/Path;Ljava/util/Map;)Ljava/nio/file/FileSystem;"(p,env){if(!p)throw _mEx(_NPE,"path");if(this._scheme==="jar")return rt._zipFs.byPath(p,env,true);throw _mEx(_JL+"UnsupportedOperationException",null);},
 "getPath(Ljava/net/URI;)Ljava/nio/file/Path;"(uri){return _pathFromUri(uri);},
 "getFileAttributeView(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/FileAttributeView;"(p,c,o){return _is(_JNF+"Files","getFileAttributeView","(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/FileAttributeView;",[p,c,o]);},
 "readAttributes(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/BasicFileAttributes;"(p,c,o){return _is(_JNF+"Files","readAttributes","(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/BasicFileAttributes;",[p,c,o]);},
@@ -29242,7 +29245,7 @@ return _getDefFs();},
 "checkAccess(Ljava/nio/file/Path;[Ljava/nio/file/AccessMode;)V"(p){
 if(!p)throw _mEx(_NPE,"path");
 if(rt.nativeClasses.has(_JNF+"Files")&&!_is(_JNF+"Files","exists","(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z",[p,_oa(_JNF+"LinkOption",0)])){
-throw _mEx(_JNF+"NoSuchFileException",pathStrOf(p));}},
+throw _mEx(_JNF+"NoSuchFileException",_js(_iv(p,"toString",_DS,_EA)));}},
 "toString()Ljava/lang/String;"(){return"sun.nio.fs.DefaultFileSystemProvider[scheme="+(this._scheme||"file")+"]";}})});
 // Round 45: VFS-backed java/nio/channels/AsynchronousFileChannel + CompletionHandler + FileLock
 {const _JNC="java/nio/channels/";
@@ -29423,7 +29426,7 @@ else _ii(hdl,_CH_IF,"completed","(Ljava/lang/Object;Ljava/lang/Object;)V",[_afcM
 regAugment(_JNF+"FileSystem",{
 interfaces:[_JI+"Closeable",_JL+"AutoCloseable"],
 methods:withBare({
-"provider()Ljava/nio/file/spi/FileSystemProvider;"(){return this._provider||_defFsp;},
+"provider()Ljava/nio/file/spi/FileSystemProvider;"(){return this._zip?_zipFsp:this._provider||_defFsp;},
 "getSeparator()Ljava/lang/String;"(){return"/";},
 "isOpen()Z":_RET1,
 "isReadOnly()Z":_RET0,
@@ -29431,7 +29434,10 @@ methods:withBare({
 regAugment(_JNF+"FileSystems",{
 staticMethods:withBare({
 "getDefault()Ljava/nio/file/FileSystem;":_getDefFs,
-"getFileSystem(Ljava/net/URI;)Ljava/nio/file/FileSystem;"(uri){return _iv(_defFsp,"getFileSystem","(Ljava/net/URI;)Ljava/nio/file/FileSystem;",[uri]);}})},false,true);}
+"getFileSystem(Ljava/net/URI;)Ljava/nio/file/FileSystem;"(uri){
+if(uri==null)throw _mEx(_NPE,null);
+const jar=/^jar:/i.test(_js(_iv(uri,"toString",_DS,_EA)));
+return _iv(jar?_zipFsp:_defFsp,"getFileSystem","(Ljava/net/URI;)Ljava/nio/file/FileSystem;",[uri]);}})},false,true);}
 // org/apache/commons/codec/digest/DigestUtils (fallbackOnly, pure FIPS 180-4 SHA-256 & SHA-1)
 if(!rt.nativeClasses.has("org/apache/commons/codec/digest/DigestUtils")){
 const _K256=new Uint32Array([
@@ -50023,8 +50029,11 @@ fM.compareTo=fM["compareTo(Ljava/lang/Object;)I"];fM.equals=fM["equals(Ljava/lan
 fM.list=function(flt){return flt===undefined?fM["list()[Ljava/lang/String;"].call(this):fM["list(Ljava/io/FilenameFilter;)[Ljava/lang/String;"].call(this,flt);};
 fM.listFiles=function(flt){if(flt===undefined||flt===null)return fM["listFiles()[Ljava/io/File;"].call(this);return _iio(flt,_JI+"FileFilter")?fM["listFiles(Ljava/io/FileFilter;)[Ljava/io/File;"].call(this,flt):fM["listFiles(Ljava/io/FilenameFilter;)[Ljava/io/File;"].call(this,flt);};
 _reg(_JIF,{methods:fM});
-// Path.toFile keeps a relative path relative
-if(NC(_PTH))_reg(_PTH,{methods:{"toFile()Ljava/io/File;"(){return mkF(fnorm(S(_iv(this,"toString","()Ljava/lang/String;",_EA))));},toFile(){return mkF(fnorm(S(_iv(this,"toString","()Ljava/lang/String;",_EA))));}}});
+// Path.toFile keeps a relative path relative; a path in a zip has no File
+const pToFile=function(){
+if(this._zfs)throw _mEx(_JL+"UnsupportedOperationException",null);
+return mkF(fnorm(S(_iv(this,"toString","()Ljava/lang/String;",_EA))));};
+if(NC(_PTH))_reg(_PTH,{methods:{"toFile()Ljava/io/File;":pToFile,toFile:pToFile}});
 // ---- java.nio.file.Files: children resolve against the directory as given, walks are depth-first pre-order
 const pstr=(p)=>S(_iv(p,"toString","()Ljava/lang/String;",_EA));
 const pIsDir=(p)=>_toZ(_is(_FSS,"isDirectory","(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z",[p,noLinks()]));
@@ -50836,6 +50845,12 @@ _reg(_JIF,{methods:{"<init>(Ljava/net/URI;)V":fileFromUri,"<init>":fileInitAny,"
 // String.getBytes(UTF_8): an unpaired surrogate becomes '?'
 const utf8Bytes=(s)=>{const out=[];for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);if(c<0x80){out.push(c);continue;}if(c<0x800){out.push(0xC0|(c>>6),0x80|(c&63));continue;}if(c>=0xD800&&c<=0xDFFF){const d=i+1<s.length?s.charCodeAt(i+1):0;if(c<=0xDBFF&&d>=0xDC00&&d<=0xDFFF){const cp=((c-0xD800)<<10)+(d-0xDC00)+0x10000;i++;out.push(0xF0|(cp>>18),0x80|((cp>>12)&63),0x80|((cp>>6)&63),0x80|(cp&63));}else out.push(0x3F);continue;}out.push(0xE0|(c>>12),0x80|((c>>6)&63),0x80|(c&63));}return out;};
 const pathToUri=function(){
+if(this._zfs){
+const z=this._zfs,f=_is(_JNF+"Path","of","(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;",[z.host,_oa(_STR,0)]);
+const q=utf8Bytes(_js(_iv(_iv(this,"toAbsolutePath","()Ljava/nio/file/Path;",_EA),"toString","()Ljava/lang/String;",_EA)));
+let t="";
+for(let i=0;i<q.length;i++)t+=mt(q[i],UP_PATH)?String.fromCharCode(q[i]):esc2(q[i]);
+return fromStr(rt.newInstance(UC,undefined),"jar:"+_js(_iv(pathToUri.call(f),"toString","()Ljava/lang/String;",_EA))+"!"+t,false);}
 const abs=_iv(this,"toAbsolutePath","()Ljava/nio/file/Path;",_EA);
 const s=_js(_iv(abs,"toString","()Ljava/lang/String;",_EA));
 let sb="file:///";
@@ -50854,6 +50869,7 @@ if(uri==null)throw _mEx(_NPE,"Cannot invoke \"java.net.URI.getScheme()\" because
 const U=st(uri);
 if(U.scheme===null)throw iae("Missing scheme");
 if(!eqIC(U.scheme,"file")){
+if(eqIC(U.scheme,"jar")&&rt._zipFs)return rt._zipFs.path(uri);
 if(oldPfu)return oldPfu.call(this,uri);
 throw _mEx(_JNF+"FileSystemNotFoundException","Provider \""+U.scheme+"\" not installed");}
 if(U.path===null)throw iae("URI is not hierarchical");
