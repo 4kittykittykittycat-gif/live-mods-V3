@@ -28775,6 +28775,56 @@ ms["equals(Ljava/lang/Object;)Z"]=eqFn;ms.equals=eqFn;
 ms["hashCode()I"]=hcFn;ms.hashCode=hcFn;
 ms["toString()Ljava/lang/String;"]=tsFn;ms.toString=tsFn;
 _reg(nm,{fallbackOnly:true,methods:ms});}}
+/*oshi-v1*/
+// OSHI asks the system through native libraries. A page answers what the JVM itself knows, processors and memory;
+// for the rest it says what OSHI says where the system keeps something to itself: "unknown", 0 or an empty list.
+{const os="oshi/",hw=os+"hardware/",cpu=hw+"CentralProcessor",pe=os+"PlatformEnum",peD="L"+pe+";",LIST="()Ljava/util/List;",peF={},LONG="()J";
+const peArr=[["MACOS","macOS"],["LINUX","Linux"],["WINDOWS","Windows"],["SOLARIS","Solaris"],["FREEBSD","FreeBSD"],["OPENBSD","OpenBSD"],["WINDOWSCE","Windows CE"],["AIX","AIX"],["ANDROID","Android"],["GNU","GNU"],["KFREEBSD","kFreeBSD"],["NETBSD","NetBSD"],["UNKNOWN","Unknown"]]
+.map(([n,title],i)=>peF[n]={__cls:pe,_enumName:n,_ordinal:i,_title:title});
+const peOf=function(i){return i>=0&&i<12?peArr[i]:peF.UNKNOWN;};
+_reg(pe,{fallbackOnly:true,superName:_JL+"Enum",staticFields:peF,staticMethods:{
+["values()["+peD](){const r=_oa(pe,13);peArr.forEach((p,i)=>r[i]=p);return r;},
+["valueOf("+_LS+")"+peD](s){if(s==null)throw _mEx(_NPE,"Name is null");const p=peArr.find(x=>x._enumName===_js(s));if(!p)throw _mEx(_IAE,"No enum constant oshi.PlatformEnum."+_js(s));return p;},
+["getValue(I)"+peD]:peOf,["getName(I)"+_LS](i){return peOf(i)._title;}},
+methods:{["getName()"+_LS](){return this._title;}}});
+const ask=(n,d)=>_iv(_is(_JL+"Runtime","getRuntime","()Ljava/lang/Runtime;",_EA),n,d,_EA);
+const list=items=>{const l=_ni(_JU+"ArrayList",_EA);for(const x of items)_ii(l,_COL,"add",_DOZ,[x]);return l;};
+const cores=()=>Math.max(1,ask("availableProcessors","()I")|0),unknown=()=>"unknown",total=()=>BigInt(ask("maxMemory",LONG));
+const idM={};
+for(const n of["getVendor","getName","getFamily","getModel","getStepping","getProcessorID","getIdentifier","getMicroarchitecture"])idM[n+"()"+_LS]=unknown;
+_reg(cpu+"$ProcessorIdentifier",{fallbackOnly:true,methods:_OA(idM,{"isCpu64bit()Z":_RET1,"getVendorFreq()J"(){return -1n;}})});
+_reg(cpu+"$PhysicalProcessor",{fallbackOnly:true,methods:{"getPhysicalPackageNumber()I":_RET0,"getPhysicalProcessorNumber()I"(){return this._n;},"getEfficiency()I":_RET0,["getIdString()"+_LS](){return"";}}});
+_reg(cpu+"$LogicalProcessor",{fallbackOnly:true,methods:{"getProcessorNumber()I"(){return this._n;},"getPhysicalProcessorNumber()I"(){return this._n;},"getPhysicalPackageNumber()I":_RET0,"getNumaNode()I":_RET0,"getProcessorGroup()I":_RET0}});
+const each=c=>()=>list(Array.from({length:cores()},(_x,n)=>({__cls:cpu+"$"+c,_n:n})));
+_reg(cpu,{fallbackOnly:true,isInterface:true,methods:{["getProcessorIdentifier()L"+cpu+"$ProcessorIdentifier;"](){return{__cls:cpu+"$ProcessorIdentifier"};},
+"getLogicalProcessorCount()I":cores,"getPhysicalProcessorCount()I":cores,"getPhysicalPackageCount()I":_RET1,"getMaxFreq()J"(){return -1n;},
+["getPhysicalProcessors"+LIST]:each("PhysicalProcessor"),["getLogicalProcessors"+LIST]:each("LogicalProcessor")}});
+_reg(hw+"GlobalMemory",{fallbackOnly:true,isInterface:true,methods:{"getTotal()J":total,"getPageSize()J"(){return 65536n;},
+"getAvailable()J"(){return total()-BigInt(ask("totalMemory",LONG))+BigInt(ask("freeMemory",LONG));},["getPhysicalMemory"+LIST](){return list([]);}}});
+_reg(hw+"GraphicsCard",{fallbackOnly:true,isInterface:true});
+_reg(hw+"PhysicalMemory",{fallbackOnly:true});
+const halM={["getProcessor()L"+cpu+";"](){return{__cls:cpu};},["getMemory()L"+hw+"GlobalMemory;"](){return{__cls:hw+"GlobalMemory"};}};
+for(const n of["GraphicsCards","DiskStores","LogicalVolumeGroups","PowerSources","NetworkIFs","Displays","SoundCards"])halM["get"+n+LIST]=function(){return list([]);};
+_reg(hw+"HardwareAbstractionLayer",{fallbackOnly:true,isInterface:true,methods:halM});
+_reg(os+"SystemInfo",{fallbackOnly:true,methods:{"<init>()V":_NOOP,["getHardware()L"+hw+"HardwareAbstractionLayer;"](){return{__cls:hw+"HardwareAbstractionLayer"};}},
+staticMethods:{["getCurrentPlatform()"+peD](){return peF.UNKNOWN;}}});
+const KI=[1024n,1048576n,1073741824n,1099511627776n,1125899906842624n,1152921504606846976n],K=[1000n,1000000n,1000000000n,1000000000000n,1000000000000000n,1000000000000000000n];
+const units=(v,by,names,exact)=>{let i=by.length-1;while(v<by[i])i--;return(exact&&v%by[i]===0n?String(v/by[i]):(Number(v)/Number(by[i])).toFixed(1))+" "+names[i];};
+const bytesText=(v,by,names,exact)=>v===1n?"1 byte":v<by[0]?v+" bytes":units(v,by,names,exact);
+_reg(os+"util/FormatUtil",{fallbackOnly:true,staticMethods:{
+["formatBytes(J)"+_LS](v){return bytesText(BigInt(v),KI,["KiB","MiB","GiB","TiB","PiB","EiB"],true);},
+["formatBytesDecimal(J)"+_LS](v){return bytesText(BigInt(v),K,["KB","MB","GB","TB","PB","EB"],false);},
+["formatHertz(J)"+_LS](v){v=BigInt(v);return v<K[0]?v+" Hz":units(v,K,["KHz","MHz","GHz","THz","PHz","EHz"],true);}}});
+const SUP="L"+_JUF+"Supplier;",memo=function(s,ttl){
+if(s==null)throw _mEx(_NPE,null);
+let at=null,v=null;
+return{__cls:os+"util/Memoizer$Kept",__interfaces:[_JUF+"Supplier"],_get:get};
+function get(){
+const now=BigInt(_is(_JL+"System","nanoTime",LONG,_EA));
+if(at===null||ttl>=0n&&now-at>=ttl){v=_ii(s,_JUF+"Supplier","get",_DO,_EA);at=now;}
+return v;}};
+_reg(os+"util/Memoizer$Kept",{fallbackOnly:true,interfaces:[_JUF+"Supplier"],methods:{["get"+_DO](){return this._get();}}});
+_reg(os+"util/Memoizer",{fallbackOnly:true,staticMethods:{["memoize("+SUP+")"+SUP](s){return memo(s,-1n);},["memoize("+SUP+"J)"+SUP](s,ttl){return memo(s,BigInt(ttl));},"defaultExpiration()J"(){return 300000000n;}}});}
 // org/slf4j/helpers/{FormattingTuple,MessageFormatter} (fallbackOnly, SLF4J 1.7/2.0 contract)
 {const _ftCls="org/slf4j/helpers/FormattingTuple",_mfCls="org/slf4j/helpers/MessageFormatter";
 const _mkFt=function(msg,args,thr){return{__cls:_ftCls,_message:msg==null?null:_js(msg),_argArray:args||null,_throwable:thr||null};};
