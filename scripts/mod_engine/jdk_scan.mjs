@@ -1,11 +1,15 @@
 // Which JDK classes, methods and fields do the corpus mods name, and does the runtime have them?
 //
-//   node --stack-size=4000 scripts/mod_engine/jdk_scan.mjs [--corpus build/mod-corpus] [--out build/jdk-scan]
-//        [--jdk <home>] [--only slug,slug] [--mode engine|simple|both] [--top 120] [--verify 200]
+//   node --stack-size=7200 scripts/mod_engine/jdk_scan.mjs [--packs build/mod-engine] [--jdk <home>]
+//        [--corpus build/mod-corpus] [--out build/jdk-scan] [--mode client,server,simple] [--only slug,slug]
+//        [--top 120] [--verify 200]
 //
 // Reads every class of every corpus jar (nested jars too, no multi-release copies) and asks the runtime itself
-// whether each reference lands on something real: the lookups below are the ones a call site makes. The engine
-// runtime is what players get, the simple one is what the quick harness runs. Writes <out>/gaps.json and gaps.txt.
+// whether each reference lands on something real: the lookups below are the ones a call site makes. client and server
+// are the two sides of the mod engine, which is what players get; simple is what the quick harness runs.
+// --packs names the folder with the engine's class packs and call table (prepare.py writes them). Without one the
+// engine starts with an empty table and build/mc-classes.zip, which gives the same answers for the JDK's classes.
+// MOD_HARNESS_JS_DIR picks another translator and bridge. Writes <out>/gaps.json and gaps.txt.
 //
 // Statuses: class     the runtime makes up an empty class for the name
 //           member    the call or read ends in a recorded stub
@@ -294,13 +298,30 @@ const question = ref => {
 };
 
 // ---- the runtime
-/** A runtime as the page has it. engine: the one that works on the game's own classes, here with an empty call table. */
-export async function startRuntime(engine) {
-    const {createClientSandbox} = await import("../mod_parity_harness.mjs");
-    const sb = createClientSandbox();
-    if (engine) sb.g.__minecraftEngineMode = {table: {classes: [], allocs: [], strings: []}, ported: {}};
-    const rt = sb.T.getSharedRuntime();
-    if (engine !== (rt._engine !== null)) throw Error("Wrong kind of runtime");
+/**
+ * A runtime as the page (client) or the worker of the integrated server (server) has it, or the harness's simple one.
+ * With the engine's packs every export of the game answers null: enough to ask what resolves, and to run JDK code.
+ */
+export async function startRuntime(mode, packs) {
+    const {createClientSandbox, createServerSandbox} = await import("../mod_parity_harness.mjs");
+    const server = mode === "server", sb = server ? createServerSandbox() : createClientSandbox(), T = sb.T;
+    const read = f => new Uint8Array(fs.readFileSync(path.join(packs, f)));
+    let rt;
+    sb.provided = new Set();
+    if (mode === "simple") rt = T.getSharedRuntime();
+    else if (packs) {
+        sb.g.__minecraftMcClassPack = read("engine-classes.zip");
+        const engine = T.engineMods({side: mode, jars: [], table: JSON.parse(fs.readFileSync(path.join(packs, "engine-table.json"), "utf8"))});
+        const none = new Proxy({}, {get: (t, k) => typeof k === "string" && /^[taxf]_/.test(k) ? () => null : undefined, has: () => true});
+        try { engine.attach(none); } catch { /* without the game's own thread object */ }
+        rt = engine.runtime;
+        // The annotation processing API comes as class files with Mixin.
+        for (const e of readZip(read("mixin-classes.zip")).entries) if (e.name.startsWith("javax/")) sb.provided.add(e.name.slice(0, -6));
+    } else {
+        sb.g.__minecraftEngineMode = {table: {classes: [], allocs: [], strings: []}, ported: {}};
+        rt = server ? T.getServerRuntime({}) : T.getSharedRuntime();
+    }
+    if ((mode === "simple") !== (rt._engine === null)) throw Error("Wrong kind of runtime");
     return {sb, rt};
 }
 
@@ -378,7 +399,7 @@ export class Oracle {
         const own = this.fact(question(ref)), open = own === undefined ? c.isInterface : own !== null && own.split(" ")[0].includes("a");
         if (!heirs.length) return {status: open ? "abstract" : "member"};
         if (!lacking.length) return open ? null : {status: "partial", note: "only its subclasses have it"};
-        return {status: lacking.length === heirs.length ? open ? "abstract" : "member" : "partial", note: "missing in " + lacking.slice(0, 5).join(" ") + (lacking.length > 5 ? " ..." : "")};
+        return {status: lacking.length === heirs.length ? open ? "abstract" : "member" : "partial", lacking};
     }
 
     /** Supertypes the class has in the JDK and not here. */
@@ -444,7 +465,7 @@ export function runs(T, rt, ref, n, receiver) {
 function main() {
     const {values: v} = parseArgs({options: {
         corpus: {type: "string", default: "build/mod-corpus"}, out: {type: "string", default: "build/jdk-scan"}, jdk: {type: "string", default: ""},
-        only: {type: "string", default: ""}, mode: {type: "string", default: "both"}, top: {type: "string", default: "120"}, verify: {type: "string", default: "0"}}});
+        only: {type: "string", default: ""}, mode: {type: "string", default: "client,server"}, packs: {type: "string", default: ""}, top: {type: "string", default: "120"}, verify: {type: "string", default: "0"}}});
     return scan(v);
 }
 
@@ -480,8 +501,8 @@ async function scan(v) {
 
     const report = {generated: new Date().toISOString(), jars: jars.size, classes: corpus.classes, references: refs.length, modes: {}};
     const text = [];
-    for (const mode of v.mode === "both" ? ["engine", "simple"] : [v.mode]) {
-        const {sb, rt} = await startRuntime(mode === "engine");
+    for (const mode of v.mode.split(",")) {
+        const {sb, rt} = await startRuntime(mode, v.packs);
         const oracle = new Oracle(rt, facts), uses = corpus.uses(slug => sb.T.isImpossibleModId(ids.get(slug) || slug) || sb.T.isImpossibleModId(slug));
         const gaps = [], classes = new Map(), seen = new Set();
         let fine = 0, dead = 0, foreign = 0;
@@ -491,7 +512,7 @@ async function scan(v) {
             const u = uses[i], owner = ref.split(" ")[1];
             if (!u.mods.size) { dead++; return; }
             if (facts && (!facts.get("C " + owner) || !facts.get(question(ref)))) { foreign++; return; }
-            const a = oracle.ask(ref);
+            const a = sb.provided.has(owner) ? null : oracle.ask(ref);
             if (!a) fine++;
             else if (a.status === "class") {
                 let c = classes.get(owner);
@@ -500,7 +521,7 @@ async function scan(v) {
                 for (const s of u.sites) if (c.sites.length < 6) c.sites.push(s);
                 c.kinds.add(ref[0]);
                 if (ref.split(" ").length > 2) c.members.push(ref + " x" + u.mods.size);
-            } else gaps.push(row(ref, a.status, a.note, u));
+            } else gaps.push({...row(ref, a.status, a.note, u), lacking: a.lacking});
             if (!seen.has(owner)) {
                 seen.add(owner);
                 const lacks = oracle.casts(owner);
@@ -508,6 +529,15 @@ async function scan(v) {
             }
         });
         for (const [owner, c] of classes) gaps.push({...row("C " + owner, "class", [...c.kinds].join(""), c), members: c.members.sort((a, b) => b.slice(b.lastIndexOf("x") + 1) - a.slice(a.lastIndexOf("x") + 1))});
+        // Subclasses that are abstract there in the JDK as well, or are no business of the JDK's, lack nothing.
+        const ask = new Set(), heir = (g, h) => question(g.ref).replace(/\S+$/, h);
+        for (const g of gaps) if (g.status === "partial" && g.lacking) for (const h of g.lacking) if (isJdk(h)) ask.add(heir(g, h)).add("C " + h);
+        const more = facts && ask.size ? jdkFacts(v.jdk, [...ask]) : null;
+        for (const g of gaps.filter(x => x.lacking)) {
+            if (g.status === "partial") g.lacking = g.lacking.filter(h => isJdk(h) && !(more && (more.get(heir(g, h)) || "").split(" ")[0].includes("a")));
+            g.note = "missing in " + g.lacking.slice(0, 5).join(" ") + (g.lacking.length > 5 ? " ..." : "");
+            if (g.status === "partial" && !g.lacking.length) { gaps.splice(gaps.indexOf(g), 1); fine++; }
+        }
         gaps.sort((a, b) => b.mods.length - a.mods.length || b.loads - a.loads || (a.ref < b.ref ? -1 : 1));
         // Run a part of what the lookups call missing, and as many that they call present, and compare.
         const check = {run: 0, wrong: []}, wantRuns = Number(v.verify);
