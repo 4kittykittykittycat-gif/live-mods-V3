@@ -111,6 +111,10 @@
   {
    "line": "\\[mod:Mod Menu \\| FabricIconHandler\\] Invalid mod icon for icon source (?:customvillagertrades: assets/examplemod/icon\\.png|ohthetreesyoullgrow: icon\\.png|polylib: polylib\\.png|storagedrawers: icon\\.png|yuushya: pack\\.png)",
    "why": "fabric.mod.json of these five names an icon that is not in the jar (checked in each archive); FabricIconHandler.createIcon logs the failed read with Logger.error on a desktop too."
+  },
+  {
+   "line": "\\[mod:Mod Menu \\| FabricIconHandler\\] (?:Invalid mod icon for icon source mcwstairs: assets/mcwpaths/icon\\.png|Mod icon must be a square for icon source bhmenu: assets/bhmenu/textures/gui/serverlistbanner/icon\\.png)",
+   "why": "Macaw's Stairs names the icon of another mod, which is not in its jar; the Bisect mod's icon is not square (both checked in the archives). FabricIconHandler.createIcon logs both with Logger.error on a desktop too."
   }
  ],
  "plasmo-voice": [
@@ -199,12 +203,6 @@
   {
    "line": "\\[mod:Mod Menu\\] Mod appleskin provides a broken implementation of ModMenuApi \\[java/lang/RuntimeException: cloth-config not loaded\\]",
    "why": "AppleSkin's ModMenuApi throws exactly this RuntimeException when FabricLoader has no mod cloth-config, which is optional; Mod Menu logs what its factory throws."
-  }
- ],
- "immersive-paintings": [
-  {
-   "line": "\\[ERROR\\] minecraft - Block-attached entity at invalid position: null",
-   "why": "The deep check summons the mod's paintings by /summon without block_pos; vanilla's BlockAttachedEntity.readAdditionalSaveData logs this with LOGGER.error when the tag has none."
   }
  ]
 }
