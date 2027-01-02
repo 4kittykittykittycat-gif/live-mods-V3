@@ -6686,7 +6686,14 @@ locals,
 stack:[],
 exTable:code.exceptionTable||_EA,
 retDesc:mDesc.ret,
-isStatic};}
+isStatic,
+run:-1,
+from:0};}
+/** A call that was run step by step has come back. */
+function noteReturn(fiber,frame,ops){
+const md=frame.method;
+if(frame.run===fiber._runs&&ops-frame.from<SHOWN_OPS)md._short=(md._short|0)+1;
+else if(!(md._short<0))md._short=0;}
 function bgPushRet(stack,retDesc,val){
 if(!retDesc||retDesc==="V")return;
 if(retDesc==="J"){
@@ -7064,6 +7071,7 @@ while(turns.length>0&&!rt._bgActiveFiber&&!rt._bgSteppingFromMain){turns.shift()
 return n;};
 /** Lets everything else go on until cond holds; false when nothing is left that could make it true. */
 const blockUntil=function(cond,limitMs){
+rt._waitedBelow++;
 const end=bgNowMs()+limitMs;
 for(let idle=0;idle<3;){
 if(cond())return true;
@@ -7716,6 +7724,60 @@ if(ok===null)return later();
 if(!ok)return false;}}
 md._whole={at:ix.version,ok:true};
 return true;}
+/** Methods of which nothing can be proven because a call goes through a lambda, or to one of very many classes, show what
+    they do: after SHOWN calls in a row that came back within one turn and soon, they run compiled as well. Not if
+    something in reach waits for sure, and no longer once a call waited or took long. */
+// A cache waits only where another thread is just loading the same thing, and that one goes on meanwhile.
+const CACHES=/^com\/(?:google\/common\/cache|github\/benmanes\/caffeine\/cache)\//;
+const SHOWN=16,SHOWN_OPS=20000,SHOWN_MS=25;
+function hasShown(rt,fiber,cls,md){
+return md._short>=SHOWN&&!othersInside(rt,fiber)&&!mightWait(rt,cls,md);}
+/** Another thread was stopped inside a synchronized block: compiled code would walk in as well. */
+function othersInside(rt,fiber){
+for(const f of rt._monKeepers)if(f!==fiber&&!f.done)return true;
+return false;}
+function mightWait(rt,cls,md){
+const ix=waitIndex(rt);
+if(md._mightWait===undefined||md._mightWaitAt!==ix.natives){
+if(md._askIn>0){md._askIn--;return true;}
+ix.left=600;
+if(reachesWait(rt,ix,cls,md)===null){
+md._askIn=md._asked=Math.min(1024,(md._asked||0)*2+1);
+return true;}}
+return md._mightWait;}
+/** Whether a call that is known to wait, or that runs what somebody else handed over, is in reach; null when that is too far to look. */
+function reachesWait(rt,ix,cls,md){
+if(md._mightWait!==undefined&&md._mightWaitAt===ix.natives)return md._mightWait;
+if(md._whole!==undefined&&md._whole.ok)return false;
+if(--ix.left<0)return null;
+const say=function(v){md._mightWait=v;md._mightWaitAt=ix.natives;return v;};
+say(false); // for one that calls itself
+if(!md.code)return false;
+const cp=cls.cp,insns=decodeCodeForBg(md.code,cp).insns;
+for(let i=0;i<insns.length;i++){
+const op=insns[i].op;
+if(op===0xA8||op===0xC9||op===0xA9)return say(true);
+if(op<0xB6||op>0xB9)continue;
+const ref=cp[insns[i].idx],k=ref.name+ref.descriptor;
+if(ref.strInit!==undefined||CACHES.test(ref.owner))continue;
+if(CALLS_BACK.test(ref.owner)&&!ref.owner.startsWith("java/util/function/")&&!(ref.owner===_JL+"Thread"&&ASKS_THREAD.test(ref.name)))return say(true);
+const to=rt._resolveClassNoInit(ref.owner);
+if(!to||ix.waits.has(k)&&mayWait(rt,to,k))return say(true);
+let behind;
+if(op===0xB7||op===0xB8){
+let c=to;
+while(c&&!c.isNative&&!c.isStub&&c._eng===undefined&&!(c.methodDefs&&c.methodDefs[k]))c=c.superName?rt._resolveClassNoInit(c.superName):null;
+if(!c||c.isNative||c.isStub||c._eng!==undefined)continue;
+behind=[c];
+}else{
+if(COLLECTIONS.test(ref.owner)&&ASKS_COLLECTION.test(ref.name)||GAME_DATA.test(ref.owner))continue;
+behind=implsOf(rt,ix,to,k);
+if(behind.length>24)continue;}
+for(const c of behind){
+const r=reachesWait(rt,ix,c,c.methodDefs[k]);
+if(r===null){md._mightWait=undefined;return null;}
+if(r)return say(true);}}
+return false;}
 function reaches(rt,asked,c){
 for(const to of asked)if(to.isInterface||rt._isAssignableFrom(c.name,to.name))return true;
 return false;}
@@ -7912,9 +7974,9 @@ try{l.made=loopMethod(rt,frame,frame.idx,last);}
 catch(e){l.made=null;if(typeof console!=="undefined")console.warn("[EaglerJvmTranslator] loop of "+frame.cls.name+"."+frame.method.name+":",formatErrorShort(e));}
 if(l.made===null)return false;}
 const m=l.made;
-if(!neverWaits(rt,frame.cls,m.md)){
+if(!neverWaits(rt,frame.cls,m.md)&&(othersInside(rt,rt._bgActiveFiber)||mightWait(rt,frame.cls,m.md))){
 // What cannot be told yet may be later, when more classes are there.
-l.passes=m.md._whole!==undefined&&!m.md._whole.ok?-1e9:LOOP_HOT-4000;
+l.passes=m.md._mightWait===true?-1e9:LOOP_HOT-4000;
 return false;}
 if(m.fn===null)m.fn=compileJvmMethod(rt,frame.cls,m.md);
 loopEnd=Math.max(deadlineMs,bgNowMs()+1);loopPasses=0;
@@ -7932,6 +7994,7 @@ curBgFiberAny=fiber;
 rt._bgNativeDepth=0;
 fiber.state="RUNNABLE";
 fiber._interruptibleWait=false;
+fiber._runs=(fiber._runs|0)+1;
 let ops=0,lastFrame=null,lastIdx=0;
 try{
 if(fiber._pendingInterrupt){
@@ -8132,6 +8195,7 @@ case 0xAC:case 0xAE:case 0xB0:{
 const rv=S.pop();
 const rd=frame.retDesc;
 fiber.frames.pop();
+if(frame.run>=0)noteReturn(fiber,frame,ops);
 if(frame.end)frame.end(rv,null);
 else if(fiber.frames.length>0)bgPushRet(fiber.frames[fiber.frames.length-1].stack,rd,rv);
 else{fiber._ret=rv;bgFinishFiber(rt,fiber);return ops;}
@@ -8140,12 +8204,14 @@ case 0xAD:case 0xAF:{
 const rv=S.pop();S.pop();
 const rd=frame.retDesc;
 fiber.frames.pop();
+if(frame.run>=0)noteReturn(fiber,frame,ops);
 if(frame.end)frame.end(rv,null);
 else if(fiber.frames.length>0)bgPushRet(fiber.frames[fiber.frames.length-1].stack,rd,rv);
 else{fiber._ret=rv;bgFinishFiber(rt,fiber);return ops;}
 break;}
 case 0xB1:{
 fiber.frames.pop();
+if(frame.run>=0)noteReturn(fiber,frame,ops);
 if(frame.end)frame.end(undefined,null);
 if(fiber.frames.length===0){bgFinishFiber(rt,fiber);return ops;}
 break;}
@@ -8326,17 +8392,28 @@ const targetFn=found.fn;
 if(targetFn.__locks!==undefined&&monitorTaken(rt,fiber,isStatic?rt.getClassObject(targetFn.__locks):recv)){
 bgRepushInvoke(S,!isStatic,recv,pd.params,args);
 return ops-1;}
-if(targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code&&!neverWaits(rt,targetFn.__clsObj,targetFn.__methodDef)&&!(targetFn.__methodDef._weaves&&targetFn.__methodDef._weaves.length)&&fiber.frames.length<96){
+const tmd=targetFn.__isCompiled&&targetFn.__methodDef&&targetFn.__methodDef.code?targetFn.__methodDef:null;
+let shown=false;
+if(tmd!==null&&!(tmd._weaves&&tmd._weaves.length)&&fiber.frames.length<96&&!neverWaits(rt,targetFn.__clsObj,tmd)&&!(shown=hasShown(rt,fiber,targetFn.__clsObj,tmd))){
 frame.idx++;
 const callA=isStatic?args:(args.length===0?[recv]:[recv].concat(args));
-fiber.frames.push(makeBgFrame(targetFn.__clsObj,targetFn.__methodDef,callA));
+const next=makeBgFrame(targetFn.__clsObj,tmd,callA);
+next.run=fiber._runs;
+next.from=ops;
+fiber.frames.push(next);
 break;}
 frame.idx++;
 try{
 let rv;
 if(targetFn.__isCompiled){
-if(targetFn.__methodDef&&targetFn.__methodDef.code)rt._bgNativeDepth=1;
+if(tmd!==null)rt._bgNativeDepth=1;
+const began=tmd!==null?bgNowMs():0,waited=rt._waitedBelow;
 rv=rt._callFound(found,isStatic?undefined:recv,args,ref.descriptor);
+if(tmd!==null){
+const took=bgNowMs()-began;
+if(shown&&(took>SHOWN_MS||rt._waitedBelow!==waited))tmd._short=-1000;
+// One call may be worth a whole turn: look at the clock.
+if(took>0.1)ops=(ops|63)+1;}
 }else{
 // Only a method that waits itself may hand the thread over here; one that calls back would lose its place.
 if(targetFn.__waits!==true)rt._bgNativeDepth=1;
@@ -55404,6 +55481,7 @@ _bgThreads:[],
 _bgNextId:2,
 _bgActiveFiber:null,
 _bgNativeDepth:0,
+_waitedBelow:0,
 _bgVirtualNowMs:0,
 _bgLastWallMs:0,
 _bgSpentMs:0,
@@ -55428,14 +55506,20 @@ if(this._bgTurns||typeof setInterval!=="function")return;
 const rt=this;
 let said=false,last=bgNowMs(),rest=0;
 // One compiled pass of theirs may take longer than their turn. In a world the frames then come first for a while.
-const playing=function(){try{
+let inWorld=false,askedAt=-1e9;
+const playing=function(){
+if(bgNowMs()-askedAt<500)return inWorld;
+askedAt=bgNowMs();
+return inWorld=hasLevel();};
+const hasLevel=function(){try{
 const mc=rt.getStatic("net/minecraft/client/Minecraft","instance","Lnet/minecraft/client/Minecraft;");
 return mc!=null&&rt.getField(mc,"net/minecraft/client/Minecraft","level","Lnet/minecraft/client/multiplayer/ClientLevel;")!=null;
 }catch(e){return false;}};
 this._bgTurns=setInterval(function(){
 if(rt._bgActiveFiber||rt._bgSteppingFromMain)return;
-const now=bgNowMs(),end=now+Math.min(40,Math.max(3,(now-last)/4));
-if(now<rest)return;
+const now=bgNowMs();
+if(now<rest||!rt.hasBackgroundWork()&&!rt._runDueTasks)return;
+const end=now+(playing()?Math.min(30,Math.max(2,(now-last)/6)):Math.min(40,Math.max(3,(now-last)/4)));
 try{
 if(rt._runDueTasks)rt._runDueTasks();
 for(let left=end-now;left>0&&rt.hasBackgroundWork()&&rt.stepBackgroundThreads(left)>0;)left=end-bgNowMs();
@@ -55458,6 +55542,7 @@ _isKnownConcreteDefinedClass(name){
 const defC=rawMapGet.call(definedClasses,name);
 return!!(defC&&!defC.isInterface&&!defC.isStub&&defC.superName!==_JLR+"Proxy");},
 _advanceSleepClock(ms){
+this._waitedBelow++;
 const n=typeof ms==="bigint"?Number(ms):Number(ms||0);
 const delta=Number.isFinite(n)?Math.max(1,Math.min(Math.trunc(n),5000)):1;
 this._sleepOffsetMs=(this._sleepOffsetMs||0)+delta;},
