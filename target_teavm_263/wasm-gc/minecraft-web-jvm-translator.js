@@ -82508,7 +82508,8 @@ const x=rt.invokeInterface(it,_JU+"Iterator","next",_DO,_EA);
 rt.invokeInterface(f,_MAP,"put",_DOOO,[rt.invokeInterface(x,_JU+"Map$Entry","getKey",_DO,_EA),rt.invokeInterface(x,_JU+"Map$Entry","getValue",_DO,_EA)]);}
 }else for(let it=call(v,"iterator","()Ljava/util/Iterator;");rt.invokeInterface(it,_JU+"Iterator","hasNext","()Z",_EA);)
 rt.invokeInterface(f,_COL,"add",_DOZ,[rt.invokeInterface(it,_JU+"Iterator","next",_DO,_EA)]);}
-for(const k of _OK(v))if(k!=="__cls"&&(cn!==ENGINE_DFS||k!=="_nfs"))v[k]=undefined;
+// Gone, not undefined: what copies a collection asks whether it has a field (a copy of such a list was empty).
+for(const k of _OK(v))if(k!=="__cls"&&(cn!==ENGINE_DFS||k!=="_nfs")&&!Reflect.deleteProperty(v,k))v[k]=undefined;
 v.__cls=itsClass(o.__e,kind).name;
 return keep(v,o.__e);}
 /** Classes that cross by what they are rather than by their exact name: subclasses and the JDK's hidden ones. */
