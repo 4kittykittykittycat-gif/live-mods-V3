@@ -8415,8 +8415,7 @@ rv=rt._callFound(found,isStatic?undefined:recv,args,ref.descriptor);
 if(tmd!==null){
 const took=bgNowMs()-began;
 if(shown&&(took>SHOWN_MS||rt._waitedBelow!==waited))tmd._short=-1000;
-// One call may be worth a whole turn: look at the clock.
-if(took>0.1)ops=(ops|63)+1;}
+}
 }else{
 // Only a method that waits itself may hand the thread over here; one that calls back would lose its place.
 if(targetFn.__waits!==true)rt._bgNativeDepth=1;
