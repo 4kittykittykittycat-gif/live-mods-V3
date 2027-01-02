@@ -15,6 +15,8 @@ public final class WebWorkerInbox {
 
 	private static final long STARVE_LOG_MS = 250L;
 	private static final long LOG_EVERY_MS = 1000L;
+	private static final long BEHIND_MS = 100L;
+	private static final long MAX_CATCH_UP_NANOS = 250_000_000L;
 	private static final int INITIAL_CAPACITY = 64;
 	private static final int MAX_RETAIN_CAPACITY = 4096;
 
@@ -223,6 +225,23 @@ public final class WebWorkerInbox {
 
 	public int size() {
 		return this.count;
+	}
+
+	/** How long the oldest message has waited, 0 when there is none. */
+	public long oldestWaitMs() {
+		return this.count == 0 ? 0L : Math.max(0L, now() - this.arrivals[this.head]);
+	}
+
+	/**
+	 * The time a frame may spend on messages. A fixed few milliseconds are enough at 60 frames a second, but at five the
+	 * messages of a whole fifth of a second wait for them, the queue grows without end and the player sees the world of
+	 * many seconds ago. So once messages wait, a third of the time a frame takes goes to them.
+	 */
+	public static long frameBudgetNanos(final long usualNanos, final long waitedMs, final long lastFrameNanos) {
+		if (waitedMs < BEHIND_MS || lastFrameNanos <= 0L) {
+			return usualNanos;
+		}
+		return Math.max(usualNanos, Math.min(lastFrameNanos / 3L, MAX_CATCH_UP_NANOS));
 	}
 
 	public void clear() {

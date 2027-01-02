@@ -756,6 +756,7 @@ public class WebMain {
 			return;
 		}
 		long[] mark = frameMarks;
+		long previousFrameStart = mark[0];
 		mark[0] = System.nanoTime();
 		frameStartMs = mark[0] / 1_000_000L;
 		frameAttempts++;
@@ -778,6 +779,9 @@ public class WebMain {
 				} else {
 					netBudgetNanos = cachedLowEnd ? 2_500_000L : 4_000_000L;
 				}
+			}
+			if (previousFrameStart != 0L) {
+				netBudgetNanos = WebWorkerInbox.frameBudgetNanos(netBudgetNanos, WebWorkerNet.inboundWaitMs(), mark[0] - previousFrameStart);
 			}
 			WebWorkerNet.drainMessages(netBudgetNanos);
 			if (WebMods.isReloading()) {

@@ -427,6 +427,10 @@ public final class WebWorkerNet {
 		return INBOUND.size();
 	}
 
+	static long inboundWaitMs() {
+		return INBOUND.oldestWaitMs();
+	}
+
 	static int drainMessages() {
 		return drainMessages(isInWorker() ? 0L : PAGE_DRAIN_BUDGET_NANOS);
 	}

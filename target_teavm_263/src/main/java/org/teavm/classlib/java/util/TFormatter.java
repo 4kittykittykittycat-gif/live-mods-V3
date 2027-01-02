@@ -281,6 +281,17 @@ public final class TFormatter implements Closeable, Flushable {
             }
         }
 
+        /** The argument of this specifier. A text that asks for more than it was given is an IllegalFormatException in the JDK. */
+        private Object argument() {
+            if (args == null) {
+                return null;
+            }
+            if (argumentIndex < 0 || argumentIndex >= args.length) {
+                throw new TMissingFormatArgumentException(format.substring(formatSpecifierStart, index));
+            }
+            return args[argumentIndex];
+        }
+
         private void formatFloat(char specifier, boolean upperCase) throws IOException {
             verifyFlags(specifier, MASK_FOR_INT_DECIMAL_FORMAT);
             verifyFloatFlags();
@@ -289,7 +300,7 @@ public final class TFormatter implements Closeable, Flushable {
                 precision = 6;
             }
 
-            Object arg = args[argumentIndex];
+            Object arg = argument();
             boolean negative;
             if (arg instanceof Double) {
                 negative = (Double) arg < 0;
@@ -396,21 +407,21 @@ public final class TFormatter implements Closeable, Flushable {
 
         private void formatBoolean(char specifier, boolean upperCase) throws IOException {
             verifyFlagsForGeneralFormat(specifier);
-            Object arg = args[argumentIndex];
+            Object arg = argument();
             String s = Boolean.toString(arg instanceof Boolean ? (Boolean) arg : arg != null);
             formatGivenString(upperCase, s);
         }
 
         private void formatHex(char specifier, boolean upperCase) throws IOException {
             verifyFlagsForGeneralFormat(specifier);
-            Object arg = args[argumentIndex];
+            Object arg = argument();
             String s = arg != null ? Integer.toHexString(arg.hashCode()) : "null";
             formatGivenString(upperCase, s);
         }
 
         private void formatString(char specifier, boolean upperCase) throws IOException {
             verifyFlagsForGeneralFormat(specifier);
-            Object arg = args[argumentIndex];
+            Object arg = argument();
             if (arg instanceof TFormattable) {
                 int flagsToPass = flags & 7;
                 if (upperCase) {
@@ -424,7 +435,7 @@ public final class TFormatter implements Closeable, Flushable {
 
         private void formatChar(char specifier, boolean upperCase) throws IOException {
             verifyFlags(specifier, MASK_FOR_CHAR_FORMAT);
-            Object arg = args[argumentIndex];
+            Object arg = argument();
 
             if (precision >= 0) {
                 throw new TIllegalFormatPrecisionException(precision);
@@ -456,7 +467,7 @@ public final class TFormatter implements Closeable, Flushable {
             verifyFlags(specifier, MASK_FOR_INT_DECIMAL_FORMAT);
             verifyIntFlags();
 
-            Object arg = args[argumentIndex];
+            Object arg = argument();
             if ((flags & ~TFormattableFlags.PREVIOUS_ARGUMENT) == 0 && width < 0 && !upperCase) {
                 if (arg instanceof Integer || arg instanceof Byte || arg instanceof Short) {
                     out.append(Integer.toString(((Number) arg).intValue()));
@@ -546,7 +557,7 @@ public final class TFormatter implements Closeable, Flushable {
             verifyIntFlags();
 
             String str;
-            Object arg = args[argumentIndex];
+            Object arg = argument();
             if (arg instanceof Long) {
                 str = IntegerUtil.toUnsignedLogRadixString((Long) arg, radixLog2);
             } else if (arg instanceof Integer) {
