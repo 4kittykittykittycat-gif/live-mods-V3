@@ -189,6 +189,7 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
     const shots = {n:0}, picture = name => shots.n++ < 22 ? shot("deep-" + name) : null;
     await chat("/gamerule advance_time false"); await chat("/time set day"); await chat("/gamerule spawn_mobs false"); await chat("/difficulty easy"); await sleep(800);
 
+    await chat("/gamemode creative"); await sleep(500);
     await step("items", async () => {
         const some = spread(items, 27);
         out.items = {all:items.length, given:some.length};
@@ -227,7 +228,6 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         if (gone.length) { out.blocks.gone = gone; (gone.length > some.length * 0.6 && some.length > 3 ? problems : notes).push("blocks that did not stay: " + gone.slice(0, 6).join(" ")); }
         await chat(`/fill ${place(-7, 4, 4)} ${place(7, 6, 12)} minecraft:air`); await sleep(500);
     });
-    await chat("/gamemode creative"); await sleep(500);
     await step("creatures", async () => {
         const all = await page("entities"), some = spread(all, 14);
         out.creatures = {all:all.length, summoned:0};
