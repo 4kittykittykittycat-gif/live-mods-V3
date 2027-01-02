@@ -7729,9 +7729,12 @@ return true;}
     something in reach waits for sure, and no longer once a call waited or took long. */
 // A cache waits only where another thread is just loading the same thing, and that one goes on meanwhile.
 const CACHES=/^com\/(?:google\/common\/cache|github\/benmanes\/caffeine\/cache)\//;
+// In the page only, where threads and frames share the time. The server has a worker of its own, and there mods wait for
+// each other in ways that sixteen calls do not show.
+const IN_PAGE=typeof document!=="undefined";
 const SHOWN=16,SHOWN_OPS=20000,SHOWN_MS=25;
 function hasShown(rt,fiber,cls,md){
-return md._short>=SHOWN&&!othersInside(rt,fiber)&&!mightWait(rt,cls,md);}
+return IN_PAGE&&md._short>=SHOWN&&!othersInside(rt,fiber)&&!mightWait(rt,cls,md);}
 /** Another thread was stopped inside a synchronized block: compiled code would walk in as well. */
 function othersInside(rt,fiber){
 for(const f of rt._monKeepers)if(f!==fiber&&!f.done)return true;
@@ -7974,9 +7977,9 @@ try{l.made=loopMethod(rt,frame,frame.idx,last);}
 catch(e){l.made=null;if(typeof console!=="undefined")console.warn("[EaglerJvmTranslator] loop of "+frame.cls.name+"."+frame.method.name+":",formatErrorShort(e));}
 if(l.made===null)return false;}
 const m=l.made;
-if(!neverWaits(rt,frame.cls,m.md)&&(othersInside(rt,rt._bgActiveFiber)||mightWait(rt,frame.cls,m.md))){
+if(!neverWaits(rt,frame.cls,m.md)&&(!IN_PAGE||othersInside(rt,rt._bgActiveFiber)||mightWait(rt,frame.cls,m.md))){
 // What cannot be told yet may be later, when more classes are there.
-l.passes=m.md._mightWait===true?-1e9:LOOP_HOT-4000;
+l.passes=(IN_PAGE?m.md._mightWait===true:m.md._whole!==undefined&&!m.md._whole.ok)?-1e9:LOOP_HOT-4000;
 return false;}
 if(m.fn===null)m.fn=compileJvmMethod(rt,frame.cls,m.md);
 loopEnd=Math.max(deadlineMs,bgNowMs()+1);loopPasses=0;
@@ -55834,7 +55837,8 @@ const sliceOps=Math.min(perFiberMaxOps,maxTotalOps-totalOps);
 const until=second?Math.min(deadline,this._hogUntil):deadline;
 totalOps+=stepBgFiber(this,f,sliceOps,until);
 const ended=bgNowMs();
-if(ended-wallHere>8)f._hog=8;
+if(!IN_PAGE);
+else if(ended-wallHere>8)f._hog=8;
 else if(f.state==="RUNNABLE"&&!f.done&&ended>=until)f._hog=Math.min(8,(f._hog|0)+1);
 else if(f._hog>0)f._hog>>=1;
 // The next task of its pool has a thread of its own: it goes on right away, as the worker would.
