@@ -207,7 +207,7 @@
  ],
  "promenade": [
   {
-   "line": "\\{W\\} \\[ERROR\\] minecraft - Detected unsafe terrain read during worldgen: .* step: minecraft:features, currently generating: ResourceKey\\[minecraft:worldgen/placed_feature / promenade:coiled_vines\\]",
+   "line": "\\[ERROR\\] minecraft - Detected unsafe terrain read during worldgen: .* step: minecraft:features, currently generating: ResourceKey\\[minecraft:worldgen/placed_feature / promenade:coiled_vines\\]",
    "why": "The mod's coiled vines look two chunks away from the one they grow in. Vanilla's WorldGenRegion reports every such read through Util.logAndPauseIfInIde, which calls Logger.error outside an IDE too (read in the 26.3 jar)."
   }
  ]
