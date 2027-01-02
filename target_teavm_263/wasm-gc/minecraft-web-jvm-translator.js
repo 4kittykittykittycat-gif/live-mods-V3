@@ -55482,6 +55482,8 @@ _bgNextId:2,
 _bgActiveFiber:null,
 _bgNativeDepth:0,
 _waitedBelow:0,
+/** When threads that work without a pause have to stop, in the time of bgNowMs. */
+_hogUntil:Infinity,
 _bgVirtualNowMs:0,
 _bgLastWallMs:0,
 _bgSpentMs:0,
@@ -55518,8 +55520,8 @@ return mc!=null&&rt.getField(mc,"net/minecraft/client/Minecraft","level","Lnet/m
 this._bgTurns=setInterval(function(){
 if(rt._bgActiveFiber||rt._bgSteppingFromMain)return;
 const now=bgNowMs();
-if(now<rest||!rt.hasBackgroundWork()&&!rt._runDueTasks)return;
-const end=now+(playing()?Math.min(30,Math.max(2,(now-last)/6)):Math.min(40,Math.max(3,(now-last)/4)));
+const end=now+Math.min(40,Math.max(3,(now-last)/4));
+rt._hogUntil=!playing()?Infinity:now<rest?0:now+Math.min(30,Math.max(2,(now-last)/6));
 try{
 if(rt._runDueTasks)rt._runDueTasks();
 for(let left=end-now;left>0&&rt.hasBackgroundWork()&&rt.stepBackgroundThreads(left)>0;)left=end-bgNowMs();
@@ -55527,6 +55529,7 @@ for(let left=end-now;left>0&&rt.hasBackgroundWork()&&rt.stepBackgroundThreads(le
 if(rt._takeTurns)rt._takeTurns();
 }catch(e){
 if(!said&&typeof console!=="undefined"){said=true;console.warn("[mods] background work:",formatErrorShort(e));}}
+rt._hogUntil=Infinity;
 last=bgNowMs();
 const over=last-Math.max(end,now+8);
 if(over>0&&playing())rest=last+Math.min(150,2*(last-now));},8);
@@ -55799,12 +55802,18 @@ const perFiberMaxOps=lowEnd?15000:40000;
 let n=list.length;
 if(n>0){
 const startIdx=this._bgRoundRobinIdx%n,here=n;
-let anyDone=false;
-for(let k=0;k<n;k++){
-if(totalOps>=maxTotalOps||bgNowMs()>=deadline)break;
-const f=k<here?list[(startIdx+k)%here]:list[k];
+let anyDone=false,hogs=0;
+// First those that do a little and wait again, like voice and network. Those that used up their last turns share what
+// is left, and no more than the frames can spare.
+for(let k=0;k<2*n;k++){
+const second=k>=n;
+if(second&&hogs===0)break;
+const wallHere=bgNowMs();
+if(totalOps>=maxTotalOps||wallHere>=deadline||second&&wallHere>=this._hogUntil)break;
+const at=second?k-n:k,f=at<here?list[(startIdx+at)%here]:list[at];
 if(!f||f.done){anyDone=true;continue;}
 if(f._nested)continue;
+if((f._hog>=3)!==second){hogs+=second?0:1;continue;}
 if(f.state==="SLEEPING"||f.state==="WAITING"||f.state==="PARKED"){
 if(f.wakeAtMs>0&&vNow>=f.wakeAtMs){
 f.state="RUNNABLE";
@@ -55822,7 +55831,12 @@ f.wakeAtMs=0;
 continue;}}
 if(f.state==="RUNNABLE"){
 const sliceOps=Math.min(perFiberMaxOps,maxTotalOps-totalOps);
-totalOps+=stepBgFiber(this,f,sliceOps,deadline);
+const until=second?Math.min(deadline,this._hogUntil):deadline;
+totalOps+=stepBgFiber(this,f,sliceOps,until);
+const ended=bgNowMs();
+if(ended-wallHere>8)f._hog=8;
+else if(f.state==="RUNNABLE"&&!f.done&&ended>=until)f._hog=Math.min(8,(f._hog|0)+1);
+else if(f._hog>0)f._hog>>=1;
 // The next task of its pool has a thread of its own: it goes on right away, as the worker would.
 if(f.done){anyDone=true;n=list.length;}}}
 this._bgRoundRobinIdx=(startIdx+1)%Math.max(1,list.length);
