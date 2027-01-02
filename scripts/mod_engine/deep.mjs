@@ -205,7 +205,7 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
     const {ev, chat, ask, key, click, shot, sleep, waitEv, inWorld, log, worldMs} = driver;
     const page = (what, arg, ms = 60000) => ev(`(${deepPage})(${JSON.stringify(what)}, ${JSON.stringify(arg ?? null)})`, ms);
     const problems = out.problems = [], notes = out.notes = [];
-    const only = process.env.DEEP_STEPS?.split(",");
+    const only = process.env.DEEP_STEPS ? process.env.DEEP_STEPS.split(",") : null;
     const step = async (name, run) => {
         if (only && !only.includes(name)) return;
         const from = Date.now(), mark = log.length;
