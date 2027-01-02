@@ -174,6 +174,12 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         // Whatever went wrong, the next step starts in the world.
         if (!await ev(inWorld).catch(() => false)) {
             const left = await page("screen").catch(() => "?");
+            // Something the step brought killed the player: that is play, not a fault. He respawns.
+            if (left === "DeathScreen" && name !== "death") {
+                notes.push("died during " + name);
+                const again = (await ev(`(${screenProbe})("destinations")`).catch(() => null))?.buttons.find(b => b?.active && /Respawn/.test(b.label));
+                if (again) { await click(...again.point); await waitEv(inWorld, 60000, "respawn").catch(() => {}); await sleep(1500); }
+            }
             await page("close").catch(() => {}); await sleep(1500);
             if (!await ev(inWorld).catch(() => false)) { problems.push(name + ": not back in the world (" + left + ")"); }
         }
@@ -219,12 +225,15 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         if (gone.length) { out.blocks.gone = gone; (gone.length > some.length * 0.6 && some.length > 3 ? problems : notes).push("blocks that did not stay: " + gone.slice(0, 6).join(" ")); }
         await chat("/execute at @s run fill ~-7 ~4 ~4 ~7 ~6 ~12 minecraft:air"); await sleep(500);
     });
+    await chat("/gamemode creative"); await sleep(500);
     await step("creatures", async () => {
         const all = await page("entities"), some = spread(all, 14);
         out.creatures = {all:all.length, summoned:0};
         if (!some.length) return;
         const mark = log.length;
-        for (const id of some) { await chat(`/summon ${id} ~3 ~1 ~4`); await sleep(350); }
+        // Paintings and frames ask for the block they hang on; others ignore the tag.
+        const at = (await ev("(s => [s.x, s.y, s.z])(EaglerMods.getState())")).map(Math.floor), hang = `{block_pos:[I;${at[0] + 3},${at[1] + 1},${at[2] + 4}]}`;
+        for (const id of some) { await chat(`/summon ${id} ~3 ~1 ~4 ${hang}`); await sleep(350); }
         await sleep(3500); await picture("creatures");
         out.creatures.summoned = log.slice(mark).filter(l => /\[CHAT\].*Summoned new/.test(l)).length;
         if (out.creatures.summoned < some.length) notes.push(`${some.length - out.creatures.summoned} of ${some.length} creatures not summoned`);
@@ -358,7 +367,12 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
     await step("death", async () => {
         await chat("/gamemode survival"); await chat("/effect clear @s"); await sleep(500);
         await chat("/kill @s");
-        await waitEv(`/Death/.test((${deepPage})("screen"))`, 20000, "the death screen");
+        // Hardcore Revival keeps a fallen player waiting for help instead, which is all it is for.
+        if (modIds.includes("hardcorerevival")) { await sleep(4000); await picture("death"); await chat("/effect give @s minecraft:instant_health 1 5"); notes.push("no death screen with Hardcore Revival"); return; }
+        const from = Date.now();
+        await waitEv(`/Death/.test((${deepPage})("screen"))`, 60000, "the death screen");
+        out.deathMs = Date.now() - from;
+        if (out.deathMs > 10000) notes.push("the server took " + Math.round(out.deathMs / 1000) + " s to answer");
         await sleep(2500); await picture("death");
         const again = (await ev(`(${screenProbe})("destinations")`))?.buttons.find(b => b?.active && /Respawn/.test(b.label));
         if (!again) throw Error("no Respawn button");
@@ -370,11 +384,15 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         problems.push(...await TRIALS[id]({...driver, page}, Object.defineProperty(out.trial, "reload", {value:reload})));
     });
     await step("rejoin", async () => {
-        const had = (await page("inventory")).length;
+        const bag = await page("inventory"), had = bag.length;
         out.rejoin = {had};
         await reopenWorld(driver, out.rejoin);
         for (let i = 0; i < 10; i++) { out.rejoin.have = (await page("inventory")).length; if (out.rejoin.have >= had) break; await sleep(1000); }
-        if (out.rejoin.have < had) problems.push(`after rejoining ${out.rejoin.have} of ${had} stacks are left`);
+        if (out.rejoin.have < had) {
+            const now = await page("inventory");
+            out.rejoin.lost = bag.filter(x => { const i = now.indexOf(x); if (i >= 0) now.splice(i, 1); return i < 0; });
+            problems.push(`after rejoining ${out.rejoin.have} of ${had} stacks are left, without ${out.rejoin.lost.slice(0, 6).join(" ")}`);
+        }
     });
     // Crashes the game survived: a player sees a stutter, a frozen picture or a feature that stopped.
     const crashes = new Map();

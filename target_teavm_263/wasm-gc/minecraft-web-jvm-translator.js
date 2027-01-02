@@ -8218,7 +8218,7 @@ frame.idx++;
 fiber.frames.push(own);
 break;}
 const lt=recv.__lambdaTarget;
-if(lt&&lt.direct&&recv.__samName===ref.name&&fiber.frames.length<96){
+if(lt&&lt.direct&&recv.__samName===ref.name&&(recv.__samMethodMap[ref.name+ref.descriptor]===true||!rt._hasConcreteMethodOnIface(recv.__cls,ref.name,ref.descriptor))&&fiber.frames.length<96){
 const lf=bgLambdaFrame(rt,lt,args,recv.__lambdaSite);
 if(lf!==null){
 frame.idx++;
@@ -8434,7 +8434,8 @@ for(let i=0;i<FOREIGN_LOADER_PREFIXES.length;i++){if(n.startsWith(FOREIGN_LOADER
 return false;}
 function currentModIsFabricLike(rt){
 const mid=rt&&rt.currentModId;
-if(!mid)return false;
+// Only the start of a mod notes whose turn it is; what the linked game calls later (a button, a tick) is a Fabric mod's.
+if(!mid)return!!(rt&&rt._engine);
 const info=rt.mods&&typeof rt.mods.get==="function"?rt.mods.get(mid):null;
 const ld=info?String(info.loader||info._loader||"fabric"):"fabric";
 return ld==="fabric"||ld==="quilt";}
@@ -83330,9 +83331,22 @@ return c;}
 const row=rowOf(e);
 if(row===null&&kind==="Object"&&E.x_is(jdkRef("Ljava/lang/Number;"),e)!==0)c={_engMake:NumberIn};
 else if(row===null&&kind==="Object"&&String(E.x_className(e))==="com.mojang.authlib.properties.PropertyMap")c={_engMake:PropertyMapIn};
+else if(kind==="Object"&&enumHere(own)!==null)c={_engMake:constantHere};
 else c=otherClass(e,kind,row);
 unknownOf.set(r,c);}
 return c;}
+/** The game's enum of this name, or of this constant with a body of its own, when the table leaves it out and its class
+    file is here: code that runs here has the constants of that (RecipeCategory, which HoneycombItem's map holds). */
+function enumHere(n){
+for(let i=0;i<2&&n&&!classNo.has(n)&&hasFile(n);i++){
+const c=rt._resolveClassNoInit(n);
+if(c.superName===_JL+"Enum")return n;
+n=c.superName;}
+return null;}
+function constantHere(e){
+const n=enumHere(String(E.x_className(e)).replace(/[.]/g,"/"));
+const o=rt.getStatic(n,String(E.x_name(e)),"L"+n+";");
+return o==null?otherClass(e,"Object",null)._engMake(e):keep2(o,e);}
 function ofItsClass(e,kind){return new(itsClass(e,kind)._engMake)(e);}
 let rowClasses=null;
 /** The nearest class of the JDK with entries the object belongs to, or null. */
@@ -86687,16 +86701,23 @@ const ev=self.__ev;
 let f;
 if(self.__samMethodMap!==undefined){
 const key=m.key,name=m.name;
-const slow=function(r,o,a){
-const h=r._invokeLambdaProxy(o,name,m.desc,a,m.cls);
-if(h)return h.value;
-// A default method of the lambda's own interface that implements this abstract one first: the engine asks for
+// A default method of the lambda's own interface that implements this abstract one: the engine asks for
 // PreparableReloadListener.reload() of a lambda made for ResourceManagerReloadListener, whose reload() is a default.
+let found;
+const ownDefault=function(r,o){
+if(found===undefined){
+found=null;
 const own=r._resolveClassNoInit(r._getClassName(o));
 if(own&&own.name!==m.cls){
 let g=r._lookupMethodHierarchy(own,name,m.desc,true,null,null,false,true);
 if(g&&g.fn&&g.fn.__engine&&(methodOf(g.fn.__engineId).access&ACC_ABSTRACT)!==0)g=null;
-if(g&&!g.isAbstract)return invoker(g,m)(r,o,...a);}
+if(g&&!g.isAbstract)found=invoker(g,m);}}
+return found;};
+const slow=function(r,o,a){
+const h=r._invokeLambdaProxy(o,name,m.desc,a,m.cls);
+if(h)return h.value;
+const g=ownDefault(r,o);
+if(g!==null)return g(r,o,...a);
 const d=r._lookupMethodHierarchy(r._resolveClassNoInit(m.cls),name,m.desc,true);
 if(d&&!d.isAbstract)return r._callFound(d,o,a,m.desc);
 throw r.makeException(_JL+"AbstractMethodError",m.cls+"."+key);};
@@ -86704,6 +86725,11 @@ throw r.makeException(_JL+"AbstractMethodError",m.cls+"."+key);};
 // library hands out (Function.identity() and the like) the long way.
 f=function(r,o,...a){
 const map=o.__samMethodMap;
+if(map[key]===undefined&&map[name]===true){
+// Another method of the same name: Function.get(Object) of a lambda for Float2FloatFunction.get(float) is a default
+// that unboxes and boxes.
+const g=ownDefault(r,o);
+if(g!==null)return g(r,o,...a);}
 return(map[key]||map[name])===true&&typeof o.__jsCallable==="function"?o.__jsCallable(...a):slow(r,o,a);};
 }else if(self.__proxyHandler!==undefined)f=proxyCall(m);
 else{
@@ -87038,6 +87064,14 @@ function replace(name,key,fn){
 const ci=classNo.get(name),id=ci===undefined?undefined:keysOf(ci).get(key);
 if(id===undefined||(methodOf(id).bits&2)===0)throw new Error("no hook for "+name+"."+key);
 replaceMethod(ci,id,fn);}
+/** Lets JavaScript run the initializer of one of the engine's classes from its bytecode. */
+function initHere(name){
+const ci=classNo.get(name),c=ci===undefined?null:classDef(ci);
+if(!c||!c._engInit||!c._engInit.code||c._engReady===true)return false;
+if(!(changed.get(c)||new Set()).has("<clinit>()V")){
+if(redirect(name,["<clinit>()V"])===0)return false;
+watch(c);}
+return true;}
 // When the port changed the signature of a call, the old method may have
 // no compatible engine entry. Reconnect direct callers *after* all targets
 // have been transformed. Never replace a caller already changed by a mixin.
@@ -87641,7 +87675,7 @@ return{
 lacking,lacks,portAsks,
 initialize:makeReady,
 options:opts,classBytes,madeClassBytes,outline,officialBytes,portOf,mixins,hasFile,generated,clearPackCache:function(){packFileCache.clear();},
-isTable,tableClasses,owns,resolve,compile,compileSplit,given,allocFor,sampleIs,arraySet,arrayPut,redirect,restoreCallers,replace,relayout,answer,watchCall,preWatch,postWatch,wakeDormant,drain,imports,
+isTable,tableClasses,owns,resolve,compile,compileSplit,given,allocFor,sampleIs,arraySet,arrayPut,redirect,initHere,restoreCallers,replace,relayout,answer,watchCall,preWatch,postWatch,wakeDormant,drain,imports,
 /** The engine's own body of a method, to call as (rt, [self,] ...arguments), or null if it has none for calls from here. */
 own(name,key){
 const ci=classNo.get(name),id=ci===undefined?undefined:keysOf(ci).get(key),s=id===undefined?null:stub(id);
@@ -92609,6 +92643,7 @@ try{bridge.finalizeForgeModBatch(rt,batchInfos);}catch(x){
 const own=extractErrorCulpritModId(x)||extractProvidedByModId(x)||(rt&&rt.currentModId)||(batchInfos.length===1&&batchInfos[0]&&batchInfos[0].id)||null;
 if(own)failed(own,"Forge lifecycle init",x);
 else{say("Forge lifecycle batch failed",x);if(opts.onError)opts.onError("Mod loader","Forge lifecycle init",x);}}}}
+if(rt._serverModsStarted)rt._serverModsStarted();
 return n;}
 if(rt)rt._modFiles=files;
 return{load,plan,lacksFabric,again,failed,start,invoke,instance,mods,byId,aside,configs,problems,tweakClass,files,classOwner,records,findDirOwner,findDirOwners,get mixins(){return mixins;},get side(){return side;},looksClientOnly:isDetectedClientOnlyMod};}
@@ -92847,8 +92882,8 @@ rt._engine.answer(S,exitKey,wrapExit);}}
 return total;}
 /** In its worker the server is one that mods reach over a connection only, with no client beside it: to them it is
     a dedicated server. The game's own code keeps its own answer. */
-function serverAlone(rt){
-const yes=function(){return 1;};
+function serverAlone(rt,warn){
+const yes=function(){return rt._asIntegrated===true?0:1;};
 rt._workerIsDedicatedServer=true;
 if(typeof rt._invalidateCaches==="function")rt._invalidateCaches(false);
 rt._engine.answer(_MC+"client/web/WebWorkerServer","isDedicatedServer()Z",yes);
@@ -92861,7 +92896,33 @@ if(made===null)made=r.newInstance(PR,"(Ljava/util/Properties;)V",[r.newInstance(
 return made;};
 properties.__isCompiled=true;
 properties.__direct=properties;
-if(W&&W.methods)W.methods["getProperties()L"+PR+";"]=properties;}
+if(W&&W.methods)W.methods["getProperties()L"+PR+";"]=properties;
+rt._startListener=startListener;
+rt._serverModsStarted=function(){
+for(const[field,type,name]of[["SERVER_STARTING","ServerStarting","onServerStarting"],["SERVER_STARTED","ServerStarted","onServerStarted"]])
+try{startListeners(rt,field,type,name);}catch(x){warn("Listeners for the start of the server run as they are: "+field,x);}};}
+/** This worker tells mods it is a dedicated server, but unlike one it opens many worlds. What a mod does once in the life
+    of a dedicated server (AttributeFix) fails for the second world; there the listener runs as it does for the second
+    world of a client, whose server is not dedicated. What fails then, too, fails. */
+function startListener(rt,listener,type,name,desc){
+let ran=false;
+const call=function(server){return rt.invokeInterface(listener,type,name,desc,[server]);};
+const sm=Object.create(null);
+sm[name+desc]=sm[name]=true;
+sm.__samArity=1;
+return{__cls:type,__interfaces:[type],__samName:name,__samMethodMap:sm,__jsCallable:function(server){
+try{call(server);}catch(x){
+if(!ran||rt._asIntegrated===true||!x||x.__cls!==_JL+"IllegalStateException")throw x;
+rt._asIntegrated=true;
+try{call(server);}finally{rt._asIntegrated=false;}}
+ran=true;}};}
+function startListeners(rt,field,type,name){
+const E="net/fabricmc/fabric/api/event/lifecycle/v1/ServerLifecycleEvents";
+if(!rt._engine.hasFile(E)&&rt._resolveClassNoInit(E).isStub)return;
+const ev=rt.getStatic(E,field,"Lnet/fabricmc/fabric/api/event/Event;"),c=rt._getClassName(ev),list=rt.getField(ev,c,"handlers","[Ljava/lang/Object;");
+if(!list||list.length===0)return;
+for(let i=0;i<list.length;i++)list[i]=startListener(rt,list[i],E+"$"+type,name,"(L"+_MC+"server/MinecraftServer;)V");
+rt.invokeVirtual(ev,"update","()V",_EA);}
 /** What mods put into the start of the official server (DedicatedServer.initServer), run around the start of the
     server this port has in its worker: what stands before the world is loaded there before it, the rest after it.
     Only what takes nothing but its callback can run at another method; each on its own, so that one that needs the
@@ -94859,7 +94920,7 @@ wrapStaticCodec("net/minecraft/world/level/storage/loot/predicates/LootItemCondi
 records=loadEngineMods(rt,jars,{side,onError:parts.onError,mixinCache:parts.mixinCache});
 if(rt._modLoader&&rt._modLoader.byId.size>0)try{modJarStreams(rt);}catch(x){warn("Files in mod jars cannot be opened by the game",x);}
 if(side==="client"&&rt._modLoader&&rt._modLoader.mixins)try{keepSpritePixels(rt,rt._modLoader.mixins.targets);}catch(x){warn("The pixels of sprites are freed although a mod reads them",x);}
-try{ownLoops(rt);if(side==="server")serverAlone(rt);}catch(x){warn("The start of the game's loops is not prepared for mods",x);}
+try{ownLoops(rt);if(side==="server")serverAlone(rt,warn);}catch(x){warn("The start of the game's loops is not prepared for mods",x);}
 if(side==="server"&&rt._modLoader&&rt._modLoader.byId.size>0)try{const n=serverStart(rt,warn);if(n>0&&parts.log)parts.log("server start hooks of mods: "+n);}catch(x){warn("Hooks of mods into the start of the server are not in place",x);}
 if(side==="server"&&rt._modLoader&&rt._modLoader.byId.size>0)try{const n=serverLoopHooks(rt,warn);if(n>0&&parts.log)parts.log("server loop lifecycle hooks of mods: "+n);}catch(x){warn("Hooks of mods into the server loop lifecycle are not in place",x);}
 // Pump mod background fibers (e.g. ScheduledThreadPoolExecutor / SecondOrderDynamics) on client & server ticks.
@@ -94945,6 +95006,22 @@ if(cur!=null)return cur;
 if(_emptyDcm===null)_emptyDcm=r.getStatic("net/minecraft/core/component/DataComponentMap","EMPTY","Lnet/minecraft/core/component/DataComponentMap;");
 return _emptyDcm;});}}
 }catch(_eIcb){warn("Item bound components compat hook failed",_eIcb);}}
+// The engine's Stream.distinct() forgets what it has seen at each stream that flatMap strung together and at each element
+// an iterator takes, as JavaScript does (TDistinctStreamImpl). So the registries a RegistrySetBuilder makes came twice,
+// and no mod could build the game's own (Polymer's FakeWorld). Here the game's methods that return such a stream.
+if(rt._engine&&typeof rt._engine.replace==="function"&&rt._modLoader&&rt._modLoader.byId.size>0){
+try{
+const STREAM=_JUS+"Stream",RET=")L"+STREAM+";",once=function(r,s){return s==null?s:r.invokeInterface(s,STREAM,"distinct","()L"+STREAM+";",_EA);};
+const C="net/minecraft/core/RegistrySetBuilder",K="newRegistryKeys(L"+STREAM+";"+RET,keys=rt._engine.own(C,K);
+if(keys!==null)rt._engine.replace(C,K,function(r,_s,entries){return once(r,keys(r,entries));});
+for(const[c,k]of[["net/minecraft/world/level/biome/MultiNoiseBiomeSourceParameterList$Preset","usedBiomes("+RET],
+["net/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplateManager","listTemplates("+RET]])rt._engine.postWatch(c,k,function(r,_a,s){return once(r,s);});
+// The game's own data (loot tables, advancements, recipes) is made by classes the engine keeps to itself: a playing
+// game reads it from files. Where mods change such a class, their version is here, and so is what calls it.
+const datagen=/^net\/minecraft\/data\/(?:loot|advancements|recipes|tags)\//;
+const wanted=rt._modLoader.mixins&&rt._modLoader.mixins.targets;
+if(wanted&&Array.from(wanted.keys()).some(function(n){return datagen.test(n)&&!rt._engine.isTable(n);}))rt._engine.initHere("net/minecraft/data/registries/VanillaRegistries");
+}catch(_eDs){warn("Registries cannot be built by mods",_eDs);}}
 if(rt._engine&&typeof rt._engine.replace==="function"&&side==="server"){
 try{
 const rdlCls="net/minecraft/resources/RegistryDataLoader",rdlKey="logErrors(Ljava/util/Map;)Lnet/minecraft/ReportedException;";
