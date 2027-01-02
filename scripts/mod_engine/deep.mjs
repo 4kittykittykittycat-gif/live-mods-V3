@@ -408,7 +408,7 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
                 const from = log.length;
                 await chat(`/execute in minecraft:${dim} positioned 0 80 0 run locate biome ${id}`);
                 let line = null;
-                for (let i = 0; i < 120 && !line; i++) { await sleep(500); line = log.slice(from).find(l => /\[CHAT\].*(The nearest|Could not find a biome|is at)/.test(l)); }
+                for (let i = 0; i < 400 && !line; i++) { await sleep(500); line = log.slice(from).find(l => l.includes(id) && /\[CHAT\].*(The nearest|Could not find a biome)/.test(l)); }   // a far one takes minutes
                 at = line?.match(/\[(-?\d+), (-?\d+|~), (-?\d+)\]/);
                 if (at) break;
             }
