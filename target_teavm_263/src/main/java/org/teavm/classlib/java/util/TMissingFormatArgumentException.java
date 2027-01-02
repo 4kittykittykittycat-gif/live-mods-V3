@@ -19,7 +19,7 @@ public class TMissingFormatArgumentException extends TIllegalFormatException {
     private String formatSpecifier;
 
     public TMissingFormatArgumentException(String formatSpecifier) {
-        super("Missing format with for specifier " + formatSpecifier);
+        super("Format specifier '" + formatSpecifier + "'");
         this.formatSpecifier = formatSpecifier;
     }
 

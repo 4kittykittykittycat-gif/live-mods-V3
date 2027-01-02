@@ -403,5 +403,8 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         if (m) { const k = m[0].replace(/\d+/g, "#").slice(0, 220); crashes.set(k, (crashes.get(k) || 0) + 1); }
     }
     if (crashes.size) { out.crashes = [...crashes].slice(0, 12); problems.push("crashes in the log: " + out.crashes.map(c => c[1] + "x " + c[0]).join(" | ").slice(0, 500)); }
+    // How long the client was behind the server at worst.
+    out.behindMs = log.reduce((m, l) => Math.max(m, +(l.match(/receive loop starved ~(\d+)ms/)?.[1] || 0)), 0);
+    if (out.behindMs > 10000) notes.push("the client was " + Math.round(out.behindMs / 1000) + " s behind the server");
     out.ok = !problems.length;
 }

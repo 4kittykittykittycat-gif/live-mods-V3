@@ -858,7 +858,9 @@ try {
 		const lod = result.lod = {mods:own};
 		for (let i = 0; i < 30; i++) { lod.seen = await stats(); if (lod.seen?.realChunks >= 120 && !lod.seen.pendingCaptures) break; await sleep(4000); }
 		await say("/gamemode spectator"); await sleep(500);
-		await say("/tp @s ~ 130 ~240 180 12"); await sleep(45000);
+		await say("/tp @s ~ 130 ~240 180 12");
+		// The picture is taken where the player is sent, however late a slow client hears of it.
+		await waitEv("(s => !!s && Math.abs(s.y - 130) < 2)(EaglerMods.getState())", 180000, "the place to look from"); await sleep(45000);
 		const first = await shot("far-before"), far = await shot("far");
 		lod.away = await stats();
 		await ev("EaglerMods.lod.setEnabled(false)"); await sleep(6000);
