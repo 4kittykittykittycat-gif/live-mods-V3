@@ -204,5 +204,11 @@
    "line": "\\[mod:Mod Menu\\] Mod appleskin provides a broken implementation of ModMenuApi \\[java/lang/RuntimeException: cloth-config not loaded\\]",
    "why": "AppleSkin's ModMenuApi throws exactly this RuntimeException when FabricLoader has no mod cloth-config, which is optional; Mod Menu logs what its factory throws."
   }
+ ],
+ "promenade": [
+  {
+   "line": "\\{W\\} \\[ERROR\\] minecraft - Detected unsafe terrain read during worldgen: .* step: minecraft:features, currently generating: ResourceKey\\[minecraft:worldgen/placed_feature / promenade:coiled_vines\\]",
+   "why": "The mod's coiled vines look two chunks away from the one they grow in. Vanilla's WorldGenRegion reports every such read through Util.logAndPauseIfInIde, which calls Logger.error outside an IDE too (read in the 26.3 jar)."
+  }
  ]
 }

@@ -180,7 +180,7 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
                 const again = (await ev(`(${screenProbe})("destinations")`).catch(() => null))?.buttons.find(b => b?.active && /Respawn/.test(b.label));
                 if (again) { await click(...again.point); await waitEv(inWorld, 60000, "respawn").catch(() => {}); await sleep(1500); }
             }
-            await page("close").catch(() => {}); await sleep(1500);
+            await page("close").catch(() => {}); await waitEv(inWorld, 15000, "the world").catch(() => {});
             if (!await ev(inWorld).catch(() => false)) { problems.push(name + ": not back in the world (" + left + ")"); }
         }
         (out.ms ||= {})[name] = Date.now() - from;

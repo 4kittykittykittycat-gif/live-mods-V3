@@ -85211,6 +85211,14 @@ Object.defineProperty(c.staticFields,oF,{enumerable:true,configurable:true,get:f
 return rt.getStatic(c.name,nF,nD);}});
 if(c.staticFieldSet)c.staticFieldSet.add(oF);}}}
 if(c.name==="net/minecraft/client/resources/language/I18n"){
+// The engine's formatter reads past the arguments when a text asks for more than it is given, which is no IllegalFormatException:
+// I18n.get did not catch it (JourneyMap's options). Mods get the same lines over String.format as the JDK has it.
+here.set(c.name+".get(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;",compiledFn(function(r,key,args){
+const LG="net/minecraft/locale/Language";
+const text=r.invokeVirtual(r.invokeStatic(LG,"getInstance","()L"+LG+";",_EA),"getOrDefault","(Ljava/lang/String;)Ljava/lang/String;",[key]);
+if(args&&args.length===0&&String(text).indexOf("%")<0)return text;
+try{return r.invokeStatic("java/lang/String","format","(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;",[text,args]);}
+catch(e){if(e&&e.__cls&&r.isInstanceOf(e,"java/util/IllegalFormatException"))return"Format error: "+text;throw e;}}));
 if(!_HOP.call(c.staticFields,"language")){
 Object.defineProperty(c.staticFields,"language",{enumerable:true,configurable:true,get:function(){
 return rt.invokeStatic("net/minecraft/locale/Language","getInstance","()Lnet/minecraft/locale/Language;",_EA);}});

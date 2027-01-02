@@ -10435,6 +10435,8 @@ return toInt(invokeJavaCallback(rt,fn,"applyAsInt","(Ljava/lang/Object;)I",[a]))
 toInt(invokeJavaCallback(rt,fn,"applyAsInt","(Ljava/lang/Object;)I",[b]));}});}}});
 function extractIterableItems(coll){
 if(!coll){return[];}
+var view=viewItems(coll);
+if(view){return view;}
 if(coll._subParent){return coll._subParent.slice(coll._subOff,coll._subOff+coll._subLen);}
 if(coll._backingMap){
 var ks=rt.invokeInterface(coll._backingMap,_JU+"Map","keySet","()Ljava/util/Set;",[]);
@@ -10488,7 +10490,14 @@ return out;}
 function makeListObj(arr,clsName){
 var a=arr||[];
 return _O(clsName||_JU+"ArrayList",{_arr:a,_items:a});}
+// A read-only view (Collections.unmodifiable...) has no elements of its own: they are read from what it shows, and never kept on the
+// view, where they would hide the real ones (Open Parties and Claims: every copy of an option's path came out empty).
+function viewItems(c){
+if(!c||c._uv===undefined||c._uv===null||typeof c.__cls!=="string"||c.__cls.indexOf("java/util/Collections$Unmodifiable")!==0||c.__cls.indexOf("Map")>=0){return null;}
+return Array.prototype.slice.call(rt.invokeInterface(c,_JU+"Collection","toArray","()[Ljava/lang/Object;",[]));}
 function arrOf(self){
+var view=viewItems(self);
+if(view){return view;}
 var a=self._items;
 if(Array.isArray(a)){self._arr=a;return a;}
 a=self._arr;

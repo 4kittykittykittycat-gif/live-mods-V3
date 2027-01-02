@@ -30,7 +30,7 @@ export async function reopenWorld(driver, evidence) {
     if (!pause?.disconnect?.active) throw Error("Save and quit button missing");
     await shot("pause");
     await click(...pause.disconnect.point);
-    await waitEv(`/TitleScreen/.test(${screen} || "")`,worldMs,"return to title after saving");
+    await waitEv(`/Title\\w*Screen/.test(${screen} || "")`,worldMs,"return to title after saving");
     evidence.disconnected = true;
     await shot("saved");
     let worlds = await openWorldList(driver);
