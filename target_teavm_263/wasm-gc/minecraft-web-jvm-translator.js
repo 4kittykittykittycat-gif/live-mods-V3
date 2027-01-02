@@ -7392,15 +7392,17 @@ if((rt._bgVirtualNowMs||0)>=b._awaitTermUntil){b._awaitTermFor=null;return execI
 const rem=Math.max(1,b._awaitTermUntil-(rt._bgVirtualNowMs||0));
 b._retryInvoke=true;
 rt._bgYieldSleep(Math.min(25,rem));}
-if(!b&&!rt._bgSteppingFromMain&&rt.hasBackgroundWork()){
+if((b||!rt._bgSteppingFromMain)&&rt.hasBackgroundWork()){
 const vEnd=(rt._bgVirtualNowMs||0)+ms;
-const wallCap=IS_HEADLESS_JS?Math.min(Math.max(ms,200),5000):Math.min(ms,200);
-const dl=bgNowMs()+wallCap;
-rt._bgSteppingFromMain=true;
+// As long as the others get on, up to three seconds: who shuts a pool down does so to have its last writes done.
+const end=bgNowMs()+(IS_HEADLESS_JS?Math.min(Math.max(ms,200),5000):Math.min(ms,3000)),outer=rt._bgSteppingFromMain;
+let moved=bgNowMs();
+if(!b)rt._bgSteppingFromMain=true;
 try{
-while(!execIsTerminated(exec)&&(rt._bgVirtualNowMs||0)<vEnd&&bgNowMs()<dl&&rt.hasBackgroundWork()){
-rt.stepBackgroundThreads(Math.min(25,Math.max(1,dl-bgNowMs())));}}
-finally{rt._bgSteppingFromMain=false;}}
+while(!execIsTerminated(exec)&&(rt._bgVirtualNowMs||0)<vEnd&&bgNowMs()<end&&bgNowMs()-moved<200&&rt.hasBackgroundWork()){
+const step=Math.min(25,Math.max(1,end-bgNowMs()));
+if((b?rt._stepOtherThreads(step):rt.stepBackgroundThreads(step))>0)moved=bgNowMs();}
+}finally{rt._bgSteppingFromMain=outer;}}
 return execIsTerminated(exec)?1:0;}
 function runIsolatedExecutorTask(rt,exec,r,fromQueue){
 if(!r)throw rt.makeException(_NPE,"command");
@@ -90540,10 +90542,14 @@ const pump=function(){
 if(pumping||!rt.hasBackgroundWork())return;
 const EX=_JUC+"Executor",to=rt.invokeStatic("net/minecraft/world/level/chunk/status/Web263GenOffload","dispatcherExecutor","(L"+EX+";)L"+EX+";",[null]);
 if(!to)return;
-let last=0;
+let last=0,rest=0;
 const again=function(){rt.invokeInterface(to,EX,"execute","(Ljava/lang/Runnable;)V",[{__cls:_JL+"Runnable",__interfaces:[_JL+"Runnable"],__samMethodMap:{"run()V":step,run:step},__jsCallable:step}]);};
 const step=function(){
+// The engine's own work stands in the same queue, one behind the other: between two turns it gets as much time.
+if(bgNowMs()>=rest){
+const at=bgNowMs();
 if(turn(0)>0||last===0)last=bgNowMs();
+rest=bgNowMs()+Math.max(1,bgNowMs()-at);}
 pumping=rt.hasBackgroundWork()&&bgNowMs()-last<250;
 if(pumping)again();};
 pumping=true;
