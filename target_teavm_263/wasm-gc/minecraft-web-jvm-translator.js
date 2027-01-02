@@ -88148,22 +88148,22 @@ const op=b[p];
 if(op>=0xB6&&op<=0xB9&&is(cp[u2At(b,p+1)]))return true;
 if(op===0xBA&&cp.some(function(e){return!!e&&e.tag===15&&is(e);}))return true;}
 return false;}
-/** Whether both are the same bridge: load the arguments, one virtual call, return. An @Overwrite brings javac's own along. */
-function sameBridge(cp,old,to,md){
-if((old.accessFlags&md.accessFlags&0x40)===0||!old.code||!md.code)return false;
+/** Whether javac's own method (a bridge, an accessor for a nested class) says the same in both. An @Overwrite brings the
+    bridge along, and a transformer that writes the whole class anew brings all. The engine has no hook in some. */
+function sameSynthetic(cp,old,to,md){
+if((old.accessFlags&md.accessFlags&0x1040)===0||!old.code||!md.code||old.code.exceptionTable&&old.code.exceptionTable.length)return false;
 const b=old.code.bytes,c=md.code.bytes,at=b.length===c.length?insnStarts(b):null;
 if(at===null)return false;
-let calls=0;
-for(const p of at){
-const op=b[p];
-if(p>=b.length)break;
-if(op!==c[p])return false;
-if(op===0xB6){
+for(let i=0;i<at.length&&at[i]<b.length;i++){
+const p=at[i],op=b[p],end=i+1<at.length?Math.min(at[i+1],b.length):b.length;
+if(op!==c[p]||op===0x12||op===0x13||op===0x14||op===0xBA)return false;
+let from=p+1;
+if(op>=0xB2&&op<=0xB9||op===0xBB||op===0xBD||op===0xC0||op===0xC1){
 const x=cp[u2At(b,p+1)],y=to[u2At(c,p+1)];
-if(++calls!==1||x.owner!==y.owner||x.name!==y.name||x.descriptor!==y.descriptor)return false;}
-else if(op>=0x15&&op<=0x19){if(b[p+1]!==c[p+1])return false;}
-else if(!(op>=0x1A&&op<=0x2D||op>=0xAC&&op<=0xB1))return false;}
-return calls===1;}
+if(!x||!y||x.owner!==y.owner||x.name!==y.name||x.descriptor!==y.descriptor)return false;
+from+=2;}
+for(let k=from;k<end;k++)if(b[k]!==c[k])return false;}
+return true;}
 /**
  * What mixins did to a class of the engine: edits are Mixin's own notes, three strings for each changed method; about
  * tells of a method how the engine has it: {returns, partial, made, blocked, other, maker}. Gives the keys of changed methods, the
@@ -88184,7 +88184,7 @@ const tries=[];
 for(let i=0;i<edits.length;i+=3){
 const k=edits[i],from=edits[i+1],md=now.get(k);
 if(md===undefined)continue;
-if(had.has(k)&&sameBridge(before.cp,had.get(k),after.cp,md))continue;
+if(had.has(k)&&sameSynthetic(before.cp,had.get(k),after.cp,md))continue;
 const info=about(from===null?k:from);
 if(info.blocked){left.push([k,"not for mods"]);continue;}
 if(had.has(k)){
