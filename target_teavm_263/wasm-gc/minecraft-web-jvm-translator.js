@@ -7612,22 +7612,27 @@ return md._calculates=true;}
     compiled instead of step by step, which is many times faster. What cannot be seen from here counts as waiting: bodies
     of lambdas, classes that are not initialized, and loops other than those that count or go through an iterator. */
 function neverWaits(rt,cls,md){
+if(md._askIn>0){md._askIn--;return false;}
 const ix=waitIndex(rt);
 if(md._whole===undefined||md._whole.ok&&md._whole.at!==ix.version){
 ix.left=300;
 const ok=endsSoon(rt,ix,cls,md);
-if(ok===null)return false;}
+if(ok===null){
+// Not to be said yet, for a class that is not initialized: asked again after 1, 2, 4 ... calls.
+md._askIn=md._asked=Math.min(1024,(md._asked||0)*2+1);
+return false;}}
 return md._whole!==undefined&&md._whole.ok;}
 /** Which classes have a method of a name, and which names wait in the JDK. Grows with the classes. */
 function waitIndex(rt){
 let ix=rt._waitIndex;
-if(ix===undefined)ix=rt._waitIndex={version:0,classes:0,natives:0,impls:new Map(),related:new Map(),behind:new Map(),waits:new Set(),asked:new Map(),seen:new WeakSet(),lambdas:rt._lambdaIfaces||new Set(),left:0};
+if(ix===undefined)ix=rt._waitIndex={version:0,classes:0,natives:0,impls:new Map(),related:new Map(),behind:new Map(),order:[],waits:new Set(),asked:new Map(),seen:new WeakSet(),lambdas:rt._lambdaIfaces||new Set(),left:0};
 rt._lambdaIfaces=ix.lambdas;
 if(ix.classes!==rt.definedClasses.size){
 ix.classes=rt.definedClasses.size;
 for(const c of rt.definedClasses.values()){
 if(ix.seen.has(c)||!c.methodDefs)continue;
 ix.seen.add(c);
+ix.order.push(c);
 for(const k in c.methodDefs){
 if(!c.methodDefs[k].code)continue;
 const l=ix.impls.get(k);
@@ -7718,29 +7723,27 @@ function implsOf(rt,ix,to,k){
 const all=ix.impls.get(k);
 if(all===undefined)return _EA;
 const key=to.name+"."+k,had=ix.related.get(key);
-if(had!==undefined&&had.of===(to.isInterface?ix.classes:all.length))return had.l;
-if(to.isInterface){
 // A class that has the interface itself, or one that only brings the method to a subclass that has it.
-const have=behindInterface(rt,ix,to),l=all.filter(c=>have.has(c.name));
-ix.related.set(key,{of:ix.classes,l});
+const have=to.isInterface?behindInterface(rt,ix,to):null,names=have===null?0:have.size;
+if(had!==undefined&&had.of===all.length&&had.names===names)return had.l;
+const l=have!==null?all.filter(c=>have.has(c.name)):all.filter(c=>rt._isAssignableFrom(c.name,to.name)||rt._isAssignableFrom(to.name,c.name));
+ix.related.set(key,{of:all.length,names,l});
 return l;}
-const l=all.filter(c=>rt._isAssignableFrom(c.name,to.name)||rt._isAssignableFrom(to.name,c.name));
-ix.related.set(key,{of:all.length,l});
-return l;}
-/** The names of all classes whose methods a call through an interface can get to: those that have it, and what they extend. */
+/** The names of all classes whose methods a call through an interface can get to: those that have it, and what they
+    extend. Only classes that came since the last time are looked at. */
 function behindInterface(rt,ix,to){
-const had=ix.behind.get(to.name);
-if(had!==undefined&&had.of===ix.classes)return had.names;
-const names=new Set();
-for(const c of rt.definedClasses.values()){
-if(!c.methodDefs||!rt._isAssignableFrom(c.name,to.name))continue;
+let b=ix.behind.get(to.name);
+if(b===undefined)ix.behind.set(to.name,b={upTo:0,names:new Set()});
+const names=b.names;
+for(;b.upTo<ix.order.length;b.upTo++){
+const c=ix.order[b.upTo];
+if(!rt._isAssignableFrom(c.name,to.name))continue;
 names.add(c.name);
 for(let s=c.superName;s&&s!==_OBJ&&!names.has(s);){
 names.add(s);
 const up=rt._resolveClassNoInit(s);
 s=up?up.superName:null;}
 for(const i of c.interfaces||_EA)names.add(i);}
-ix.behind.set(to.name,{of:ix.classes,names});
 return names;}
 /** Some class of the JDK has a method of this name that waits: does a call through this class get there? */
 function mayWait(rt,c,k){
@@ -8190,6 +8193,8 @@ if(ref.strInit!==undefined){
 directResult=strNewSlow(rt,ref.strInit,args);
 handledDirect=true;
 }else if(isStatic){
+if(insn.siteEpoch===(rt._cacheEpoch|0))found=insn.site;
+else{
 const cls=rt.loadClass(ref.owner);
 const rName=rt.resolveMemberAlias(ref.owner,ref.name);
 found=rt._lookupMethodHierarchy(cls,rName,ref.descriptor,false)
@@ -8200,7 +8205,10 @@ if(cls.isStub||cls.isNative||rt._hasStubAncestor(cls)){
 directResult=rt._stubReturn(null,cls.name,rName,ref.descriptor,args);
 handledDirect=true;
 }else{
-throw rt.makeException(_JL+"NoSuchMethodError",cls.name+"."+rName+ref.descriptor);}}
+throw rt.makeException(_JL+"NoSuchMethodError",cls.name+"."+rName+ref.descriptor);}
+}else if(!cls.isNative&&!cls.isStub&&cls.initState===2&&found.owner&&!found.owner.isNative){
+insn.site=found;
+insn.siteEpoch=rt._cacheEpoch|0;}}
 }else if(op===0xB7){
 let cls=rt._resolveClassNoInit(ref.owner);
 const rName=rt.resolveMemberAlias(ref.owner,ref.name);
@@ -8279,9 +8287,15 @@ return ops;}
 frame.idx=preIdx;
 throw e;}
 }else{
+if(insn.siteOf===rCls&&insn.siteEpoch===(rt._cacheEpoch|0)&&rt._pastEngine!==true)found=insn.site;
+else{
 found=lookupVirtualTarget(rt,rCls,ref.owner,ref.name,ref.descriptor,rName,op===0xB9,frame.cls.name,null);
 if(found&&found.fn&&found.fn.__abstractMethodTrap&&(rCls.isStub||rCls.isNative||rt._hasStubAncestor(rCls))){
 found=null;}
+if(found&&found.owner&&!found.owner.isNative&&!rCls.isNative&&!rCls.isStub&&rt._pastEngine!==true){
+insn.site=found;
+insn.siteOf=rCls;
+insn.siteEpoch=rt._cacheEpoch|0;}}
 if(!found){
 if(typeof recv==="object"&&typeof recv[rName]==="function"){
 frame.idx++;
@@ -9534,8 +9548,16 @@ const elemCls=(elemType.charCodeAt(0)===76&&elemType.charCodeAt(elemType.length-
 ?elemType.slice(1,-1):elemType;
 if(elemCls!==_OBJ){
 const valCls=typeof val==="string"?"java/lang/String":(val&&typeof val==="object"?val.__cls:null);
-if(valCls!==elemCls&&!rt.isInstanceOf(val,elemCls)&&!rt._canCastThroughStub(val,elemCls)){
-throw rt.makeException(_JL+"ArrayStoreException",rt._getClassName(val)+" cannot be stored in "+(arr.__cls||("[L"+elemCls+";")));}}}
+if(valCls!==elemCls){
+// What was once an instance stays one. Lambdas and proxies share a class and differ in their interfaces.
+const plain=typeof valCls==="string"&&typeof val==="object"&&val.__samMethodMap===undefined&&val.__interfaces===undefined&&val.__proxyHandler===undefined;
+let good=plain?STORED.get(elemCls):undefined;
+if(good===undefined||!good.has(valCls)){
+if(!rt.isInstanceOf(val,elemCls)&&!rt._canCastThroughStub(val,elemCls)){
+throw rt.makeException(_JL+"ArrayStoreException",rt._getClassName(val)+" cannot be stored in "+(arr.__cls||("[L"+elemCls+";")));}
+if(plain){
+if(good===undefined)STORED.set(elemCls,good=new Set());
+good.add(valCls);}}}}}
 arr[i]=val;
 }else{
 arr[i]=null;}
@@ -9546,6 +9568,7 @@ arr[i]=arr.__cls==="[Z"?(_toI(val)&1):_toB(val);
 if(arr.__e!==undefined)rt._engine.arraySet(arr,i);},
 castore(rt,arr,idx,val){arr[checkArrayAccess(rt,arr,idx)]=_toC(val);if(arr.__e!==undefined)rt._engine.arraySet(arr,idx);},
 sastore(rt,arr,idx,val){arr[checkArrayAccess(rt,arr,idx)]=_toS(val);if(arr.__e!==undefined)rt._engine.arraySet(arr,idx);}};
+const STORED=new Map();
 function icStaticRest(rt,ic,...args){
 const inv=resolveIcStatic(rt,ic);
 return inv?inv(rt,...args):rt._stubReturn(null,rt.resolveClassName(ic.o),rt.resolveMemberAlias(ic.o,ic.n),ic.d,args);}
@@ -55403,10 +55426,16 @@ if(typeof this._hudTimer.unref==="function")this._hudTimer.unref();},
 _keepThreadsGoing(){
 if(this._bgTurns||typeof setInterval!=="function")return;
 const rt=this;
-let said=false,last=bgNowMs();
+let said=false,last=bgNowMs(),rest=0;
+// One compiled pass of theirs may take longer than their turn. In a world the frames then come first for a while.
+const playing=function(){try{
+const mc=rt.getStatic("net/minecraft/client/Minecraft","instance","Lnet/minecraft/client/Minecraft;");
+return mc!=null&&rt.getField(mc,"net/minecraft/client/Minecraft","level","Lnet/minecraft/client/multiplayer/ClientLevel;")!=null;
+}catch(e){return false;}};
 this._bgTurns=setInterval(function(){
 if(rt._bgActiveFiber||rt._bgSteppingFromMain)return;
 const now=bgNowMs(),end=now+Math.min(40,Math.max(3,(now-last)/4));
+if(now<rest)return;
 try{
 if(rt._runDueTasks)rt._runDueTasks();
 for(let left=end-now;left>0&&rt.hasBackgroundWork()&&rt.stepBackgroundThreads(left)>0;)left=end-bgNowMs();
@@ -55414,7 +55443,9 @@ for(let left=end-now;left>0&&rt.hasBackgroundWork()&&rt.stepBackgroundThreads(le
 if(rt._takeTurns)rt._takeTurns();
 }catch(e){
 if(!said&&typeof console!=="undefined"){said=true;console.warn("[mods] background work:",formatErrorShort(e));}}
-last=bgNowMs();},8);
+last=bgNowMs();
+const over=last-Math.max(end,now+8);
+if(over>0&&playing())rest=last+Math.min(150,2*(last-now));},8);
 if(typeof this._bgTurns.unref==="function")this._bgTurns.unref();},
 _enqueueExecTask(exec,r){enqueueExecTask(this,exec,r);},
 _timedPoll(items){return timedPoll(this,items);},
