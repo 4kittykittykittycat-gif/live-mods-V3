@@ -6761,6 +6761,39 @@ function poolAfter(rt,exec,task,err){
 if(!poolHook(rt,exec))return;
 try{poolHook(rt,exec,"afterExecute","(Ljava/lang/Runnable;Ljava/lang/Throwable;)V",[task,err||null]);}
 catch(e){dispatchUncaughtBgException(rt,null,exec,e,exec.__cls);}}
+/** The thread a pool runs a task on, of the pool's own factory: mods ask the current thread for its name, and the factory
+    says who hears of an error. A free one goes on with the next task; null is for pools without a factory. */
+function poolThread(rt,exec){
+const factory=exec&&typeof exec==="object"?exec._threadFactory:null;
+if(!factory)return null;
+const free=exec._freeThreads||(exec._freeThreads=[]);
+if(free.length>0){const t=free.pop();t._freeIn=null;t._interrupted=false;return t;}
+let t=null;
+try{
+t=rt.invokeInterface(factory,_JUC+"ThreadFactory","newThread","(Ljava/lang/Runnable;)Ljava/lang/Thread;",
+[{__cls:_JL+"Runnable",__interfaces:[_JL+"Runnable"],__jsCallable(){}}]);
+}catch(e){
+if(e===BG_YIELD_SIGNAL||(e&&e.__jvmStepLimit))throw e;
+if(typeof console!=="undefined"&&console.warn)console.warn("[EaglerJvmTranslator] A pool's own thread factory failed:",scrubAuthText(formatErrorShort(e)));}
+if(!t||t._bgFiber&&!t._bgFiber.done)return null;
+if(t._id===undefined)t._id=BigInt(rt._bgNextId++);
+return t;}
+function freePoolThread(exec,t){
+if(!t||exec._shutdown||exec._shutdownNow)return;
+t._freeIn=exec;
+exec._freeThreads.push(t);}
+/** What tells the current thread's values from others'; 0 is the game's. */
+function threadNo(rt){
+const f=rt._bgActiveFiber||null,here=rt._inPlace;
+return here&&here.fiber===f?Number(here.thread._id):f?f.id:0;}
+/** Runs a task at once, as the pool's thread if the pool has a factory for them. */
+function asPoolThread(rt,exec,run){
+const t=poolThread(rt,exec);
+if(t===null)return run();
+const before=rt._inPlace;
+rt._inPlace={thread:t,fiber:rt._bgActiveFiber||null};
+try{return run();}
+finally{rt._inPlace=before;freePoolThread(exec,t);}}
 function bgFinishFiber(rt,fiber,forcedTeardown){
 if(fiber._conditionWait){
 removeConditionWait(fiber._conditionWait);
@@ -6777,7 +6810,8 @@ fiber._execObj=null;
 if(fiber._onEnd){const end=fiber._onEnd;fiber._onEnd=null;if(!forcedTeardown)end(fiber._ret,fiber._poolErr||null);}
 if(fiber.threadObj){
 fiber.threadObj._alive=false;
-if(fiber._isPoolWorker)fiber.threadObj._target=null;}
+if(fiber._isPoolWorker)fiber.threadObj._target=null;
+if(fiber._ownThread&&!fiber._poolErr&&!forcedTeardown&&finishedExec)freePoolThread(finishedExec,fiber.threadObj);}
 rt._bgNotifyObject(fiber.threadObj,true);
 if(finishedExec&&!forcedTeardown&&fiber._poolTask){poolAfter(rt,finishedExec,fiber._poolTask,fiber._poolErr);poolTerminated(rt,finishedExec);}
 if(!forcedTeardown&&finishedExec&&!finishedExec._drainingQueue&&!finishedExec._shutdownNow&&finishedExec._pendingQueue&&finishedExec._pendingQueue.length>0){
@@ -6913,6 +6947,7 @@ post(d);}
 return null;};
 const uni=function(f,exec,skip,work){
 const d=next(f);
+if(notBegun.length>0)d._on=[f];
 if(isDone(f))fire(d,exec,skip,work,false,false);
 else push(f,function(nested){return fire(d,exec,skip,work,nested,false);});
 return d;};
@@ -6921,6 +6956,7 @@ if(o==null)throw rt.makeException(_NPE,"Cannot invoke \"java.util.concurrent.Com
 return o.__cls===CF?o:ii(o,CS,"toCompletableFuture","()L"+CF+";",_EA);};
 const both=function(f,other,exec,work){
 const g=toCF(need(other)),d=next(f);
+if(notBegun.length>0)d._on=[f,g];
 const skip=function(){
 const e=errOf(f)||errOf(g);
 return e!==null&&(put(d,null,encode(e)),true);};
@@ -6935,6 +6971,7 @@ if(!isDone(g)&&g!==f)push(g,go);
 return d;};
 const either=function(f,other,exec,work){
 const g=toCF(need(other)),d=next(f);
+if(notBegun.length>0)d._on=[f,g];
 const first=function(){return isDone(f)?f:g;};
 const skip=function(){
 const e=errOf(first());
@@ -7077,7 +7114,8 @@ b.waitQueue=f;
 b.wakeAtMs=b._waitsUntil;
 b._retryInvoke=true;
 throw BG_YIELD_SIGNAL;}
-if(rt._engine!==null&&rt._engine.drain(f))return true;
+while(!isDone(f)&&beginNow(f));
+if(isDone(f)||rt._engine!==null&&rt._engine.drain(f))return true;
 // Chunks made by threads of a mod take their time. The page gives up early, as it stands still meanwhile; the server's
 // worker may take as long as that needs.
 if(ms<0)return blockUntil(function(){return isDone(f);},typeof document==="undefined"?300000:20000);
@@ -7130,6 +7168,47 @@ const frame=rt._resolveBgEntryFrame(fn);
 if(!frame)return false;
 rt._runBgRunnable(fn,frame,exec,function(v,e){if(!isDone(d))put(d,v===undefined?null:v,e?encode(e):null);post(d);});
 return true;};
+/** A pool whose threads a mod makes itself is for long work beside the game: Roughly Enough Items goes through all recipes
+    there on entering a world. While one plays, such a task gets a turn between the frames instead of holding them up. If
+    the game waits for it before it has begun, it still runs at once, which is faster. */
+const notBegun=[];
+rt._playing=function(){
+if(typeof document==="undefined"||rt._engine===null)return false;
+const MC="net/minecraft/client/Minecraft",mc=rt.invokeStatic(MC,"getInstance","()L"+MC+";",_EA);
+return!!mc&&!!rt.invokeVirtual(mc,"isGameLoadFinished","()Z",_EA);};
+const ownThreads=function(exec){return!!exec&&!!exec._threadFactory&&!exec._shutdown&&!exec._shut&&/^java\/util\/concurrent\/(?:Scheduled)?ThreadPoolExecutor$/.test(exec.__cls)&&rt._playing();};
+const onNamedThread=function(d,fn,exec,task){
+if(!fn||!fn.__lambdaTarget||!ownThreads(exec))return false;
+const frame=rt._resolveBgEntryFrame(fn);
+if(!frame)return false;
+begin(d,frame,fn,exec,task,false,null);
+return true;};
+/** The same for submit(): its future, or null to run the task at once. */
+rt._submitNamed=function(exec,task,isCallable,res){
+if(!task||typeof task!=="object"||!ownThreads(exec))return null;
+const frame=rt._resolveBgEntryFrame(task,isCallable);
+if(!frame)return null;
+const d=fresh();
+begin(d,frame,task,exec,function(){
+if(isDone(d))return;
+try{const v=ii(task,isCallable?_JUC+"Callable":RUN,isCallable?"call":"run",isCallable?_DO:"()V",_EA);put(d,isCallable?v:res,null);}catch(x){put(d,null,encode(caught(x)));}
+post(d);},!isCallable,res);
+return d;};
+const begin=function(d,frame,fn,exec,task,fixed,res){
+const taken=function(){const i=notBegun.indexOf(t);if(i<0)return false;notBegun.splice(i,1);return true;};
+const t={d,exec,now(){if(taken())asPoolThread(rt,exec,task);}};
+notBegun.push(t);
+enqueueExecTask(rt,exec,{__cls:RUN,__interfaces:[RUN],__inThread(){
+if(taken())rt._runBgRunnable(fn,frame,exec,function(v,e){if(!isDone(d))put(d,fixed?res:v===undefined?null:v,e?encode(e):null);post(d);});}});};
+/** The game's thread is about to wait for f: if that, or what it comes from, has not begun and may run now, it does. */
+const beginNow=function(f){
+if(notBegun.length===0||rt._bgActiveFiber)return false;
+const from=new Set([f]);
+for(const x of from)if(x._on)for(const y of x._on)if(y&&!isDone(y))from.add(y);
+const t=notBegun.find(function(x){return from.has(x.d)&&!x.exec._shutdownNow&&!(x.exec._bgFibers&&x.exec._bgFibers.length>0);});
+if(t===undefined)return false;
+t.now();
+return true;};
 /** Whether a task's code is in a class whose initializer is still running: on another thread it would wait for the end. */
 const inInitializer=function(fn){
 const plan=fn&&fn.__lambdaSite&&fn.__lambdaSite._lambdaPlan,mh=fn&&fn.__lambdaTarget?fn.__lambdaTarget.mh:plan?plan.implMh:null;
@@ -7143,6 +7222,7 @@ post(d);};
 if(exec===null){if(!spins(d,fn)&&!apart(d,fn,null))onPool(task);}
 else{
 const pool=rt.isInstanceOf(exec,_JUC+"ExecutorService");
+if(pool&&onNamedThread(d,fn,exec,task))return d;
 ii(exec,EXEC,"execute","(Ljava/lang/Runnable;)V",[asRunnable(function(){if(!pool||!apart(d,fn,null))task();})]);}
 return d;};
 const getOf=function(s){need(s);return function(){return ii(s,SUP,"get",_DO,_EA);};};
@@ -7233,6 +7313,7 @@ const statics={
 ["allOf([L"+CF+";)L"+CF+";"](all){
 const d=fresh(),n=need(all).length;
 for(let i=0;i<n;i++)need(all[i]);
+if(notBegun.length>0)d._on=Array.from(all);
 let left=1;
 const one=function(nested){
 if(--left>0)return null;
@@ -7337,8 +7418,9 @@ if(r.__inThread){r.__inThread();return;}
 const bgFrame=(typeof r==="object"&&!rt.isInstanceOf(r,_JUC+"FutureTask")&&!rt.isInstanceOf(r,_JUC+"ForkJoinTask")&&typeof rt._resolveBgEntryFrame==="function")?rt._resolveBgEntryFrame(r):null;
 if(bgFrame&&typeof rt._runBgRunnable==="function"){
 rt._runBgRunnable(r,bgFrame,exec);
-}else if(typeof r.__jsCallable==="function")r.__jsCallable.call(r);
-else rt.invokeInterface(r,_JL+"Runnable","run","()V",_EA);
+}else asPoolThread(rt,exec,function(){
+if(typeof r.__jsCallable==="function")r.__jsCallable.call(r);
+else rt.invokeInterface(r,_JL+"Runnable","run","()V",_EA);});
 }catch(err){
 dispatchUncaughtBgException(rt,null,exec,err,(exec&&exec.__cls)||"Executor");
 }finally{
@@ -7362,6 +7444,7 @@ return md._waitsForOthers=found;}
 function runIsolatedFutureTask(rt,task,isCallable,res,clsName,exec){
 if(exec&&typeof exec==="object"&&(exec._shutdown||exec._shut)){
 throw rt.makeException(_JUC+"RejectedExecutionException","Executor has been shut down");}
+if(clsName===_JUC+"Future"&&rt._submitNamed){const d=rt._submitNamed(exec,task,isCallable,res===undefined?null:res);if(d!==null)return d;}
 const own=clsName===_JUC+"Future"&&typeof task==="object"&&typeof rt._resolveBgEntryFrame==="function"?rt._resolveBgEntryFrame(task,isCallable):null;
 if(own&&waitsForOthers(rt,own.cls,own.method)){
 const fut=rt.newInstance(_JUC+"CompletableFuture");
@@ -7397,11 +7480,12 @@ const d=rt._execDepth|0;
 if(d<16){
 rt._execDepth=d+1;
 try{
+asPoolThread(rt,exec,function(){
 if(isCallable){
 val=(typeof task.__jsCallable==="function")?task.__jsCallable.call(task):rt.invokeInterface(task,_JUC+"Callable","call",_DO,_EA);
 }else{
 if(typeof task.__jsCallable==="function")task.__jsCallable.call(task);
-else rt.invokeInterface(task,_JL+"Runnable","run","()V",_EA);}
+else rt.invokeInterface(task,_JL+"Runnable","run","()V",_EA);}});
 }catch(e){
 if(e===BG_YIELD_SIGNAL||(e&&e.__jvmStepLimit))throw e;
 err=(e&&typeof e==="object"&&e.__cls)?e:rt.makeException(_JL+"RuntimeException",scrubAuthText(formatErrorShort(e)));
@@ -7575,7 +7659,7 @@ const insn=insns[i],op=insn.op;
 if(op===0xA8||op===0xC9||op===0xA9)return false;
 if(op>=0x99&&op<=0xA7||op>=0xC6&&op<=0xC8){
 const at=dec.pcToIdx.get(insn.target);
-if(at<=i&&!comesToAnEnd(insns,cp,at,i))return false;
+if(at<=i&&insn.target!==md._loopHead&&!comesToAnEnd(insns,cp,at,i))return false;
 continue;}
 if(op===0xAA||op===0xAB){
 for(const t of[insn.defTarget,...(insn.targets||insn.pairs.map(x=>x[1]))])if(dec.pcToIdx.get(t)<=i)return false;
@@ -7693,13 +7777,19 @@ else if(rt._monKeepers.size!==0)rt._monKeepers.delete(fiber);}}
 /** The game's thread comes to a monitor a background thread was interrupted in: that one goes on until it is out. */
 function passMonitor(rt,obj){
 if(rt._bgActiveFiber)return;
-const end=bgNowMs()+50;
+// As long as it gets on: one that writes files in there has them all written when the game goes on.
+const end=bgNowMs()+3000;
 rt._monWanted=obj;
 for(const f of rt._monKeepers){
-let idle=0;
+let idle=0,slept=0;
 while(idle<2&&!f.done&&bgNowMs()<end){
 const m=f._monitors;
 if(!(m.obj===obj&&m.count>0||(m.more.get(obj)|0)>0))break;
+if(f.state==="SLEEPING"&&f.wakeAtMs>0&&!f.waitQueue&&slept++<50){
+// It sleeps with the monitor in its hands: nobody is waiting for that time to pass.
+const more=f.wakeAtMs-rt._bgVirtualNowMs;
+if(more>0){rt._sleepOffsetMs=(rt._sleepOffsetMs||0)+Math.ceil(more);rt._bgVirtualNowMs=f.wakeAtMs;}
+f.state="RUNNABLE";f.wakeAtMs=0;}
 idle=f.state==="RUNNABLE"&&stepBgFiber(rt,f,25000,end)>0?0:idle+1;}}
 rt._monWanted=null;}
 /** Another thread is still in the initializer of this class: its static methods wait for the end of it. A thread started
@@ -7709,6 +7799,93 @@ if(cls._initFiber===fiber)return false;
 const now=bgNowMs();
 if(fiber._initSince===undefined||fiber._initOf!==cls){fiber._initSince=now;fiber._initOf=cls;}
 return now-fiber._initSince<MONITOR_PATIENCE_MS;}
+// ---- loops of background threads. Step by step a pass over the pixels of an image takes minutes. A loop that has gone
+// round often, and in which nothing waits, becomes a method of its own: it gets the thread's locals, runs compiled until
+// its time is up or it ends, and gives them back with the place to go on at.
+const LOOP_CLASS="webcraft/BackgroundLoop",LOOP_HOT=400,LOOP_RUN_MS=4;
+let loopEnd=0,loopPasses=0;
+function loopHelpers(rt){
+if(rt.nativeClasses.has(LOOP_CLASS))return;
+const put=function(a,n,v){a[n]=v;},m={"more()Z"(){return(++loopPasses&7)!==0||bgNowMs()<loopEnd?1:0;},
+"i([Ljava/lang/Object;I)I"(a,n){return a[n]|0;},"j([Ljava/lang/Object;I)J"(a,n){return typeof a[n]==="bigint"?a[n]:0n;},
+"f([Ljava/lang/Object;I)F"(a,n){return typeof a[n]==="number"?a[n]:0;},"d([Ljava/lang/Object;I)D"(a,n){return typeof a[n]==="number"?a[n]:0;},
+"a([Ljava/lang/Object;I)Ljava/lang/Object;"(a,n){return a[n]===undefined?null:a[n];}};
+for(const t of["I","J","F","D","Ljava/lang/Object;"])m["put([Ljava/lang/Object;I"+t+")V"]=put;
+rt.registerNativeClass(LOOP_CLASS,{methods:{},staticMethods:m});}
+/** The method for the loop between two instructions, or null if it cannot be one. */
+function loopMethod(rt,frame,from,to){
+const code=frame.method.code,insns=frame.insns,headPc=insns[from].pc,endPc=insns[to+1]?insns[to+1].pc:-1,b=code.bytes,M=(code.maxLocals||1)+1;
+if(endPc<0||endPc-headPc>6000||M>240)return null;
+for(const e of frame.exTable)if(e.startPc<endPc&&e.endPc>headPc)return null;
+const types=new Map(),stored=new Set(),jumps=[],out=[];
+const use=function(slot,t,w){if(w)stored.add(slot);if(types.has(slot)&&types.get(slot)!==t)return false;types.set(slot,t);return true;};
+for(let i=from;i<=to;i++){
+const x=insns[i],op=x.op;
+if(op>=0xA8&&op<=0xB1||op===0xBF||op===0xC2||op===0xC3||op===0xC4||op===0xC8||op===0xC9)return null;
+if(op>=0x99&&op<=0xA7||op===0xC6||op===0xC7)jumps.push(x);
+else if(op===0x84){if(!use(x.idx,"I",true))return null;}
+else if(op>=0x15&&op<=0x19){if(!use(x.idx,"IJFDA"[op-0x15],false))return null;}
+else if(op>=0x1A&&op<=0x2D){if(!use((op-0x1A)&3,"IJFDA"[(op-0x1A)>>2],false))return null;}
+else if(op>=0x36&&op<=0x3A){if(!use(x.idx,"IJFDA"[op-0x36],true))return null;}
+else if(op>=0x3B&&op<=0x4E){if(!use((op-0x3B)&3,"IJFDA"[(op-0x3B)>>2],true))return null;}}
+loopHelpers(rt);
+const cls=frame.cls,cp=cls.cp,refs=cls._loopRefs||(cls._loopRefs=new Map()),D={I:"I",J:"J",F:"F",D:"D",A:"Ljava/lang/Object;"};
+const call=function(name,descriptor){
+const k=name+descriptor;
+let n=refs.get(k);
+if(n===undefined){n=cp.length;cp.push({tag:10,owner:LOOP_CLASS,name,descriptor});refs.set(k,n);}
+if(n>65535)throw Error("constant pool is full");
+out.push(0xB8,n>>8,n&255);};
+const at=function(pos,off){out[pos]=off>>8&255;out[pos+1]=off&255;};
+out.push(0x2A,0x3A,M);
+for(const[slot,t]of types){out.push(0x19,M,0x11,0,slot);call(t.toLowerCase(),"([Ljava/lang/Object;I)"+D[t]);
+// A value may be given to a method that wants a certain class: the compiled code does not check, as the bytes were checked as a whole.
+out.push(0x36+"IJFDA".indexOf(t),slot);}
+const head=out.length;
+call("more","()Z");
+const leave=out.length;
+out.push(0x99,0,0);
+const shift=out.length-headPc;
+for(let i=headPc;i<endPc;i++)out.push(b[i]);
+const exits=[],stubs=new Map(),fix=[[leave,leave+1,headPc]];
+out.push(0xA7,0,0);
+fix.push([out.length-3,out.length-2,endPc]);
+for(const x of jumps){
+if(x.target===headPc)at(x.pc+shift+1,head-(x.pc+shift));
+else if(x.target<headPc||x.target>=endPc)fix.push([x.pc+shift,x.pc+shift+1,x.target]);}
+for(const[pc,pos,target]of fix){
+if(!stubs.has(target)){
+stubs.set(target,out.length);
+for(const slot of stored){const t=types.get(slot);out.push(0x19,M,0x11,0,slot,0x15+"IJFDA".indexOf(t),slot);call("put","([Ljava/lang/Object;I"+D[t]+")V");}
+out.push(0x11,exits.length>>8,exits.length&255,0xAC);
+exits.push(frame.pcToIdx.get(target));}
+at(pos,stubs.get(target)-pc);}
+if(out.length>32000)return null;
+const md={name:frame.method.name+"$loop"+headPc,descriptor:"([Ljava/lang/Object;)I",accessFlags:ACC_STATIC|ACC_PRIVATE,
+code:{bytes:Uint8Array.from(out),maxStack:(code.maxStack||0)+4,maxLocals:M+1,exceptionTable:[],attributes:{}},_loopHead:head};
+return{md,exits,fn:null};}
+/** Goes on with a loop of the running thread compiled; whether it did. */
+function runLoop(rt,frame,last,deadlineMs){
+const code=frame.method.code,all=code._bgLoops||(code._bgLoops=new Map()),key=frame.idx*65536+last;
+let l=all.get(key);
+if(l===undefined)all.set(key,l={passes:0,made:undefined});
+if(l.made===null||++l.passes<LOOP_HOT)return false;
+if(l.made===undefined){
+try{l.made=loopMethod(rt,frame,frame.idx,last);}
+catch(e){l.made=null;if(typeof console!=="undefined")console.warn("[EaglerJvmTranslator] loop of "+frame.cls.name+"."+frame.method.name+":",formatErrorShort(e));}
+if(l.made===null)return false;}
+const m=l.made;
+if(!neverWaits(rt,frame.cls,m.md)){
+// What cannot be told yet may be later, when more classes are there.
+l.passes=m.md._whole!==undefined&&!m.md._whole.ok?-1e9:LOOP_HOT-4000;
+return false;}
+if(m.fn===null)m.fn=compileJvmMethod(rt,frame.cls,m.md);
+loopEnd=Math.max(deadlineMs,bgNowMs()+1);loopPasses=0;
+if(loopEnd>bgNowMs()+LOOP_RUN_MS*4)loopEnd=bgNowMs()+LOOP_RUN_MS*4;
+rt._bgNativeDepth=1;
+try{frame.idx=m.exits[m.fn(rt,[frame.locals])];}
+finally{rt._bgNativeDepth=0;}
+return true;}
 function runBgFiber(rt,fiber,maxOps,deadlineMs){
 const prevFiber=rt._bgActiveFiber;
 const prevDepth=rt._bgNativeDepth;
@@ -7717,7 +7894,7 @@ curBgFiberAny=fiber;
 rt._bgNativeDepth=0;
 fiber.state="RUNNABLE";
 fiber._interruptibleWait=false;
-let ops=0;
+let ops=0,lastFrame=null,lastIdx=0;
 try{
 if(fiber._pendingInterrupt){
 const intMsg=typeof fiber._pendingInterrupt==="string"?fiber._pendingInterrupt:"sleep interrupted";
@@ -7742,6 +7919,11 @@ const L=frame.locals;
 const cp=frame.cp;
 ops++;
 try{
+if(frame===lastFrame&&frame.idx<lastIdx&&S.length===0&&runLoop(rt,frame,lastIdx,deadlineMs)){
+lastFrame=null;
+ops=(ops|63)+1;
+continue;}
+lastFrame=frame;lastIdx=frame.idx;
 switch(op){
 case 0x00:frame.idx++;break;
 case 0x01:S.push(null);frame.idx++;break;
@@ -8647,7 +8829,9 @@ throw _CH.loopBudgetError(rt,meta,el,steps);}
 if(poisoned)return Math.min(steps+LOOP_POISON_CHUNK,LOOP_POISON_STEPS,hard);
 let chunk=4096;
 if(bgStepped>0){
-chunk=4096;
+// Passes that take long, as those of a server that waits for its chunks, would leave the others alone for minutes.
+const own=el-(rt._bgSpentMs-(b0||0));
+if(own>50)chunk=Math.max(1,Math.min(4096,Math.floor((steps>STEP_FIRST_CHUNK?steps-STEP_FIRST_CHUNK:4096)*50/own)));
 }else if(el>0.5){
 const ran=steps>STEP_FIRST_CHUNK?(steps-STEP_FIRST_CHUNK):1;
 chunk=Math.floor(ran*(LOOP_CHECK_MS/el));
@@ -16543,7 +16727,7 @@ methods:{
 "<init>()V"(){this._hasValue=false;this._value=null;this._supplier=null;this._fiberVals=null;},
 "initialValue()Ljava/lang/Object;":_RETNULL,
 "get()Ljava/lang/Object;"(){
-const fid=rt._bgActiveFiber?rt._bgActiveFiber.id:0;
+const fid=threadNo(rt);
 if(fid===0){
 if(!this._hasValue){
 this._value=this._supplier
@@ -16559,11 +16743,11 @@ const v=this._supplier
 this._fiberVals.set(fid,v);}
 return this._fiberVals.get(fid);},
 "set(Ljava/lang/Object;)V"(v){
-const fid=rt._bgActiveFiber?rt._bgActiveFiber.id:0;
+const fid=threadNo(rt);
 if(fid===0){this._value=v;this._hasValue=true;}
 else{if(!this._fiberVals)this._fiberVals=new Map();this._fiberVals.set(fid,v);}},
 "remove()V"(){
-const fid=rt._bgActiveFiber?rt._bgActiveFiber.id:0;
+const fid=threadNo(rt);
 if(fid===0){this._value=null;this._hasValue=false;}
 else if(this._fiberVals){this._fiberVals.delete(fid);}},
 "withInitial(Ljava/util/function/Supplier;)Ljava/lang/ThreadLocal;"(sup){
@@ -16598,18 +16782,21 @@ const sysThreadGroup={__cls:_JL+"ThreadGroup",_name:"system",_parent:null,_maxPr
 const mainThreadGroup={__cls:_JL+"ThreadGroup",_name:"main",_parent:sysThreadGroup,_maxPrio:10};
 rt._mainThreadGroup=mainThreadGroup;
 const mainThreadObj={__cls:_JL+"Thread",_name:"Render thread",_id:1n,_ccl:null,_group:mainThreadGroup};
+let threadNumber=0;
+// A number of its own each: what a ThreadLocal holds is kept by it.
+const newThreadId=function(){return BigInt(rt._bgNextId++);};
 _reg(_JL+"Thread",{
 interfaces:[_JL+"Runnable"],
 methods:{
-"<init>()V"(){this._name="Thread-0";this._id=2n;this._target=null;this._group=rt._mainThreadGroup;},
-"<init>(Ljava/lang/String;)V"(n){this._name=strOf(n);this._id=2n;this._target=null;this._group=rt._mainThreadGroup;},
-"<init>(Ljava/lang/Runnable;)V"(r){this._name="Thread-0";this._id=2n;this._target=r;this._group=rt._mainThreadGroup;},
-"<init>(Ljava/lang/Runnable;Ljava/lang/String;)V"(r,n){this._name=strOf(n);this._id=2n;this._target=r;this._group=rt._mainThreadGroup;},
-"<init>(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;)V"(g,r){this._group=g||rt._mainThreadGroup;this._name="Thread-0";this._id=2n;this._target=r;},
-"<init>(Ljava/lang/ThreadGroup;Ljava/lang/String;)V"(g,n){this._group=g||rt._mainThreadGroup;this._name=strOf(n);this._id=2n;this._target=null;},
-"<init>(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;)V"(g,r,n){this._group=g||rt._mainThreadGroup;this._name=strOf(n);this._id=2n;this._target=r;},
-"<init>(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;J)V"(g,r,n){this._group=g||rt._mainThreadGroup;this._name=strOf(n);this._id=2n;this._target=r;},
-"<init>(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;JZ)V"(g,r,n){this._group=g||rt._mainThreadGroup;this._name=strOf(n);this._id=2n;this._target=r;},
+"<init>()V"(){this._name="Thread-"+(threadNumber++);this._id=newThreadId();this._target=null;this._group=rt._mainThreadGroup;},
+"<init>(Ljava/lang/String;)V"(n){this._name=strOf(n);this._id=newThreadId();this._target=null;this._group=rt._mainThreadGroup;},
+"<init>(Ljava/lang/Runnable;)V"(r){this._name="Thread-"+(threadNumber++);this._id=newThreadId();this._target=r;this._group=rt._mainThreadGroup;},
+"<init>(Ljava/lang/Runnable;Ljava/lang/String;)V"(r,n){this._name=strOf(n);this._id=newThreadId();this._target=r;this._group=rt._mainThreadGroup;},
+"<init>(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;)V"(g,r){this._group=g||rt._mainThreadGroup;this._name="Thread-"+(threadNumber++);this._id=newThreadId();this._target=r;},
+"<init>(Ljava/lang/ThreadGroup;Ljava/lang/String;)V"(g,n){this._group=g||rt._mainThreadGroup;this._name=strOf(n);this._id=newThreadId();this._target=null;},
+"<init>(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;)V"(g,r,n){this._group=g||rt._mainThreadGroup;this._name=strOf(n);this._id=newThreadId();this._target=r;},
+"<init>(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;J)V"(g,r,n){this._group=g||rt._mainThreadGroup;this._name=strOf(n);this._id=newThreadId();this._target=r;},
+"<init>(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;JZ)V"(g,r,n){this._group=g||rt._mainThreadGroup;this._name=strOf(n);this._id=newThreadId();this._target=r;},
 "currentThread()Ljava/lang/Thread;"(){return mainThreadObj;},
 "getThreadGroup()Ljava/lang/ThreadGroup;"(){return(this._bgFiber&&this._bgFiber.done)?null:(this._group||rt._mainThreadGroup);},
 "getName()Ljava/lang/String;"(){return this._name||"Render thread";},
@@ -18237,7 +18424,7 @@ methods:_OA({},execSvcMethods,{
 "allowCoreThreadTimeOut(Z)V"(v){this._allowCoreTimeout=!!v;},
 "allowsCoreThreadTimeOut()Z"(){return this._allowCoreTimeout?1:0;},
 "purge()V":_NOOP})});
-const makeExec=function(maxW){return{__cls:_JUC+"ThreadPoolExecutor",_shutdown:false,_maxWorkers:(maxW|0)>0?(maxW|0):0};};
+const makeExec=function(maxW,tf){return{__cls:_JUC+"ThreadPoolExecutor",_shutdown:false,_maxWorkers:(maxW|0)>0?(maxW|0):0,_threadFactory:tf||null};};
 const defThreadFactory={
 __cls:_JUC+"ThreadFactory",
 __interfaces:[_JUC+"ThreadFactory"],
@@ -18252,11 +18439,11 @@ _isp(t,_JL+"Thread","<init>","(Ljava/lang/Runnable;)V",[r]);
 return t;}}};
 _reg(_JUC+"Executors",{
 methods:{
-"newSingleThreadExecutor":function(){return makeExec(1);},
-"newFixedThreadPool":function(n){return makeExec((n|0)>0?(n|0):1);},
-"newCachedThreadPool":function(){return makeExec(0);},
-"newScheduledThreadPool":function(n){return makeExec((n|0)>0?(n|0):1);},
-"newSingleThreadScheduledExecutor":function(){return makeExec(1);},
+"newSingleThreadExecutor":function(tf){return makeExec(1,tf);},
+"newFixedThreadPool":function(n,tf){return makeExec((n|0)>0?(n|0):1,tf);},
+"newCachedThreadPool":function(tf){return makeExec(0,tf);},
+"newScheduledThreadPool":function(n,tf){return makeExec((n|0)>0?(n|0):1,tf);},
+"newSingleThreadScheduledExecutor":function(tf){return makeExec(1,tf);},
 "newWorkStealingPool":function(){return{__cls:_JUC+"ForkJoinPool",_shutdown:false};},
 "newVirtualThreadPerTaskExecutor":function(){return makeExec(0);},
 "newThreadPerTaskExecutor(Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;"(tf){if(!tf)throw _mEx(_NPE,"threadFactory");const ex=makeExec(0);ex._threadFactory=tf;return ex;},
@@ -25997,6 +26184,53 @@ for(let x=0;x<dstR.width;x++){
 const sx=srcR.x+x*xs;
 if(sx>=0&&sx<w&&sy>=0&&sy<h)_writeArgb(target,dstR.x+x,dstR.y+y,_readArgb(srcImg,sx,sy));}}
 return target;};
+/** The pictures of a WebP file, each as a file of its own, as the browser wants them; null for anything else. */
+const _webpFrames=function(b){
+const word=function(p){return b[p]|b[p+1]<<8|b[p+2]<<16|b[p+3]<<24>>>0;},id=function(p){return String.fromCharCode(b[p],b[p+1],b[p+2],b[p+3]);};
+if(b.length<20||id(0)!=="RIFF"||id(8)!=="WEBP")return null;
+const out=[];
+for(let p=12;p+8<=b.length;){
+const n=word(p+4);
+if(id(p)==="ANMF"){
+let q=p+24;
+while(q+8<p+8+n&&!/^(?:ALPH|VP8 |VP8L)$/.test(id(q)))q+=8+word(q+4)+(word(q+4)&1);
+const body=b.subarray(q,Math.min(b.length,p+8+n)),head=id(q)==="ALPH"?30:12,one=new Uint8Array(head+body.length),v=new DataView(one.buffer);
+one.set(b.subarray(0,12));v.setUint32(4,one.length-8,true);
+if(head===30){one.set([86,80,56,88,10,0,0,0,16,0,0,0],12);one.set(b.subarray(p+14,p+20),24);}
+one.set(body,head);
+out.push(one);}
+p+=8+n+(n&1);}
+return out.length>0?out:[b];};
+/** A WebP picture from the browser, for a mod's own thread, which can wait for it. The mod's library does the same in Java,
+    a third of a second for each picture, and an animation has a hundred. */
+const _browserWebp=function(reader,idx){
+const fiber=rt._bgActiveFiber;
+if(!fiber||rt._bgNativeDepth!==0||typeof createImageBitmap!=="function"||typeof OffscreenCanvas!=="function"||reader._input==null)return null;
+let w=reader._webp;
+if(w===undefined||w.of!==reader._input){
+const bytes=extractIioBytes(reader._input),frames=bytes?_webpFrames(bytes):null;
+w=reader._webp={of:reader._input,frames,coming:new Map()};}
+if(w.frames===null||idx<0||idx>=w.frames.length)return null;
+const want=function(i){
+if(i>=w.frames.length||w.coming.has(i))return;
+const f=rt.newInstance(_JUC+"CompletableFuture");
+f._val=null;f._err=null;f._done=false;f._deps=null;
+w.coming.set(i,f);
+(async function(){
+const pic=await createImageBitmap(new Blob([w.frames[i]],{type:"image/webp"}),{premultiplyAlpha:"none",colorSpaceConversion:"none"});
+try{
+const g=new OffscreenCanvas(pic.width,pic.height).getContext("2d",{willReadFrequently:true});
+g.drawImage(pic,0,0);
+const px=new Uint32Array(g.getImageData(0,0,pic.width,pic.height).data.buffer);
+// From the bytes R, G, B, A to the number ARGB.
+for(let k=0;k<px.length;k++){const c=px[k];px[k]=c&0xFF00FF00|c<<16&0xFF0000|c>>>16&0xFF;}
+return{w:pic.width,h:pic.height,px:new Int32Array(px.buffer)};
+}finally{pic.close();}})().then(function(v){rt._settleFuture(f,v,null);},function(){rt._settleFuture(f,null,null);});};
+for(let i=idx;i<idx+4;i++)want(i);
+// Called as the thread's own wait: through invokeVirtual it could not hand the thread over.
+const got=rt.nativeClasses.get(_JUC+"CompletableFuture").methods["get()Ljava/lang/Object;"].call(w.coming.get(idx));
+w.coming.delete(idx);
+return got?makeBufferedImage(got.w,got.h,2,got.px):null;};
 regNew(_reader,{
 staticMethods:{"computeRegions(Ljavax/imageio/ImageReadParam;IILjava/awt/image/BufferedImage;Ljava/awt/Rectangle;Ljava/awt/Rectangle;)V":_irRegion},
 methods:withBare({
@@ -26033,7 +26267,8 @@ return this._meta?1:0;},
 "getWidth(I)I"(idx){_irCheckReady(this,idx);return this._meta.width|0;},
 "getHeight(I)I"(idx){_irCheckReady(this,idx);return this._meta.height|0;},
 "getDefaultReadParam()Ljavax/imageio/ImageReadParam;"(){return{__cls:"javax/imageio/ImageReadParam"};},
-"read(I)Ljava/awt/image/BufferedImage;"(idx){return _iv(this,"read","(ILjavax/imageio/ImageReadParam;)Ljava/awt/image/BufferedImage;",[idx,null]);},
+"read(I)Ljava/awt/image/BufferedImage;":waiting(function(idx){
+return _browserWebp(this,idx)||_iv(this,"read","(ILjavax/imageio/ImageReadParam;)Ljava/awt/image/BufferedImage;",[idx,null]);}),
 "read(ILjavax/imageio/ImageReadParam;)Ljava/awt/image/BufferedImage;"(idx,param){return _irRead.call(this,idx,param);},
 "getImageMetadata(I)Ljavax/imageio/metadata/IIOMetadata;"(){return null;},
 "getStreamMetadata()Ljavax/imageio/metadata/IIOMetadata;"(){return null;},
@@ -27242,7 +27477,7 @@ const threadBuilderMethods={
 "uncaughtExceptionHandler(Ljava/lang/Thread$UncaughtExceptionHandler;)Ljava/lang/Thread$Builder$OfPlatform;":_RETTHIS,
 "unstarted(Ljava/lang/Runnable;)Ljava/lang/Thread;"(r){
 const nm=this._name||((this._prefix||"vthread-")+String(this._counter++));
-return{__cls:_JL+"Thread",_name:nm,_id:2n,_target:r||null};},
+return{__cls:_JL+"Thread",_name:nm,_id:BigInt(rt._bgNextId++),_target:r||null};},
 "start(Ljava/lang/Runnable;)Ljava/lang/Thread;"(r){
 const t=_ii(this,_JL+"Thread$Builder","unstarted","(Ljava/lang/Runnable;)Ljava/lang/Thread;",[r]);
 _iv(t,"start","()V",_EA);
@@ -27261,7 +27496,7 @@ staticMethods:{
 "ofVirtual()Ljava/lang/Thread$Builder$OfVirtual;"(){return makeThreadBuilder(_JL+"Thread$Builder$OfVirtual");},
 "ofPlatform()Ljava/lang/Thread$Builder$OfPlatform;"(){return makeThreadBuilder(_JL+"Thread$Builder$OfPlatform");},
 "startVirtualThread(Ljava/lang/Runnable;)Ljava/lang/Thread;"(r){
-const t={__cls:_JL+"Thread",_name:"vthread",_id:2n,_target:r||null};
+const t={__cls:_JL+"Thread",_name:"vthread",_id:BigInt(rt._bgNextId++),_target:r||null};
 _iv(t,"start","()V",_EA);
 return t;}}
 },false);
@@ -27461,12 +27696,14 @@ _fileName:frames[i]._file,
 _lineNumber:frames[i]._line};}
 return arr;};
 const curThreadFn=function(){
+const here=rt._inPlace;
+if(here&&here.fiber===(rt._bgActiveFiber||null))return here.thread;
 return(rt._bgActiveFiber&&rt._bgActiveFiber.threadObj)?rt._bgActiveFiber.threadObj:rt._mainThreadObj;};
 rt._liveJavaFrames=captureLiveJavaStackFrames;
 const threadStartFn=function(){rt._startBgThread(this);};
 const threadIsAliveFn=function(){
 if(this===rt._mainThreadObj)return 1;
-return(this._bgFiber&&!this._bgFiber.done)?1:0;};
+return(this._bgFiber&&!this._bgFiber.done)||this._freeIn&&!this._freeIn._shutdown?1:0;};
 const threadInterruptFn=function(){rt._bgInterruptThread(this);};
 const threadIsInterruptedFn=function(){return this._interrupted?1:0;};
 const threadInterruptedStaticFn=function(){
@@ -44590,16 +44827,38 @@ const _r5MkLes=function(delegate){
 return{__cls:_r5LesCls,__interfaces:[_r5LesCls,_JUC+"ExecutorService",_JUC+"Executor"],_del:delegate||null,_shutdown:false};};
 const _r5RunCallable=function(c){return(c&&typeof c.__jsCallable==="function")?c.__jsCallable.call(c):_ii(c,_JUC+"Callable","call",_DO,_EA);};
 const _r5RunRunnable=function(r){if(r&&typeof r.__jsCallable==="function")r.__jsCallable.call(r);else _ii(r,_JL+"Runnable","run","()V",_EA);};
+const _r5Pending=_GC+"util/concurrent/AbstractListeningExecutorService$Pending";
+const _r5CfMethods=rt.nativeClasses.get(_JUC+"CompletableFuture").methods,_r5Same={};
+// The interface's own answers are those of a future that is done.
+for(const k of["get()Ljava/lang/Object;","get(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;","isDone()Z","isCancelled()Z","cancel(Z)Z"])_r5Same[k]=_r5CfMethods[k];
+_reg(_r5Pending,{superName:_JUC+"CompletableFuture",interfaces:[_r5LfCls],methods:{..._r5Same,
+"<init>()V"(){this._val=null;this._err=null;this._done=false;this._deps=null;},
+"addListener(Ljava/lang/Runnable;Ljava/util/concurrent/Executor;)V"(r,ex){
+if(!r||!ex)throw _mEx(_NPE,"null listener/executor");
+const tell=function(){_ii(ex,_JUC+"Executor","execute","(Ljava/lang/Runnable;)V",[r]);};
+_iv(this,"whenComplete","(Ljava/util/function/BiConsumer;)Ljava/util/concurrent/CompletableFuture;",
+[{__cls:_JUF+"BiConsumer",__interfaces:[_JUF+"BiConsumer"],__jsCallable:tell,__samMethodMap:{"accept(Ljava/lang/Object;Ljava/lang/Object;)V":tell,accept:tell}}]);}}});
+/** On a mod's own thread a task for a pool has to have another: its sleep would otherwise stop both, and submit() come back with nothing. */
+const _r5Apart=function(pool,task,callable,res){
+if(!pool||pool._maxWorkers===undefined||!rt._bgActiveFiber||typeof task!=="object")return null;
+const frame=rt._resolveBgEntryFrame(task,callable);
+if(!frame)return null;
+const f=rt.newInstance(_r5Pending);
+f._val=null;f._err=null;f._done=false;f._deps=null;
+const begin=function(){rt._runBgRunnable(task,frame,pool,function(v,e){if(!f._done)rt._settleFuture(f,callable?v:res,e);});};
+if(pool._maxWorkers>0&&pool._bgFibers&&pool._bgFibers.length>=pool._maxWorkers)enqueueExecTask(rt,pool,{__cls:_JL+"Runnable",__interfaces:[_JL+"Runnable"],__inThread:begin});
+else begin();
+return f;};
 if(!rt.nativeClasses.has(_r5LesCls)){
 _reg(_r5LesCls,{fallbackOnly:true,isInterface:true,interfaces:[_JUC+"ExecutorService",_JUC+"Executor"],methods:withBare({
 "execute(Ljava/lang/Runnable;)V"(r){if(!r)throw _mEx(_NPE,"command");if(this._del)_ii(this._del,_JUC+"Executor","execute","(Ljava/lang/Runnable;)V",[r]);else _r5RunRunnable(r);},
 "submit(Ljava/util/concurrent/Callable;)Lcom/google/common/util/concurrent/ListenableFuture;"(c){
-if(!c)throw _mEx(_NPE,"task");try{return _r5MkLf(_r5RunCallable(c),null);}catch(e){if(e===BG_YIELD_SIGNAL||(e&&e.__jvmStepLimit))throw e;return _r5MkLf(null,e);}},
+if(!c)throw _mEx(_NPE,"task");const f=_r5Apart(this._del,c,true);if(f)return f;try{return _r5MkLf(asPoolThread(rt,this._del,function(){return _r5RunCallable(c);}),null);}catch(e){if(e===BG_YIELD_SIGNAL||(e&&e.__jvmStepLimit))throw e;return _r5MkLf(null,e);}},
 "submit(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;"(c){return _iv(this,"submit","(Ljava/util/concurrent/Callable;)Lcom/google/common/util/concurrent/ListenableFuture;",[c]);},
 "submit(Ljava/lang/Runnable;)Lcom/google/common/util/concurrent/ListenableFuture;"(r){
-if(!r)throw _mEx(_NPE,"task");try{_r5RunRunnable(r);return _r5MkLf(null,null);}catch(e){if(e===BG_YIELD_SIGNAL||(e&&e.__jvmStepLimit))throw e;return _r5MkLf(null,e);}},
+if(!r)throw _mEx(_NPE,"task");const f=_r5Apart(this._del,r,false,null);if(f)return f;try{asPoolThread(rt,this._del,function(){_r5RunRunnable(r);});return _r5MkLf(null,null);}catch(e){if(e===BG_YIELD_SIGNAL||(e&&e.__jvmStepLimit))throw e;return _r5MkLf(null,e);}},
 "submit(Ljava/lang/Runnable;Ljava/lang/Object;)Lcom/google/common/util/concurrent/ListenableFuture;"(r,res){
-if(!r)throw _mEx(_NPE,"task");try{_r5RunRunnable(r);return _r5MkLf(res,null);}catch(e){if(e===BG_YIELD_SIGNAL||(e&&e.__jvmStepLimit))throw e;return _r5MkLf(null,e);}},
+if(!r)throw _mEx(_NPE,"task");const f=_r5Apart(this._del,r,false,res);if(f)return f;try{asPoolThread(rt,this._del,function(){_r5RunRunnable(r);});return _r5MkLf(res,null);}catch(e){if(e===BG_YIELD_SIGNAL||(e&&e.__jvmStepLimit))throw e;return _r5MkLf(null,e);}},
 "shutdown()V"(){this._shutdown=true;if(this._del)_ii(this._del,_JUC+"ExecutorService","shutdown","()V",_EA);},
 "shutdownNow()Ljava/util/List;"(){this._shutdown=true;return this._del?_ii(this._del,_JUC+"ExecutorService","shutdownNow","()Ljava/util/List;",_EA):_ni(_AL,_EA);},
 "isShutdown()Z"(){return this._del?(_ii(this._del,_JUC+"ExecutorService","isShutdown","()Z",_EA)?1:0):(this._shutdown?1:0);},
@@ -55085,6 +55344,8 @@ const now=bgNowMs(),end=now+Math.min(40,Math.max(3,(now-last)/4));
 try{
 if(rt._runDueTasks)rt._runDueTasks();
 for(let left=end-now;left>0&&rt.hasBackgroundWork()&&rt.stepBackgroundThreads(left)>0;)left=end-bgNowMs();
+// What they have finished is told before the next tick: that one takes the ticket of a chunk nobody has asked for yet.
+if(rt._takeTurns)rt._takeTurns();
 }catch(e){
 if(!said&&typeof console!=="undefined"){said=true;console.warn("[mods] background work:",formatErrorShort(e));}}
 last=bgNowMs();},8);
@@ -55177,13 +55438,16 @@ this.invokeInterface(runnableObj,_JL+"Runnable","run","()V",_EA);
 dispatchUncaughtBgException(this,null,execObj||null,err,"pool-worker");
 }
 return;}
-const tObj={__cls:_JL+"Thread",_name:"pool-worker-"+this._bgNextId,_id:BigInt(this._bgNextId++),_target:runnableObj,_daemon:true,_alive:true,_bgStarted:true};
+const ownThread=poolThread(this,execObj);
+const tObj=ownThread||{__cls:_JL+"Thread",_name:"pool-worker-"+this._bgNextId,_id:BigInt(this._bgNextId++),_daemon:true};
+tObj._target=runnableObj;tObj._alive=true;tObj._bgStarted=true;
 const fiber={
 id:Number(tObj._id),
 threadObj:tObj,
 modId:this.currentModId||null,
 _execObj:(execObj&&typeof execObj==="object")?execObj:null,
 _isPoolWorker:true,
+_ownThread:ownThread!==null,
 _poolTask:runnableObj,
 _onEnd:onEnd||null,
 _ret:null,
@@ -59116,6 +59380,8 @@ __jsCallable:fn,
 __lambdaSite:site};};
 plan={
 keeps,
+// An interface of the mod's own may stand for work that waits: a thread that gets there goes into its code step by step.
+says:!keeps&&!/^(?:javax?|kotlinx?|net\/minecraft|com\/mojang|net\/fabricmc|it\/unimi)\//.test(samIface),
 epoch:cacheEpoch,
 samIface,
 extraIfaces,
@@ -59243,6 +59509,12 @@ for(let i=0;i<capNPlan;i++)callArgs[i]=caps[i];
 for(let i=0;i<arguments.length;i++){
 callArgs[capNPlan+i]=self._adaptValue(arguments[i],samParsed.params[i],instParsed.params[i]);}
 return self._invokeMethodHandle(implMh,callArgs,allCallDescs,samParsed.ret);});};}
+if(plan.says&&plan.make){
+const make=plan.make;
+plan.make=function(...caps){
+const p=make(...caps);
+p.__lambdaTarget={mh:implMh,captured:caps,direct:canFast,bgRunnable:canBg};
+return p;};}
 site._lambdaPlan=plan;
 if(!site._lambdaMeta){
 site._lambdaMeta={
@@ -80574,7 +80846,7 @@ for(const[d,mk]of[["Ljava/lang/Runnable;",r=>make(FUTT,"(Ljava/lang/Runnable;"+L
 const k="submit("+d+")"+LFUT,was=base(tpe,k);over[k]=function(t,v){if(!ownHooks(this))return was.call(this,t,v);const f=mk(need(t),v);iv(this,"execute","(Ljava/lang/Runnable;)V",[f]);return f;};}
 for(const k of["shutdown()V","shutdownNow()Ljava/util/List;"]){const was=base(tpe,k);over[k]=function(){const l=was.call(this);poolTerminated(rt,this);return l;};}
 more(TPE,{methods:{...hooks,...over}});
-rt._poolHook=(x,n,d,a)=>poolHook(rt,x,n,d,a);rt._poolAfter=(x,r,e)=>{poolAfter(rt,x,r,e);poolTerminated(rt,x);};
+rt._asPoolThread=asPoolThread;rt._poolHook=(x,n,d,a)=>poolHook(rt,x,n,d,a);rt._poolAfter=(x,r,e)=>{poolAfter(rt,x,r,e);poolTerminated(rt,x);};
 const FST=enumOf(FUT+"$State",["RUNNING","SUCCESS","FAILED","CANCELLED"]),cancelled=f=>ii(f,FUT,"isCancelled","()Z"),done=f=>ii(f,FUT,"isDone","()Z");
 // how a future ended: [value, error]
 const ended=f=>{if(!done(f))throw ise();if(cancelled(f))return[null,null,true];try{return[ii(f,FUT,"get","()"+LO),null,false];}catch(e){if(e&&isA(e,JUC+"ExecutionException"))return[null,iv(e,"getCause","()Ljava/lang/Throwable;"),false];throw e;}};
@@ -90183,19 +90455,54 @@ return{arm,transform,generate,classBytes,flushCache,targets,dropped,prunedCompat
 // direct view per level, including the unconditional initial load cache request.
 /** The game's thread waits for something, such as a chunk, in code a mod changed. With JavaScript below it on the stack
     the page's turns do not come, and with them no thread of a mod: one that is to bring that chunk would never run. So
-    each look whether it is there gives them a turn. */
+    each look whether it is there gives them a turn. And when it is there already: a server that is behind, or that waits at
+    its end for chunks to be saved, never has to wait, and the threads that save them would stand still. */
+/** Each world of the desktop game has a server thread of its own, which ends with it. Here the next world has the same one,
+    so a server that has stopped would still say that this is its thread: Open Parties and Claims then asked it, and its
+    settings, which were gone, when the data of the next world was read. */
+function engineServers(rt,engine){
+const S="net/minecraft/server/MinecraftServer";
+engine.postWatch("net/minecraft/util/thread/BlockableEventLoop","isSameThread()Z",function(r,a,same){
+if(same&&r.isInstanceOf(a[0],S)&&r.invokeVirtual(a[0],"isShutdown","()Z",_EA))return 0;});}
 function engineBlocks(rt,engine){
 const BS=_JUF+"BooleanSupplier",ask=function(s){return rt.invokeInterface(s,BS,"getAsBoolean","()Z",_EA);};
-const look=function(s){
-if(ask(s)||rt._takeTurns&&rt._takeTurns()>0&&ask(s))return 1;
-if(rt._bgActiveFiber)rt._stepOtherThreads(5);
+/** A turn for the others; with idle only if they had none for that long. Whether they did anything. */
+const turn=function(idle){
+const since=bgNowMs()-(rt._bgLastWallMs||0);
+let did=0;
+if(since<idle)return did;
+if(rt._bgActiveFiber)did=rt._stepOtherThreads(5);
 else if(!rt._bgSteppingFromMain){
 rt._bgSteppingFromMain=true;
 try{
 if(rt._runDueTasks)rt._runDueTasks();
-if(rt.hasBackgroundWork())rt.stepBackgroundThreads(5);
-}finally{rt._bgSteppingFromMain=false;}}
+if(rt.hasBackgroundWork())did=rt.stepBackgroundThreads(since<50?5:Math.min(since,50));
+}finally{rt._bgSteppingFromMain=false;}
+if(rt._takeTurns)did+=rt._takeTurns();}
+return did;};
+/** The engine is about to wait for what the others may have to bring, as at the end of a world for its chunks on the disk.
+    While it waits it does what lies in its queue: there they get their turns from, as long as they have something to do. */
+let pumping=false;
+const pump=function(){
+if(pumping||!rt.hasBackgroundWork())return;
+const EX=_JUC+"Executor",to=rt.invokeStatic("net/minecraft/world/level/chunk/status/Web263GenOffload","dispatcherExecutor","(L"+EX+";)L"+EX+";",[null]);
+if(!to)return;
+let last=bgNowMs();
+const again=function(){rt.invokeInterface(to,EX,"execute","(Ljava/lang/Runnable;)V",[{__cls:_JL+"Runnable",__interfaces:[_JL+"Runnable"],__samMethodMap:{"run()V":step,run:step},__jsCallable:step}]);};
+const step=function(){
+if(turn(0)>0)last=bgNowMs();
+pumping=rt.hasBackgroundWork()&&bgNowMs()-last<250;
+if(pumping)again();};
+pumping=true;
+again();};
+for(const[c,k]of[["server/MinecraftServer","saveAllChunks(ZZZ)Z"],["server/level/ServerLevel","close()V"],["world/level/storage/SavedDataStorage","close()V"]])engine.watchCall("net/minecraft/"+c,k,pump);
+const look=function(s){
+if(ask(s)){turn(50);if(rt._takeTurns)rt._takeTurns();return 1;}
+if(rt._takeTurns&&rt._takeTurns()>0&&ask(s))return 1;
+turn(0);
 return ask(s)?1:0;};
+// The last loop of a server whose stopServer() a mod changed waits in the engine, which calls nothing here.
+engine.watchCall("net/minecraft/server/MinecraftServer","waitUntilNextTick()V",function(){turn(50);if(rt._takeTurns)rt._takeTurns();});
 for(const more of["","Z"])engine.watchCall("net/minecraft/util/thread/BlockableEventLoop","managedBlock(L"+BS+";"+more+")V",function(r,a){
 const s=a[1];
 if(s!=null&&s.__looks!==true){
@@ -92016,6 +92323,7 @@ installApi();
 engineFabric(rt,rt._engine);
 engineSoundPhysics(rt,rt._engine);
 engineBlocks(rt,rt._engine);
+engineServers(rt,rt._engine);
 rt._engine.options.tweak=function(parsed){
 const game=parsed.name.startsWith("net/minecraft/client/resources/SkinManager");
 if(game||classOwner.has(parsed.name))publicTextures(parsed,game);
