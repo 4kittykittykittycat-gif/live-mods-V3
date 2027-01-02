@@ -82821,7 +82821,8 @@ const x=rt.invokeInterface(it,_JU+"Iterator","next",_DO,_EA);
 rt.invokeInterface(f,_MAP,"put",_DOOO,[rt.invokeInterface(x,_JU+"Map$Entry","getKey",_DO,_EA),rt.invokeInterface(x,_JU+"Map$Entry","getValue",_DO,_EA)]);}
 }else for(let it=call(v,"iterator","()Ljava/util/Iterator;");rt.invokeInterface(it,_JU+"Iterator","hasNext","()Z",_EA);)
 rt.invokeInterface(f,_COL,"add",_DOZ,[rt.invokeInterface(it,_JU+"Iterator","next",_DO,_EA)]);}
-for(const k of _OK(v))if(k!=="__cls"&&(cn!==ENGINE_DFS||k!=="_nfs"))v[k]=undefined;
+// Gone, not undefined: what copies a collection asks whether it has a field (a copy of such a list was empty).
+for(const k of _OK(v))if(k!=="__cls"&&(cn!==ENGINE_DFS||k!=="_nfs")&&!Reflect.deleteProperty(v,k))v[k]=undefined;
 v.__cls=itsClass(o.__e,kind).name;
 return keep(v,o.__e);}
 /** Classes that cross by what they are rather than by their exact name: subclasses and the JDK's hidden ones. */
@@ -88460,22 +88461,22 @@ const op=b[p];
 if(op>=0xB6&&op<=0xB9&&is(cp[u2At(b,p+1)]))return true;
 if(op===0xBA&&cp.some(function(e){return!!e&&e.tag===15&&is(e);}))return true;}
 return false;}
-/** Whether both are the same bridge: load the arguments, one virtual call, return. An @Overwrite brings javac's own along. */
-function sameBridge(cp,old,to,md){
-if((old.accessFlags&md.accessFlags&0x40)===0||!old.code||!md.code)return false;
+/** Whether javac's own method (a bridge, an accessor for a nested class) says the same in both. An @Overwrite brings the
+    bridge along, and a transformer that writes the whole class anew brings all. The engine has no hook in some. */
+function sameSynthetic(cp,old,to,md){
+if((old.accessFlags&md.accessFlags&0x1040)===0||!old.code||!md.code||old.code.exceptionTable&&old.code.exceptionTable.length)return false;
 const b=old.code.bytes,c=md.code.bytes,at=b.length===c.length?insnStarts(b):null;
 if(at===null)return false;
-let calls=0;
-for(const p of at){
-const op=b[p];
-if(p>=b.length)break;
-if(op!==c[p])return false;
-if(op===0xB6){
+for(let i=0;i<at.length&&at[i]<b.length;i++){
+const p=at[i],op=b[p],end=i+1<at.length?Math.min(at[i+1],b.length):b.length;
+if(op!==c[p]||op===0x12||op===0x13||op===0x14||op===0xBA)return false;
+let from=p+1;
+if(op>=0xB2&&op<=0xB9||op===0xBB||op===0xBD||op===0xC0||op===0xC1){
 const x=cp[u2At(b,p+1)],y=to[u2At(c,p+1)];
-if(++calls!==1||x.owner!==y.owner||x.name!==y.name||x.descriptor!==y.descriptor)return false;}
-else if(op>=0x15&&op<=0x19){if(b[p+1]!==c[p+1])return false;}
-else if(!(op>=0x1A&&op<=0x2D||op>=0xAC&&op<=0xB1))return false;}
-return calls===1;}
+if(!x||!y||x.owner!==y.owner||x.name!==y.name||x.descriptor!==y.descriptor)return false;
+from+=2;}
+for(let k=from;k<end;k++)if(b[k]!==c[k])return false;}
+return true;}
 /**
  * What mixins did to a class of the engine: edits are Mixin's own notes, three strings for each changed method; about
  * tells of a method how the engine has it: {returns, partial, made, blocked, other, maker}. Gives the keys of changed methods, the
@@ -88496,7 +88497,7 @@ const tries=[];
 for(let i=0;i<edits.length;i+=3){
 const k=edits[i],from=edits[i+1],md=now.get(k);
 if(md===undefined)continue;
-if(had.has(k)&&sameBridge(before.cp,had.get(k),after.cp,md))continue;
+if(had.has(k)&&sameSynthetic(before.cp,had.get(k),after.cp,md))continue;
 const info=about(from===null?k:from);
 if(info.blocked){left.push([k,"not for mods"]);continue;}
 if(had.has(k)){
@@ -91808,6 +91809,54 @@ let t=tweaks.get(p[1]);
 if(t===undefined)tweaks.set(p[1],t=[]);
 const n=p.slice(2).join(" ").replace(/<.*$/,"");
 if(t.indexOf(n)<0)t.push(n);}}
+/** The server of the player's own world is in a worker, so here the client has none. Mods that test for that go
+    without it. One that takes the world's storage from it unasked would fail; what it can ask of
+    that, the world's folder (journeymap, for Xaero's waypoints), is known here. */
+const LOCAL="webcraft/engine/LocalWorld",HOST=_MC+"client/Minecraft$WorkerWorldHost",ACCESS=_MC+"world/level/storage/LevelStorageSource$LevelStorageAccess";
+const localWorld={id:null};
+function localStorage(parsed){
+const cp=parsed.cp,fields=new Map(),asks=new Set();
+for(let i=1,n=cp.length;i<n;i++){
+const c=cp[i];
+if(!c)continue;
+if(c.tag===10&&c.owner===_MC+"client/Minecraft"&&c.name==="getSingleplayerServer")asks.add(i);
+else if(c.tag===9&&c.name==="storageSource"&&c.descriptor==="L"+ACCESS+";"){fields.set(i,cp.length);cp.push({tag:10,owner:LOCAL,name:"storage",descriptor:"(L"+_MC+"server/MinecraftServer;)L"+ACCESS+";"});}}
+if(asks.size===0||fields.size===0)return;
+for(const m of parsed.methods){
+const b=m.code&&m.code.bytes,at=b?insnStarts(b):null;
+if(!at)continue;
+for(let i=1;i<at.length;i++){
+const q=at[i-1],p=at[i];
+if(b[p]!==0xB4||b[q]!==0xB6||!asks.has(b[q+1]<<8|b[q+2]))continue;
+const n=fields.get(b[p+1]<<8|b[p+2]);
+if(n===undefined||n>65535)continue;
+b[p]=184;b[p+1]=n>>8;b[p+2]=n&255;}}
+if(rt.nativeClasses.has(LOCAL))return;
+const made=new Map();
+rt.registerNativeClass(LOCAL,{staticMethods:{["storage(L"+_MC+"server/MinecraftServer;)L"+ACCESS+";"](server){
+if(server!=null)return rt.getField(server,_MC+"server/MinecraftServer","storageSource","L"+ACCESS+";");
+const id=localWorld.id;
+const host=id===null?null:rt.getStatic(_MC+"client/Minecraft","workerWorldHost","L"+HOST+";");
+if(host==null||!rt.invokeInterface(host,HOST,"active","()Z",[]))throw rt.makeException(_JL+"NullPointerException",'Cannot read field "storageSource" because the return value of "net.minecraft.client.Minecraft.getSingleplayerServer()" is null');
+let a=made.get(id);
+if(a===undefined){
+a=rt.newInstance(ACCESS);
+rt.putField(a,ACCESS,"levelId","Ljava/lang/String;",id);
+made.set(id,a);}
+return a;}}});}
+/** Notes which world is opened, for the above. */
+function watchWorlds(){
+const M=_MC+"client/Minecraft",own=rt.getStatic(M,"workerWorldHost","L"+HOST+";");
+if(own==null)return;
+const methods=Object.create(null);
+for(const k in rt._resolveClassNoInit(HOST).methodDefs){
+const i=k.indexOf("("),name=k.slice(0,i),desc=k.slice(i);
+if(name[0]!=="<")methods[k]=function(...a){
+if(name==="openExisting"||name==="createNew")localWorld.id=rt.asJsString(a[0]);
+return rt.invokeInterface(own,HOST,name,desc,a);};}
+const W=LOCAL+"$Host";
+rt.registerNativeClass(W,{interfaces:[HOST],methods,_ownMethods:true});
+rt.putStatic(M,"workerWorldHost","L"+HOST+";",{__cls:W});}
 /** What a session service tells of a profile without any account: its "textures" property, and what that holds. Mods do
     not get that service. Where a class of a mod, or the skin manager with a mod's changes, asks for it, it gets an
     object that holds nothing, and these questions go to this class instead. Any other question to it is refused.
@@ -92382,6 +92431,7 @@ engineServers(rt,rt._engine);
 rt._engine.options.tweak=function(parsed){
 const game=parsed.name.startsWith("net/minecraft/client/resources/SkinManager");
 if(game||classOwner.has(parsed.name))publicTextures(parsed,game);
+if(side==="client"&&!game&&classOwner.has(parsed.name))localStorage(parsed);
 tweakClass(parsed);};
 setUpAdapters();
 if(opts.mixins!==false){
@@ -92620,6 +92670,7 @@ if(side==="client"&&rt._engine&&typeof rt._engine.isTable==="function"&&rt._engi
 if(side==="client")for(const[name,tell]of AUTH_MIXINS_NOT_NEEDED){
 const m=tell&&mods.find(function(x){return x.dir.entries.has(name+".class");});
 if(m)try{withEngineMod(rt,m.id,()=>tell(rt));}catch(x){failed(m.id,"Login stand-in",x);}}
+if(side==="client"&&mods.length>0&&rt._engine.isTable(HOST))try{watchWorlds();}catch(x){say("The folder of the player's world is not known to mods",x);}
 let n=invoke("main","net/fabricmc/api/ModInitializer","onInitialize");
 n+=side==="client"?invoke("client","net/fabricmc/api/ClientModInitializer","onInitializeClient"):invoke("server","net/fabricmc/api/DedicatedServerModInitializer","onInitializeServer");
 const bridge=getBridge();
