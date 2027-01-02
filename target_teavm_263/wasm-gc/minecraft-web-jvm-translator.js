@@ -87383,8 +87383,32 @@ return w.fn(rt,w.isStatic?[self,...a,...params]:[self,...a,receiver,...params]);
 // Methods that wait for the future another of their class gives. The engine waits only for its own work: where a mod
 // changed the other one, its threads bring the result, and only a wait here lets them run.
 const WAITS_FOR={"net/minecraft/world/level/chunk/storage/SectionStorage":["tryRead(","unpackChunk(Lnet/minecraft/world/level/ChunkPos;)V"]};
+// The port computes some terrain in SIMD kernels that do the work of these classes without calling them. A mod that changes
+// one of them was not seen at all (Classic Farlands: no Far Lands). So the kernels that go past a changed class are taken out,
+// and the game's own code, which calls it, runs; the others stay. Keyed by class: the fields that hold the kernels.
+const SY=_MC+"world/level/levelgen/synth/",LG=_MC+"world/level/levelgen/";
+const KERNELS={perlin:[SY+"PerlinNoise","simdVolumeHook",SY+"PerlinNoise$SimdVolumeHook"],smeared:[SY+"SmearedPerlinNoise","simdSmearedVolumeHook",SY+"SmearedPerlinNoise$SimdSmearedVolumeHook"],
+stack:[SY+"NoiseStack","simdPerlinStackHook",SY+"NoiseStack$SimdPerlinStackHook"],smearedStack:[SY+"NoiseStack","simdSmearedPerlinStackHook",SY+"NoiseStack$SimdSmearedPerlinStackHook"],
+shifted:[SY+"NoiseStack","simdShiftedXzPerlinStackHook",SY+"NoiseStack$SimdShiftedXzPerlinStackHook"],aquifer:[LG+"Aquifer$SimdHooks","voronoiHook",LG+"Aquifer$VoronoiSimdHook"],
+beard:[LG+"Beardifier","simdVolumeHook",LG+"Beardifier$VolumeSimdHook"],biome:[_MC+"world/level/biome/BiomeManager","simdFiddleBatchHook",_MC+"world/level/biome/BiomeManager$BiomeFiddleBatchHook"]};
+const NOISE=["perlin","smeared","stack","smearedStack","shifted"];
+const GOES_PAST={[SY+"GradientNoise"]:NOISE,[SY+"PerlinNoise"]:NOISE,[SY+"SmearedPerlinNoise"]:["smeared","smearedStack"],[SY+"NoiseStack"]:["stack","smearedStack","shifted"],
+[SY+"NoiseStack$Perlin"]:["stack","shifted"],[SY+"NoiseStack$SmearedPerlin"]:["smearedStack"],[LG+"densityfunction/generator/NoiseFunction"]:["shifted"],
+[LG+"Aquifer$NoiseBasedAquifer"]:["aquifer"],[LG+"Beardifier"]:["beard"],[_MC+"world/level/biome/BiomeManager"]:["biome"]};
+const withoutKernel=new Set();
+// The game puts all of them in after the mods have started and before it opens a world, where the server calls this.
+rt._kernelsToTake=function(){return withoutKernel.size;};
+rt._takeKernelsOut=function(){rt._kernelsIn=true;takeKernelsOut();};
+function takeKernelsOut(){
+for(const k of withoutKernel){const f=KERNELS[k];
+try{if(rt.getStatic(f[0],f[1],"L"+f[2]+";"))rt.putStatic(f[0],f[1],"L"+f[2]+";",null);}
+catch(x){log("a terrain kernel stays, which goes past what a mod changed: "+f[1]+" "+formatErrorShort(x));}}}
 /** Hands the methods of a class whose bytecode changed over to JavaScript. */
 function redirect(name,keys){
+const past=GOES_PAST[name];
+if(past!==undefined&&keys.some(function(k){return k!=="<init>"&&k!=="<clinit>()V";})){
+for(const k of past)withoutKernel.add(k);
+if(rt._kernelsIn===true)takeKernelsOut();}
 const waits=WAITS_FOR[name];
 if(waits!==undefined&&!keys.includes(waits[1])&&keys.some(function(k){return k.startsWith(waits[0]);}))keys=keys.concat(waits[1]);
 const ci=classNo.get(name);
@@ -93018,7 +93042,7 @@ if(before.indexOf(r.name)<0&&after.indexOf(r.name)<0)list.push(r.name);}
 // The launcher also runs after loader startup. Install this binding even
 // when the only injection needs a local created by the server factory.
 const launcher=rt._modLoader&&rt._modLoader.mixins;
-if(!own||before.length+after.length===0&&!(launcher&&launcher.targets.has(SERVER_MAIN)))return 0;
+if(!own||before.length+after.length===0&&!(launcher&&launcher.targets.has(SERVER_MAIN))&&!(rt._kernelsToTake&&rt._kernelsToTake()>0))return 0;
 const call=function(r,self,name,value){
 const cir=r.newInstance(CIR);
 if(value===undefined)r.invokeSpecial(cir,CIR,"<init>","(Ljava/lang/String;Z)V",["initServer",1]);
@@ -93027,6 +93051,7 @@ r.invokeSpecial(self,D,name,HD,[cir]);
 return cir;};
 const result=function(r,cir){return r.invokeVirtual(cir,"getReturnValueZ","()Z",_EA)?1:0;};
 const startWorker=function(r,self){
+if(r._takeKernelsOut)r._takeKernelsOut();
 if(r._workerServices)r._workerServices(self);
 if(r._workerStarted)r._workerStarted();
 for(const n of before){

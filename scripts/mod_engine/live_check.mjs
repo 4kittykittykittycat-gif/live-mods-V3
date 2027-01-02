@@ -262,7 +262,7 @@ if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname)) throw 
 mkdirSync(outDir, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const corpus = slugs.every(s => s.endsWith(".jar")) ? { targets: {} }
+const corpus = !deep && slugs.every(s => s.endsWith(".jar")) ? { targets: {} }
 	: JSON.parse(readFileSync(join(repo, "build/mod-corpus/corpus.json"), "utf8"));
 const bySlug = new Map(Object.values(corpus.targets).filter((t) => t && t.items && t.items.length).map((t) => [t.slug, t]));
 const jars = []; const archives = new Map();

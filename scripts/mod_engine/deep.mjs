@@ -10,6 +10,32 @@ import {join} from "node:path";
 
 /** What some mods are for, tried once. Each gives back problems. Keyed by mod id. */
 const TRIALS = {
+    // The Far Lands begin 12,550,824 blocks out: a wall of land up to the old build height, full of holes.
+    async classicfarlands({ev, chat, sleep, shot, waitEv}, out) {
+        const edge = 12550824, look = async (name, x, z, yaw, y = 150, pitch = 20) => {
+            await chat(`/execute in minecraft:overworld run tp @s ${x} ${y} ${z} ${yaw} ${pitch}`);
+            await waitEv(`(s => !!s && Math.abs(s.x - ${x}) < 3 && Math.abs(s.z - ${z}) < 3)(EaglerMods.getState())`, 120000, "arriving at " + name);
+            // The heights of the land around, once it is there.
+            const heights = () => ev(`(() => { const r = globalThis.__minecraftEngineSite.engine.runtime, mc = "net/minecraft/client/Minecraft", L = "net/minecraft/client/multiplayer/ClientLevel", T = "net/minecraft/world/level/levelgen/Heightmap$Types";
+                const level = r.getField(r.invokeStatic(mc, "getInstance", "()L" + mc + ";", []), mc, "level", "L" + L + ";"), type = r.getStatic(T, "MOTION_BLOCKING", "L" + T + ";"), a = [];
+                for (let dx = -40; dx <= 40; dx += 8) for (let dz = -40; dz <= 40; dz += 8) a.push(r.invokeVirtual(level, "getHeight", "(L" + T + ";II)I", [type, ${x} + dx, ${z} + dz]) | 0); return a; })()`);
+            let h = [];
+            for (let i = 0; i < 60; i++) { await sleep(3000); h = await heights(); if (h.every(y => y > -60)) break; }
+            await sleep(6000); await shot("deep-" + name);
+            // Where there is something and where there is air, at some heights: the shape of the land without its trees.
+            const air = await ev(`(() => { const r = globalThis.__minecraftEngineSite.engine.runtime, mc = "net/minecraft/client/Minecraft", L = "net/minecraft/client/multiplayer/ClientLevel", P = "net/minecraft/core/BlockPos", S = "net/minecraft/world/level/block/state/BlockState";
+                const level = r.getField(r.invokeStatic(mc, "getInstance", "()L" + mc + ";", []), mc, "level", "L" + L + ";"); let a = "";
+                for (let dx = -40; dx <= 40; dx += 8) for (let dz = -40; dz <= 40; dz += 8) for (const y of [-40, 0, 40, 60, 110, 150, 190, 230]) a += r.invokeVirtual(r.invokeVirtual(level, "getBlockState", "(L" + P + ";)L" + S + ";", [r.newInstance(P, "(III)V", [${x} + dx, y, ${z} + dz])]), "isAir", "()Z", []) ? "." : "#"; return a; })()`);
+            const grid = [...h]; h.sort((a, b) => a - b); return {x, z, grid, air, lowest:h[0], middle:h[h.length >> 1], highest:h.at(-1), loaded:h.filter(y => y > -60).length + " of " + h.length};
+        };
+        await chat("/gamemode spectator"); await sleep(600); await chat("/seed"); await sleep(1500);
+        out.near = await look("before-farlands", edge - 1200, 0, -90);
+        out.wall = await look("farlands-wall", edge - 75, 0, -90, 130, 0);
+        out.edge = await look("farlands", edge + 300, 0, -90);
+        out.corner = await look("farlands-corner", edge + 300, edge + 300, -45, 330, 50);
+        await chat("/execute in minecraft:overworld run tp @s 0 150 0"); await sleep(3000); await chat("/gamemode survival");
+        return out.edge.middle > out.near.middle + 25 && out.edge.highest >= 115 ? [] : ["no Far Lands: land at " + out.edge.middle + " beyond the edge, " + out.near.middle + " before it"];
+    },
     // A mace hit on a mob must show the frames, drawn with the chosen pack.
     async "impact-frames"({ev, chat, sleep, press, page, shot, outDir, name}, out) {
         const handler = "fox/impact_frames/client/ImpactFramesHandler", trigger = "fox/impact_frames/client/ImpactFrameTrigger";
@@ -141,6 +167,12 @@ function deepWork(what, arg, r) {
         if (!s || !r.isInstanceOf(s, C)) return false;
         r.invokeSpecial(s, C, "selectTab", "(L" + T + ";)V", [tab(arg)]);
         return true;
+    }
+    if (what === "biomes") {
+        const level = r.getField(client, mc, "level", "Lnet/minecraft/client/multiplayer/ClientLevel;");
+        const key = r.getStatic("net/minecraft/core/registries/Registries", "BIOME", "Lnet/minecraft/resources/ResourceKey;");
+        const reg = r.invokeInterface(call(level, "registryAccess", "()Lnet/minecraft/core/RegistryAccess;"), "net/minecraft/core/RegistryAccess", "lookupOrThrow", "(Lnet/minecraft/resources/ResourceKey;)Lnet/minecraft/core/Registry;", [key]);
+        return list(r.invokeInterface(reg, "net/minecraft/core/Registry", "keySet", "()Ljava/util/Set;", [])).map(i => String(call(i, "toString", "()Ljava/lang/String;"))).filter(x => !x.startsWith("minecraft:")).sort();
     }
     if (what === "worlds") {
         const c = call(client, "getConnection", "()Lnet/minecraft/client/multiplayer/ClientPacketListener;");
@@ -357,6 +389,35 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         await chat(`/execute in minecraft:overworld run tp @s ${home.slice(0, 3).map(n => n.toFixed(2)).join(" ")}`);
         await waitEv('String(EaglerMods.getState().dimension).includes("overworld")', 90000, "coming home"); await sleep(3000);
         await chat("/gamemode survival"); await sleep(500);
+    });
+    // Land of the mod's own: some of its biomes are looked for, and the player goes there.
+    await step("biomes", async () => {
+        const all = await page("biomes"); out.biomes = {all:all.length, found:{}};
+        if (!all.length) return;
+        await chat("/gamemode spectator"); await sleep(600);
+        for (const id of spread(all, 5)) {
+            let at = null, dim = "";
+            for (dim of ["overworld", "the_nether", "the_end"]) {
+                const from = log.length;
+                await chat(`/execute in minecraft:${dim} positioned 0 80 0 run locate biome ${id}`);
+                let line = null;
+                for (let i = 0; i < 120 && !line; i++) { await sleep(500); line = log.slice(from).find(l => /\[CHAT\].*(The nearest|Could not find a biome|is at)/.test(l)); }
+                at = line?.match(/\[(-?\d+), (-?\d+|~), (-?\d+)\]/);
+                if (at) break;
+            }
+            if (!at) { out.biomes.found[id] = "not near the middle of a world"; continue; }
+            const [x, y, z] = [+at[1], at[2] === "~" ? 100 : Math.max(+at[2], dim === "overworld" ? 100 : 60), +at[3]];
+            await chat(`/execute in minecraft:${dim} run tp @s ${x} ${y} ${z} 0 30`);
+            await waitEv(`(s => !!s && s.inWorld && Math.abs(s.x - ${x}) < 3 && Math.abs(s.z - ${z}) < 3)(EaglerMods.getState())`, 90000, "arriving in " + id);
+            await sleep(9000);
+            const here = await ask(`biome ${x} ${+at[2] || y} ${z} ${id}`);
+            out.biomes.found[id] = here ? dim : "the land there is another biome";
+            if (!here) problems.push(id + " was located, but it is not there");
+            await picture("biome-" + id.replace(/[^a-z0-9]+/g, "-"));
+        }
+        if (!Object.values(out.biomes.found).some(x => /^(overworld|the_)/.test(x))) notes.push("none of the mod's biomes lies near the middle of a world");
+        await chat("/execute in minecraft:overworld run tp @s 0 120 0"); await sleep(4000);
+        await chat("/execute at @s positioned over motion_blocking run tp @s ~ ~ ~"); await chat("/gamemode survival"); await sleep(800);
     });
     await step("fight", async () => {
         await chat("/effect give @s minecraft:resistance 40 4 true"); await chat("/time set midnight");
