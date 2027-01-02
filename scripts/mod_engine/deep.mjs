@@ -174,6 +174,12 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         // Whatever went wrong, the next step starts in the world.
         if (!await ev(inWorld).catch(() => false)) {
             const left = await page("screen").catch(() => "?");
+            // Something the step brought killed the player: that is play, not a fault. He respawns.
+            if (left === "DeathScreen" && name !== "death") {
+                notes.push("died during " + name);
+                const again = (await ev(`(${screenProbe})("destinations")`).catch(() => null))?.buttons.find(b => b?.active && /Respawn/.test(b.label));
+                if (again) { await click(...again.point); await waitEv(inWorld, 60000, "respawn").catch(() => {}); await sleep(1500); }
+            }
             await page("close").catch(() => {}); await sleep(1500);
             if (!await ev(inWorld).catch(() => false)) { problems.push(name + ": not back in the world (" + left + ")"); }
         }
@@ -183,6 +189,7 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
     const shots = {n:0}, picture = name => shots.n++ < 22 ? shot("deep-" + name) : null;
     await chat("/gamerule advance_time false"); await chat("/time set day"); await chat("/gamerule spawn_mobs false"); await chat("/difficulty easy"); await sleep(800);
 
+    await chat("/gamemode creative"); await sleep(500);
     await step("items", async () => {
         const some = spread(items, 27);
         out.items = {all:items.length, given:some.length};
@@ -226,7 +233,9 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         out.creatures = {all:all.length, summoned:0};
         if (!some.length) return;
         const mark = log.length;
-        for (const id of some) { await chat(`/summon ${id} ~3 ~1 ~4`); await sleep(350); }
+        // Paintings and frames ask for the block they hang on; others ignore the tag.
+        const at = (await ev("(s => [s.x, s.y, s.z])(EaglerMods.getState())")).map(Math.floor), hang = `{block_pos:[I;${at[0] + 3},${at[1] + 1},${at[2] + 4}]}`;
+        for (const id of some) { await chat(`/summon ${id} ~3 ~1 ~4 ${hang}`); await sleep(350); }
         await sleep(3500); await picture("creatures");
         out.creatures.summoned = log.slice(mark).filter(l => /\[CHAT\].*Summoned new/.test(l)).length;
         if (out.creatures.summoned < some.length) notes.push(`${some.length - out.creatures.summoned} of ${some.length} creatures not summoned`);
@@ -360,6 +369,8 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
     await step("death", async () => {
         await chat("/gamemode survival"); await chat("/effect clear @s"); await sleep(500);
         await chat("/kill @s");
+        // Hardcore Revival keeps a fallen player waiting for help instead, which is all it is for.
+        if (modIds.includes("hardcorerevival")) { await sleep(4000); await picture("death"); await chat("/effect give @s minecraft:instant_health 1 5"); notes.push("no death screen with Hardcore Revival"); return; }
         const from = Date.now();
         await waitEv(`/Death/.test((${deepPage})("screen"))`, 60000, "the death screen");
         out.deathMs = Date.now() - from;
