@@ -234,7 +234,7 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         if (!some.length) return;
         const mark = log.length;
         // Paintings and frames ask for the block they hang on; others ignore the tag.
-        const at = (await ev("(s => [s.x, s.y, s.z])(EaglerMods.getState())")).map(Math.floor), hang = `{block_pos:[I;${at[0] + 3},${at[1] + 1},${at[2] + 4}]}`;
+        const at = (await ev("(s => [s.x, s.y, s.z])(EaglerMods.getState())")).map(Math.floor), hang = `{Pos:[${at[0] + 3}.5d,${at[1] + 1}d,${at[2] + 4}.5d],block_pos:[I;${at[0] + 3},${at[1] + 1},${at[2] + 4}]}`;
         for (const id of some) { await chat(`/summon ${id} ~3 ~1 ~4 ${hang}`); await sleep(350); }
         await sleep(3500); await picture("creatures");
         out.creatures.summoned = log.slice(mark).filter(l => /\[CHAT\].*Summoned new/.test(l)).length;
