@@ -6833,6 +6833,8 @@ interfaces:[_JI+"Closeable",_JL+"AutoCloseable"],
 methods:{
 close:NOOP_FN,
 poll:RET_NULL,
+// Nothing ever changes here, but the time is waited for: watchers ask in a loop, and would take all the time of the page.
+"poll(JLjava/util/concurrent/TimeUnit;)Ljava/nio/file/WatchKey;":rt._timedPoll(function(){return[];}),
 take(){throw rt.makeException(_JL+"InterruptedException","WatchService interrupted");}}});
 _R(_JN+"file/DirectoryStream",{
 isInterface:true,

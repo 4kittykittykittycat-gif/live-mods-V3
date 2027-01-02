@@ -23,6 +23,7 @@ import {checkFullscreen} from "./fullscreen.mjs";
 import {readMenus,runMenus} from "./menus.mjs";
 import {canvasFrame,displayedFrame,frameCapture} from "./frame_capture.mjs";
 import {recordCPU} from "./recording.mjs";
+import {FRAME_TIMES, benchScenes} from "./bench_scenes.mjs";
 import {InspectorPipe,pipeStdio,attachPage} from "./inspector_pipe.mjs";
 import {liveLog,liveBrief} from "./live_log.mjs";
 import {checkFeatures,executeCondition,serverQueries,trackReplies} from "./feature_checks.mjs";
@@ -73,7 +74,8 @@ const url = opt("url", "http://localhost:8264/");
 const repo = resolve(opt("repo", "."));
 const outDir = resolve(opt("out", "live-out"));
 const runName = opt("name", "run");
-const slugs = String(opt("slugs", "")).split(",").map((s) => s.trim()).filter(Boolean);
+const plain = opt("slugs", "") === "none" && args.includes("--bench");   // the game without mods, to compare with
+const slugs = plain ? [] : String(opt("slugs", "")).split(",").map((s) => s.trim()).filter(Boolean);
 const scratch = resolve(opt("scratch", outDir));
 const settle = Number(opt("settle", "12")) * 1000;
 const storage = args.includes("--storage");
@@ -88,6 +90,8 @@ const profileServerPlay = args.includes("--profile-server-play");
 const splitServerProfile = args.includes("--split-server-profile");
 const inspectorPipe = args.includes("--inspector-pipe");
 if (splitServerProfile && !profileServer && !profileServerPlay) throw Error("No server profile to split");
+// Frame times of the page's own thread in fixed scenes, each with a CPU profile. Graphics time is not in it.
+const bench = args.includes("--bench");
 const profileInterval = Number(opt("profile-us", 2000));
 if (!Number.isInteger(profileInterval) || profileInterval < 1000 || profileInterval > 100000)
     throw Error("--profile-us requires a sampling interval from 1000 to 100000 microseconds");
@@ -256,7 +260,7 @@ if (requestedItem && !interact) throw Error("--item requires an interaction mode
 if (!Number.isFinite(settle) || settle < 0) throw new Error("Invalid --settle time");
 const chromePath = opt("chrome", process.env.CHROME_PATH || (process.platform === "win32"
     ? "C:/Program Files/Google/Chrome/Application/chrome.exe" : "chromium"));
-if (!slugs.length || !/^[a-zA-Z0-9_.-]+$/.test(runName)) throw new Error("Supply --slugs and a simple run name");
+if (!slugs.length && !plain || !/^[a-zA-Z0-9_.-]+$/.test(runName)) throw new Error("Supply --slugs and a simple run name");
 if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname)) throw new Error("Use a local test server");
 
 mkdirSync(outDir, { recursive: true });
@@ -715,10 +719,11 @@ try {
 		append("0.0 [driver] stored " + stored + " jars");
 	}
 	// What the game itself notes once Java mods are switched on: the real page starts the mod engine on it.
-	await ev(`localStorage.setItem("minecraft.webmods.hasJavaMods", "1")`);
+	if (!plain) await ev(`localStorage.setItem("minecraft.webmods.hasJavaMods", "1")`);
 	for (const [name, value] of Object.entries(setup.storage)) await ev(`localStorage.setItem(${JSON.stringify(name)}, ${JSON.stringify(value)})`);
+	let profileBase; const lastProfile = () => profileBase;
 	async function startProfile(label,session=sessionId) {
-		const base=join(outDir,runName+"-"+label);
+		const base=profileBase=join(outDir,runName+"-"+label);
 		// Bound each server export to roughly 10,000 samples or one minute.
 		const split=splitServerProfile && (label==="server" || label==="serverPlay");
 		const finish=await recordCPU({
@@ -748,6 +753,7 @@ try {
 	}
 	if (profileStartup) await startProfile("startup");
     t = Date.now();
+	if (bench) await send("Page.addScriptToEvaluateOnNewDocument", {source:FRAME_TIMES});
     await send("Page.navigate", { url });
 	const titleMs = Number(process.env.TITLE_MS || 240000);
 	if (dismiss) {
@@ -841,6 +847,17 @@ try {
 	if (factories) result.factories = await ev("("+checkFactories+")()");
 	if (migrations) result.migrations = await ev("("+checkMigrations+")("+JSON.stringify(migrations)+")",120000);
 	await shot("world");
+	if (bench) {
+		result.bench = await benchScenes({ev, sleep, shot, chord, startProfile,
+			finishProfiling:async () => {
+				await finishProfiling(); const last = lastProfile();
+				return {profile:JSON.parse(readFileSync(last + ".cpuprofile", "utf8")), names:JSON.parse(readFileSync(last + "-methods.json", "utf8"))};
+			},
+			say:cmd => ev("EaglerMods.sendChat(" + JSON.stringify(cmd) + ")"), throttle:rate => send("Emulation.setCPUThrottlingRate", {rate}),
+			// Few pixels: a machine without a graphics card would spend its time on them, and with few frames each does more ticks.
+			scale:deviceScaleFactor => send("Emulation.setDeviceMetricsOverride", {width:1024, height:768, deviceScaleFactor, mobile:false})});
+		console.log(JSON.stringify(result.bench));
+	}
 	// The page puts its own far terrain in the place of some mods (Bobby, Distant Horizons). Their feature counts only
 	// when land the player has left stays on the screen: see some, go 15 chunks away, look back, and compare the
 	// picture with the one without far terrain. What moves by itself is measured first.

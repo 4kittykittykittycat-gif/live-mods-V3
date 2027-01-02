@@ -470,6 +470,8 @@ jobs:
           CHROME_FLAGS: --no-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist --autoplay-policy=no-user-gesture-required
           WORLD_MS: 420000
           DEEP_PACKS: 3
+          BENCH_MS: 8000
+          BENCH_WAIT: 15000
           TITLE_MS: 300000
         run: |
           for f in site/minecraft-web-*.js; do
@@ -478,7 +480,7 @@ jobs:
           done || true
           python3 scripts/serve_minecraft_web.py --web site --port 8264 > serve.log 2>&1 &
           sleep 3
-          deep=$(jq -r 'if .deep then "--deep" else "" end' ci/request.json); mkdir -p out
+          deep=$(jq -r 'if .deep then "--deep" elif .bench then "--bench" else "" end' ci/request.json); mkdir -p out
           # "+" between mods plays them one after the other in this job.
           for m in $(echo "$MODS" | tr + ' '); do
             n=$(echo "$m" | tr , - | cut -c1-60)

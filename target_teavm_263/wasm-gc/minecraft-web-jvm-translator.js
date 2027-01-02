@@ -7621,7 +7621,7 @@ return md._whole!==undefined&&md._whole.ok;}
 /** Which classes have a method of a name, and which names wait in the JDK. Grows with the classes. */
 function waitIndex(rt){
 let ix=rt._waitIndex;
-if(ix===undefined)ix=rt._waitIndex={version:0,classes:0,natives:0,impls:new Map(),related:new Map(),waits:new Set(),asked:new Map(),seen:new WeakSet(),lambdas:rt._lambdaIfaces||new Set(),left:0};
+if(ix===undefined)ix=rt._waitIndex={version:0,classes:0,natives:0,impls:new Map(),related:new Map(),behind:new Map(),waits:new Set(),asked:new Map(),seen:new WeakSet(),lambdas:rt._lambdaIfaces||new Set(),left:0};
 rt._lambdaIfaces=ix.lambdas;
 if(ix.classes!==rt.definedClasses.size){
 ix.classes=rt.definedClasses.size;
@@ -7651,6 +7651,11 @@ if(all.has(name))return;
 all.add(name);
 if(rt._waitIndex)rt._waitIndex.version++;}
 const CALLS_BACK=/^java\/(?:util\/function\/|lang\/(?:Runnable|Thread|reflect\/|invoke\/)|util\/concurrent\/(?:Callable|Future|CompletableFuture|CompletionStage)$)/;
+// What a collection has is asked without waiting, whoever wrote the collection. Queues may wait, and what takes a function calls back.
+const COLLECTIONS=/^java\/util\/(?:(?:Sequenced)?(?:Collection|Set|Map)|List|SortedSet|SortedMap|NavigableSet|NavigableMap|Iterator|ListIterator|Map\$Entry|ArrayList|LinkedList|HashMap|LinkedHashMap|HashSet|LinkedHashSet|TreeMap|TreeSet|EnumMap|EnumSet|BitSet)$/;
+const ASKS_COLLECTION=/^(?:size|isEmpty|get|getFirst|getLast|getOrDefault|contains|containsKey|containsValue|indexOf|iterator|listIterator|hasNext|next|hasPrevious|previous|keySet|values|entrySet|getKey|getValue|setValue|add|addFirst|addLast|put|putIfAbsent|set|remove|clear)$/;
+// Blocks, shapes and positions of the game: run in Wasm they are not looked into either. They are here only because a mod changed the class.
+const GAME_DATA=/^net\/minecraft\/(?:world\/(?:level\/(?:block\/|material\/)|phys\/)|core\/(?:BlockPos|Vec3i|Direction|SectionPos)|util\/Mth$)/;
 // Every check of a Kotlin parameter names the caller in its message.
 const ASKS_THREAD=/^(?:currentThread|getStackTrace|getName|getId|threadId|isInterrupted|isDaemon|getPriority)$/;
 function endsSoon(rt,ix,cls,md){
@@ -7683,6 +7688,7 @@ if(ref.strInit!==undefined)continue;
 if(CALLS_BACK.test(ref.owner)&&!(ref.owner===_JL+"Thread"&&ASKS_THREAD.test(ref.name)))return false;
 const to=rt._resolveClassNoInit(ref.owner);
 if(!to||ix.waits.has(k)&&mayWait(rt,to,k))return false;
+if((op===0xB6||op===0xB9)&&(COLLECTIONS.test(ref.owner)&&ASKS_COLLECTION.test(ref.name)||GAME_DATA.test(ref.owner)))continue;
 if(op===0xB7||op===0xB8){
 let c=to;
 while(c&&!c.isNative&&!c.isStub&&c._eng===undefined&&!(c.methodDefs&&c.methodDefs[k]))c=c.superName?rt._resolveClassNoInit(c.superName):null;
@@ -7711,12 +7717,31 @@ return false;}
 function implsOf(rt,ix,to,k){
 const all=ix.impls.get(k);
 if(all===undefined)return _EA;
-if(to.isInterface)return all;
 const key=to.name+"."+k,had=ix.related.get(key);
-if(had!==undefined&&had.of===all.length)return had.l;
+if(had!==undefined&&had.of===(to.isInterface?ix.classes:all.length))return had.l;
+if(to.isInterface){
+// A class that has the interface itself, or one that only brings the method to a subclass that has it.
+const have=behindInterface(rt,ix,to),l=all.filter(c=>have.has(c.name));
+ix.related.set(key,{of:ix.classes,l});
+return l;}
 const l=all.filter(c=>rt._isAssignableFrom(c.name,to.name)||rt._isAssignableFrom(to.name,c.name));
 ix.related.set(key,{of:all.length,l});
 return l;}
+/** The names of all classes whose methods a call through an interface can get to: those that have it, and what they extend. */
+function behindInterface(rt,ix,to){
+const had=ix.behind.get(to.name);
+if(had!==undefined&&had.of===ix.classes)return had.names;
+const names=new Set();
+for(const c of rt.definedClasses.values()){
+if(!c.methodDefs||!rt._isAssignableFrom(c.name,to.name))continue;
+names.add(c.name);
+for(let s=c.superName;s&&s!==_OBJ&&!names.has(s);){
+names.add(s);
+const up=rt._resolveClassNoInit(s);
+s=up?up.superName:null;}
+for(const i of c.interfaces||_EA)names.add(i);}
+ix.behind.set(to.name,{of:ix.classes,names});
+return names;}
 /** Some class of the JDK has a method of this name that waits: does a call through this class get there? */
 function mayWait(rt,c,k){
 for(;c&&c.name!==_OBJ;c=c.superName?rt._resolveClassNoInit(c.superName):null){
@@ -55392,6 +55417,7 @@ if(!said&&typeof console!=="undefined"){said=true;console.warn("[mods] backgroun
 last=bgNowMs();},8);
 if(typeof this._bgTurns.unref==="function")this._bgTurns.unref();},
 _enqueueExecTask(exec,r){enqueueExecTask(this,exec,r);},
+_timedPoll(items){return timedPoll(this,items);},
 _execAwaitTermination:waiting(function(exec,t,u){return execAwaitTermination(this,exec,t,u);}),
 _getUnnamedModule(){
 if(!this._unnamedModuleObj){
