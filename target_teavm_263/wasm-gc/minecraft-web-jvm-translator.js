@@ -91447,6 +91447,54 @@ let t=tweaks.get(p[1]);
 if(t===undefined)tweaks.set(p[1],t=[]);
 const n=p.slice(2).join(" ").replace(/<.*$/,"");
 if(t.indexOf(n)<0)t.push(n);}}
+/** The server of the player's own world is in a worker, so here the client has none. Mods that test for that go
+    without it. One that takes the world's storage from it unasked would fail; what it can ask of
+    that, the world's folder (journeymap, for Xaero's waypoints), is known here. */
+const LOCAL="webcraft/engine/LocalWorld",HOST=_MC+"client/Minecraft$WorkerWorldHost",ACCESS=_MC+"world/level/storage/LevelStorageSource$LevelStorageAccess";
+const localWorld={id:null};
+function localStorage(parsed){
+const cp=parsed.cp,fields=new Map(),asks=new Set();
+for(let i=1,n=cp.length;i<n;i++){
+const c=cp[i];
+if(!c)continue;
+if(c.tag===10&&c.owner===_MC+"client/Minecraft"&&c.name==="getSingleplayerServer")asks.add(i);
+else if(c.tag===9&&c.name==="storageSource"&&c.descriptor==="L"+ACCESS+";"){fields.set(i,cp.length);cp.push({tag:10,owner:LOCAL,name:"storage",descriptor:"(L"+_MC+"server/MinecraftServer;)L"+ACCESS+";"});}}
+if(asks.size===0||fields.size===0)return;
+for(const m of parsed.methods){
+const b=m.code&&m.code.bytes,at=b?insnStarts(b):null;
+if(!at)continue;
+for(let i=1;i<at.length;i++){
+const q=at[i-1],p=at[i];
+if(b[p]!==0xB4||b[q]!==0xB6||!asks.has(b[q+1]<<8|b[q+2]))continue;
+const n=fields.get(b[p+1]<<8|b[p+2]);
+if(n===undefined||n>65535)continue;
+b[p]=184;b[p+1]=n>>8;b[p+2]=n&255;}}
+if(rt.nativeClasses.has(LOCAL))return;
+const made=new Map();
+rt.registerNativeClass(LOCAL,{staticMethods:{["storage(L"+_MC+"server/MinecraftServer;)L"+ACCESS+";"](server){
+if(server!=null)return rt.getField(server,_MC+"server/MinecraftServer","storageSource","L"+ACCESS+";");
+const id=localWorld.id;
+const host=id===null?null:rt.getStatic(_MC+"client/Minecraft","workerWorldHost","L"+HOST+";");
+if(host==null||!rt.invokeInterface(host,HOST,"active","()Z",[]))throw rt.makeException(_JL+"NullPointerException",'Cannot read field "storageSource" because the return value of "net.minecraft.client.Minecraft.getSingleplayerServer()" is null');
+let a=made.get(id);
+if(a===undefined){
+a=rt.newInstance(ACCESS);
+rt.putField(a,ACCESS,"levelId","Ljava/lang/String;",id);
+made.set(id,a);}
+return a;}}});}
+/** Notes which world is opened, for the above. */
+function watchWorlds(){
+const M=_MC+"client/Minecraft",own=rt.getStatic(M,"workerWorldHost","L"+HOST+";");
+if(own==null)return;
+const methods=Object.create(null);
+for(const k in rt._resolveClassNoInit(HOST).methodDefs){
+const i=k.indexOf("("),name=k.slice(0,i),desc=k.slice(i);
+if(name[0]!=="<")methods[k]=function(...a){
+if(name==="openExisting"||name==="createNew")localWorld.id=rt.asJsString(a[0]);
+return rt.invokeInterface(own,HOST,name,desc,a);};}
+const W=LOCAL+"$Host";
+rt.registerNativeClass(W,{interfaces:[HOST],methods,_ownMethods:true});
+rt.putStatic(M,"workerWorldHost","L"+HOST+";",{__cls:W});}
 /** What a session service tells of a profile without any account: its "textures" property, and what that holds. Mods do
     not get that service. Where a class of a mod, or the skin manager with a mod's changes, asks for it, it gets an
     object that holds nothing, and these questions go to this class instead. Any other question to it is refused.
@@ -92020,6 +92068,7 @@ engineBlocks(rt,rt._engine);
 rt._engine.options.tweak=function(parsed){
 const game=parsed.name.startsWith("net/minecraft/client/resources/SkinManager");
 if(game||classOwner.has(parsed.name))publicTextures(parsed,game);
+if(side==="client"&&!game&&classOwner.has(parsed.name))localStorage(parsed);
 tweakClass(parsed);};
 setUpAdapters();
 if(opts.mixins!==false){
@@ -92258,6 +92307,7 @@ if(side==="client"&&rt._engine&&typeof rt._engine.isTable==="function"&&rt._engi
 if(side==="client")for(const[name,tell]of AUTH_MIXINS_NOT_NEEDED){
 const m=tell&&mods.find(function(x){return x.dir.entries.has(name+".class");});
 if(m)try{withEngineMod(rt,m.id,()=>tell(rt));}catch(x){failed(m.id,"Login stand-in",x);}}
+if(side==="client"&&mods.length>0&&rt._engine.isTable(HOST))try{watchWorlds();}catch(x){say("The folder of the player's world is not known to mods",x);}
 let n=invoke("main","net/fabricmc/api/ModInitializer","onInitialize");
 n+=side==="client"?invoke("client","net/fabricmc/api/ClientModInitializer","onInitializeClient"):invoke("server","net/fabricmc/api/DedicatedServerModInitializer","onInitializeServer");
 const bridge=getBridge();
