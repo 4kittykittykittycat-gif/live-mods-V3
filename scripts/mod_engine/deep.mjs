@@ -205,19 +205,21 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
         const some = spread([...blocks], 24);
         out.blocks = {all:blocks.length, set:some.length};
         if (!some.length) return;
-        await chat("/execute at @s run fill ~-7 ~4 ~4 ~7 ~4 ~12 minecraft:stone"); await sleep(600);
+        // By fixed places: an animal that pushes the player would move the ones it asks for, but not the blocks.
+        const [px, py, pz] = (await ev("(s=>[s.x,s.y,s.z])(EaglerMods.getState())")).map(Math.floor), place = (x, y, z) => `${px + x} ${py + y} ${pz + z}`;
+        await chat(`/fill ${place(-7, 4, 4)} ${place(7, 4, 12)} minecraft:stone`); await sleep(600);
         const stays = []; let at = 0;
         for (const id of some) {
             const x = (at % 8) * 2 - 7, z = 5 + Math.floor(at / 8) * 3; at++;
-            await chat(`/execute at @s run setblock ~${x} ~5 ~${z} ${id}`); await sleep(180);
-            stays.push([id, `block ~${x} ~5 ~${z} ${id}`]);
+            await chat(`/setblock ${place(x, 5, z)} ${id}`); await sleep(180);
+            stays.push([id, `block ${place(x, 5, z)} ${id}`]);
         }
         await sleep(1500); await picture("blocks");
         const gone = [];
         for (const [id, where] of stays) if (!await ask(where)) gone.push(id);
         out.blocks.stayed = some.length - gone.length;
         if (gone.length) { out.blocks.gone = gone; (gone.length > some.length * 0.6 && some.length > 3 ? problems : notes).push("blocks that did not stay: " + gone.slice(0, 6).join(" ")); }
-        await chat("/execute at @s run fill ~-7 ~4 ~4 ~7 ~6 ~12 minecraft:air"); await sleep(500);
+        await chat(`/fill ${place(-7, 4, 4)} ${place(7, 6, 12)} minecraft:air`); await sleep(500);
     });
     await step("creatures", async () => {
         const all = await page("entities"), some = spread(all, 14);
