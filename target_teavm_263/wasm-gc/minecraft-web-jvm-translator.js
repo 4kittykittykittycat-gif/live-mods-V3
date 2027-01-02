@@ -55487,6 +55487,7 @@ _bgNativeDepth:0,
 _waitedBelow:0,
 /** When threads that work without a pause have to stop, in the time of bgNowMs. */
 _hogUntil:Infinity,
+_hogRan:false,
 _bgVirtualNowMs:0,
 _bgLastWallMs:0,
 _bgSpentMs:0,
@@ -55524,6 +55525,7 @@ this._bgTurns=setInterval(function(){
 if(rt._bgActiveFiber||rt._bgSteppingFromMain)return;
 const now=bgNowMs();
 const end=now+Math.min(40,Math.max(3,(now-last)/4));
+rt._hogRan=false;
 rt._hogUntil=!playing()?Infinity:now<rest?0:now+Math.min(30,Math.max(2,(now-last)/6));
 try{
 if(rt._runDueTasks)rt._runDueTasks();
@@ -55535,7 +55537,7 @@ if(!said&&typeof console!=="undefined"){said=true;console.warn("[mods] backgroun
 rt._hogUntil=Infinity;
 last=bgNowMs();
 const over=last-Math.max(end,now+8);
-if(over>0&&playing())rest=last+Math.min(150,2*(last-now));},8);
+if(over>0&&rt._hogRan&&playing())rest=last+Math.min(150,2*(last-now));},8);
 if(typeof this._bgTurns.unref==="function")this._bgTurns.unref();},
 _enqueueExecTask(exec,r){enqueueExecTask(this,exec,r);},
 _timedPoll(items){return timedPoll(this,items);},
@@ -55816,7 +55818,7 @@ if(totalOps>=maxTotalOps||wallHere>=deadline||second&&wallHere>=this._hogUntil)b
 const at=second?k-n:k,f=at<here?list[(startIdx+at)%here]:list[at];
 if(!f||f.done){anyDone=true;continue;}
 if(f._nested)continue;
-if((f._hog>=3)!==second){hogs+=second?0:1;continue;}
+if((f._hog===true)!==second){hogs+=second?0:1;continue;}
 if(f.state==="SLEEPING"||f.state==="WAITING"||f.state==="PARKED"){
 if(f.wakeAtMs>0&&vNow>=f.wakeAtMs){
 f.state="RUNNABLE";
@@ -55837,10 +55839,14 @@ const sliceOps=Math.min(perFiberMaxOps,maxTotalOps-totalOps);
 const until=second?Math.min(deadline,this._hogUntil):deadline;
 totalOps+=stepBgFiber(this,f,sliceOps,until);
 const ended=bgNowMs();
-if(!IN_PAGE);
-else if(ended-wallHere>8)f._hog=8;
-else if(f.state==="RUNNABLE"&&!f.done&&ended>=until)f._hog=Math.min(8,(f._hog|0)+1);
-else if(f._hog>0)f._hog>>=1;
+if(second)this._hogRan=true;
+// One that waits now and then is none, however much it has to do in between: voice that fell behind has to catch up.
+if(IN_PAGE&&f.state==="RUNNABLE"&&!f.done){
+if(f._busySince===undefined)f._busySince=wallHere;
+f._hog=ended-f._busySince>250;
+}else{
+f._busySince=undefined;
+f._hog=false;}
 // The next task of its pool has a thread of its own: it goes on right away, as the worker would.
 if(f.done){anyDone=true;n=list.length;}}}
 this._bgRoundRobinIdx=(startIdx+1)%Math.max(1,list.length);
