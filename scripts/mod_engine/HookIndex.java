@@ -119,7 +119,13 @@ public final class HookIndex {
     public static void main(String[] args) throws Exception {
         HookIndex index = new HookIndex(Path.of(args[0]));
         for (String file : Files.readAllLines(Path.of(args[1]))) {
-            if (!file.isBlank()) index.scan(Files.newInputStream(Path.of(file)), 0);
+            if (file.isBlank()) continue;
+            // Some archives are written to defeat readers. What was read of them counts, and the others go on.
+            try {
+                index.scan(Files.newInputStream(Path.of(file)), 0);
+            } catch (IOException | RuntimeException e) {
+                System.out.println("Not read to its end: " + file + ": " + e);
+            }
         }
         Files.write(Path.of(args[2]), index.rules);
         System.out.println(index.classes + " mixin classes, " + index.rules.size() + " distinct targets");

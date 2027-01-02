@@ -174,6 +174,13 @@ function deepWork(what, arg, r) {
         const reg = r.invokeInterface(call(level, "registryAccess", "()Lnet/minecraft/core/RegistryAccess;"), "net/minecraft/core/RegistryAccess", "lookupOrThrow", "(Lnet/minecraft/resources/ResourceKey;)Lnet/minecraft/core/Registry;", [key]);
         return list(r.invokeInterface(reg, "net/minecraft/core/Registry", "keySet", "()Ljava/util/Set;", [])).map(i => String(call(i, "toString", "()Ljava/lang/String;"))).filter(x => !x.startsWith("minecraft:")).sort();
     }
+    if (what === "biomeAt") {   // the stored cell itself: the game blurs the borders between cells for everything else
+        const level = r.getField(client, mc, "level", "Lnet/minecraft/client/multiplayer/ClientLevel;");
+        const chunks = call(level, "getChunkSource", "()Lnet/minecraft/client/multiplayer/ClientChunkCache;");   // level.hasChunk always says yes here
+        if (!call(chunks, "getChunkNow", "(II)Lnet/minecraft/world/level/chunk/LevelChunk;", [arg[0] >> 4, arg[2] >> 4])) return null;
+        const holder = r.invokeInterface(level, "net/minecraft/world/level/LevelReader", "getNoiseBiome", "(III)Lnet/minecraft/core/Holder;", arg.map(v => v >> 2));
+        return String(r.invokeInterface(holder, "net/minecraft/core/Holder", "getRegisteredName", "()Ljava/lang/String;", []));
+    }
     if (what === "worlds") {
         const c = call(client, "getConnection", "()Lnet/minecraft/client/multiplayer/ClientPacketListener;");
         return list(call(c, "levels", "()Ljava/util/Set;")).map(k => String(call(call(k, "identifier", "()Lnet/minecraft/resources/Identifier;"), "toString", "()Ljava/lang/String;")));
@@ -410,9 +417,12 @@ export async function deepChecks(driver, {items, blocks, packs, modIds}, out) {
             await chat(`/execute in minecraft:${dim} run tp @s ${x} ${y} ${z} 0 30`);
             await waitEv(`(s => !!s && s.inWorld && Math.abs(s.x - ${x}) < 3 && Math.abs(s.z - ${z}) < 3)(EaglerMods.getState())`, 90000, "arriving in " + id);
             await sleep(9000);
-            const here = await ask(`biome ${x} ${+at[2] || y} ${z} ${id}`);
-            out.biomes.found[id] = here ? dim : "the land there is another biome";
-            if (!here) problems.push(id + " was located, but it is not there");
+            // What is located is the nearest cell, so always one at a border.
+            let cell = null;
+            for (let i = 0; i < 90 && !cell; i++) { cell = await page("biomeAt", [x, at[2] === "~" ? y : +at[2], z]); if (!cell) await sleep(1000); }
+            if (!cell) { out.biomes.found[id] = "the land there did not arrive"; problems.push("the land at " + id + " did not arrive in 90 s"); continue; }
+            out.biomes.found[id] = cell === id ? dim : "the land there is " + cell;
+            if (cell !== id) problems.push(`${id} was located, but ${cell} is there`);
             await picture("biome-" + id.replace(/[^a-z0-9]+/g, "-"));
         }
         if (!Object.values(out.biomes.found).some(x => /^(overworld|the_)/.test(x))) notes.push("none of the mod's biomes lies near the middle of a world");
