@@ -9,21 +9,21 @@ const source = readFileSync(new URL("../../target_teavm_263/wasm-gc/minecraft-we
 const body = source.slice(source.indexOf("function engineBlocks(rt,engine){"), source.indexOf("function engineSoundPhysics("));
 
 function setup(ready) {
-    let now = 1000, hook, wait, save, busy = 3;
+    let now = 1000, hook, wait, save, purge, busy = 3;
     const steps = [], turns = [], queue = [];
     const rt = {
         _bgActiveFiber: null, _bgSteppingFromMain: false, _bgLastWallMs: now,
         invokeStatic: () => "the queue",
         invokeInterface: (to, cls, name, desc, args) => name === "execute" ? void queue.push(args[0].__jsCallable) : ready(),
         hasBackgroundWork: () => true,
-        stepBackgroundThreads(ms) { steps.push(ms); rt._bgLastWallMs = now; return busy-- > 0 ? 9 : 0; },
+        stepBackgroundThreads(ms) { steps.push(ms); now += ms; rt._bgLastWallMs = now; return busy-- > 0 ? 9 : 0; },
         _takeTurns() { const n = turns.length; turns.length = 0; return n; },
     };
     Function("_JUF", "_EA", "bgNowMs", "_JUC", "_JL", body + "return engineBlocks;")("java/util/function/", [], () => now, "java/util/concurrent/", "java/lang/")
-        (rt, {watchCall(cls, key, cb) { if (key.endsWith(";)V")) hook = cb; else if (key === "waitUntilNextTick()V") wait = cb; else if (key.startsWith("saveAllChunks")) save = cb; }});
+        (rt, {watchCall(cls, key, cb) { if (key.startsWith("managedBlock") && !key.includes("Z)")) hook = cb; else if (key === "waitUntilNextTick()V") wait = cb; else if (key.startsWith("saveAllChunks")) save = cb; else if (key.startsWith("purge")) purge = cb; }});
     const args = [{}, {}];
     hook(rt, args);
-    return {queue, save: () => save(rt, []), wait: () => wait(rt, []), look: () => args[1].__jsCallable(), steps, turns, pass: ms => { now += ms; }};
+    return {queue, purge: () => purge(rt, []), busy: n => { busy = n; }, save: () => save(rt, []), wait: () => wait({invokeVirtual: () => 0}, [{}]), look: () => args[1].__jsCallable(), steps, turns, pass: ms => { now += ms; }};
 }
 
 test("a wait that is over at once still gives the other threads their turn when they had none for long", () => {
@@ -69,4 +69,12 @@ test("a server that has stopped has no thread: the next world's is not its", () 
     assert.equal(after(rt, [server(0)], 1), undefined);
     assert.equal(after(rt, [server(1)], 0), undefined);
     assert.equal(after(rt, [{cls: "net/minecraft/client/Minecraft"}], 1), undefined);
+});
+
+test("before a tick takes tickets the threads that load chunks get on, once a tick", () => {
+    const g = setup(() => 1);
+    g.busy(99); g.purge(); g.purge();
+    assert.deepEqual(g.steps, [5, 5, 5]);
+    g.pass(20); g.busy(1); g.purge();
+    assert.equal(g.steps.length, 5);
 });

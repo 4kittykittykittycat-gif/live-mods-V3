@@ -76,3 +76,32 @@ test("a task handed over in a synchronized block is not inside it", () => {
     // As on JDK 25. Custom Player Models loads its models this way, from a Guava cache.
     assert.equal(String(rt.invokeStatic("Loads", "load", "()Ljava/lang/String;", [])), "false false true, own loaded, common loaded, later loaded");
 });
+
+/* javac --release 21 -g:none
+import java.util.*;
+import java.util.concurrent.locks.StampedLock;
+public class Stamps {
+    static final StampedLock L = new StampedLock(); static final ArrayList<Integer> ALL = new ArrayList<>(); static int odd; static String log = "";
+    static void pair(int n) {
+        long s = L.writeLock();
+        try { ALL.add(n); for (int i = 0; i < 50; i++) { odd = 1; Thread.yield(); } odd = 0; ALL.add(n); } finally { L.unlockWrite(s); }
+    }
+    static void start() { new Thread(() -> { for (int i = 0; i < 20; i++) pair(i); }).start(); }
+    static void look() {
+        long s = L.tryOptimisticRead(); int n = ALL.size(), o = odd;
+        if (!L.validate(s)) { s = L.readLock(); try { n = ALL.size(); o = odd; } finally { L.unlockRead(s); } }
+        if (n % 2 != 0 || o != 0) log += "torn ";
+    }
+    static void mine() { pair(-1); int at = ALL.indexOf(-1); if (ALL.get(at + 1) != -1) log += "mixed "; ALL.remove(at); ALL.remove(at); }
+    static int size() { return ALL.size(); }
+}
+*/
+test("a StampedLock keeps the game out until the thread that was stopped inside has given it back", () => {
+    rt.defineClass(ctx.EaglerJvmTranslator.parseClass(new ctx.Uint8Array(Buffer.from("yv66vgAAAEEAkAoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClWCQAIAAkHAAoMAAsADAEABlN0YW1wcwEAAUwBAChMamF2YS91dGlsL2NvbmN1cnJlbnQvbG9ja3MvU3RhbXBlZExvY2s7CgAOAA8HABAMABEAEgEAJmphdmEvdXRpbC9jb25jdXJyZW50L2xvY2tzL1N0YW1wZWRMb2NrAQAJd3JpdGVMb2NrAQADKClKCQAIABQMABUAFgEAA0FMTAEAFUxqYXZhL3V0aWwvQXJyYXlMaXN0OwoAGAAZBwAaDAAbABwBABFqYXZhL2xhbmcvSW50ZWdlcgEAB3ZhbHVlT2YBABYoSSlMamF2YS9sYW5nL0ludGVnZXI7CgAeAB8HACAMACEAIgEAE2phdmEvdXRpbC9BcnJheUxpc3QBAANhZGQBABUoTGphdmEvbGFuZy9PYmplY3Q7KVoJAAgAJAwAJQAmAQADb2RkAQABSQoAKAApBwAqDAArAAYBABBqYXZhL2xhbmcvVGhyZWFkAQAFeWllbGQKAA4ALQwALgAvAQALdW5sb2NrV3JpdGUBAAQoSilWEgAAADEMADIAMwEAA3J1bgEAFigpTGphdmEvbGFuZy9SdW5uYWJsZTsKACgANQwABQA2AQAXKExqYXZhL2xhbmcvUnVubmFibGU7KVYKACgAOAwAOQAGAQAFc3RhcnQKAA4AOwwAPAASAQARdHJ5T3B0aW1pc3RpY1JlYWQKAB4APgwAPwBAAQAEc2l6ZQEAAygpSQoADgBCDABDAEQBAAh2YWxpZGF0ZQEABChKKVoKAA4ARgwARwASAQAIcmVhZExvY2sKAA4ASQwASgAvAQAKdW5sb2NrUmVhZAkACABMDABNAE4BAANsb2cBABJMamF2YS9sYW5nL1N0cmluZzsSAAEAUAwAUQBSAQAXbWFrZUNvbmNhdFdpdGhDb25zdGFudHMBACYoTGphdmEvbGFuZy9TdHJpbmc7KUxqYXZhL2xhbmcvU3RyaW5nOwoACABUDABVAFYBAARwYWlyAQAEKEkpVgoAHgBYDABZAFoBAAdpbmRleE9mAQAVKExqYXZhL2xhbmcvT2JqZWN0OylJCgAeAFwMAF0AXgEAA2dldAEAFShJKUxqYXZhL2xhbmcvT2JqZWN0OwoAGABgDABhAEABAAhpbnRWYWx1ZRIAAgBQCgAeAGQMAGUAXgEABnJlbW92ZQoADgADCgAeAAMIAGkBAAABAAlTaWduYXR1cmUBACpMamF2YS91dGlsL0FycmF5TGlzdDxMamF2YS9sYW5nL0ludGVnZXI7PjsBAARDb2RlAQANU3RhY2tNYXBUYWJsZQcAbwEAE2phdmEvbGFuZy9UaHJvd2FibGUBAARsb29rAQAEbWluZQEADmxhbWJkYSRzdGFydCQwAQAIPGNsaW5pdD4BABBCb290c3RyYXBNZXRob2RzEAAGDwYAdwoACAB4DAByAAYIAHoBAAYBdG9ybiAIAHwBAAcBbWl4ZWQgDwYAfgoAfwCABwCBDACCAIMBACJqYXZhL2xhbmcvaW52b2tlL0xhbWJkYU1ldGFmYWN0b3J5AQALbWV0YWZhY3RvcnkBAMwoTGphdmEvbGFuZy9pbnZva2UvTWV0aG9kSGFuZGxlcyRMb29rdXA7TGphdmEvbGFuZy9TdHJpbmc7TGphdmEvbGFuZy9pbnZva2UvTWV0aG9kVHlwZTtMamF2YS9sYW5nL2ludm9rZS9NZXRob2RUeXBlO0xqYXZhL2xhbmcvaW52b2tlL01ldGhvZEhhbmRsZTtMamF2YS9sYW5nL2ludm9rZS9NZXRob2RUeXBlOylMamF2YS9sYW5nL2ludm9rZS9DYWxsU2l0ZTsPBgCFCgCGAIcHAIgMAFEAiQEAJGphdmEvbGFuZy9pbnZva2UvU3RyaW5nQ29uY2F0RmFjdG9yeQEAmChMamF2YS9sYW5nL2ludm9rZS9NZXRob2RIYW5kbGVzJExvb2t1cDtMamF2YS9sYW5nL1N0cmluZztMamF2YS9sYW5nL2ludm9rZS9NZXRob2RUeXBlO0xqYXZhL2xhbmcvU3RyaW5nO1tMamF2YS9sYW5nL09iamVjdDspTGphdmEvbGFuZy9pbnZva2UvQ2FsbFNpdGU7AQAMSW5uZXJDbGFzc2VzBwCMAQAlamF2YS9sYW5nL2ludm9rZS9NZXRob2RIYW5kbGVzJExvb2t1cAcAjgEAHmphdmEvbGFuZy9pbnZva2UvTWV0aG9kSGFuZGxlcwEABkxvb2t1cAAhAAgAAgAAAAQAGAALAAwAAAAYABUAFgABAGoAAAACAGsACAAlACYAAAAIAE0ATgAAAAgAAQAFAAYAAQBsAAAAEQABAAEAAAAFKrcAAbEAAAAAAAgAVQBWAAEAbAAAAH4AAwAFAAAATbIAB7YADUCyABMauAAXtgAdVwM+HRAyogAQBLMAI7gAJ4QDAaf/8AOzACOyABMauAAXtgAdV7IABx+2ACynAA86BLIABx+2ACwZBL+xAAIABwA2AEAAAABAAEIAQAAAAAEAbQAAAA8ABP0AFAQB+gASWAcAbgsACAA5AAYAAQBsAAAAHAADAAAAAAAQuwAoWboAMAAAtwA0tgA3sQAAAAAACABwAAYAAQBsAAAAjgADAAUAAABasgAHtgA6P7IAE7YAPT2yACM+sgAHHrYAQZoAK7IAB7YART+yABO2AD09sgAjPrIABx62AEinAA86BLIABx62AEgZBL8cBXCaAAcdmQAOsgBLugBPAACzAEuxAAIAIwAuADgAAAA4ADoAOAAAAAEAbQAAABIABP8AOAADBAEBAAEHAG4LCQoACABxAAYAAQBsAAAAVgADAAEAAAA+ArgAU7IAEwK4ABe2AFc7sgATGgRgtgBbwAAYtgBfAp8ADrIAS7oAYgAAswBLsgATGrYAY1eyABMatgBjV7EAAAABAG0AAAAGAAH8AC0BAAgAPwBAAAEAbAAAABMAAQAAAAAAB7IAE7YAPawAAAAAEAoAcgAGAAEAbAAAAC4AAgABAAAAEwM7GhAUogANGrgAU4QAAaf/87EAAAABAG0AAAAJAAL8AAIB+gAPAAgAcwAGAAEAbAAAACYAAgAAAAAAGrsADlm3AGazAAe7AB5ZtwBnswATEmizAEuxAAAAAAACAHQAAAAYAAMAfQADAHUAdgB1AIQAAQB5AIQAAQB7AIoAAAAKAAEAiwCNAI8AGQ==", "base64"))));
+    const call = name => rt.invokeStatic("Stamps", name, "()V", []);
+    call("start");
+    for (let i = 0; i < 400 && rt.hasBackgroundWork(); i++) { rt.stepBackgroundThreads(1); call("look"); if (i % 3 === 0) call("mine"); }
+    for (let i = 0; i < 99 && rt.hasBackgroundWork(); i++) rt.stepBackgroundThreads(50);
+    assert.equal(rt.getStatic("Stamps", "log", "Ljava/lang/String;"), "");
+    assert.equal(rt.invokeStatic("Stamps", "size", "()I", []), 40);
+});

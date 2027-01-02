@@ -6838,7 +6838,9 @@ frame.stack.length=0;
 frame.stack.push(ex);
 frame.idx=hIdx;
 return true;}}}}
-fiber.frames.pop();}
+fiber.frames.pop();
+// The task of a future keeps its error; whoever ran it goes on.
+if(frame.end&&fiber.frames.length>0){frame.end(undefined,ex);return true;}}
 fiber._poolErr=ex;
 if(!fiber._onEnd)dispatchUncaughtBgException(rt,fiber.threadObj,fiber._execObj||null,ex,fiber.entryClsName);
 bgFinishFiber(rt,fiber);
@@ -7223,7 +7225,12 @@ if(exec===null){if(!spins(d,fn)&&!apart(d,fn,null))onPool(task);}
 else{
 const pool=rt.isInstanceOf(exec,_JUC+"ExecutorService");
 if(pool&&onNamedThread(d,fn,exec,task))return d;
-ii(exec,EXEC,"execute","(Ljava/lang/Runnable;)V",[asRunnable(function(){if(!pool||!apart(d,fn,null))task();})]);}
+const run=asRunnable(function(){if(!pool||!apart(d,fn,null))task();});
+if(!pool&&fn&&fn.__lambdaTarget)run.__ownTask=function(){
+const frame=isDone(d)?null:rt._resolveBgEntryFrame(fn);
+if(frame)frame.end=function(v,e){if(!isDone(d))put(d,v===undefined?null:v,e?encode(e):null);post(d);};
+return frame;};
+ii(exec,EXEC,"execute","(Ljava/lang/Runnable;)V",[run]);}
 return d;};
 const getOf=function(s){need(s);return function(){return ii(s,SUP,"get",_DO,_EA);};};
 const runOf=function(r){need(r);return function(){ii(r,RUN,"run","()V",_EA);return null;};};
@@ -7888,7 +7895,8 @@ finally{rt._bgNativeDepth=0;}
 return true;}
 function runBgFiber(rt,fiber,maxOps,deadlineMs){
 const prevFiber=rt._bgActiveFiber;
-const prevDepth=rt._bgNativeDepth;
+const prevDepth=rt._bgNativeDepth,wasIn=fiber._inRun===true;
+fiber._inRun=true;
 rt._bgActiveFiber=fiber;
 curBgFiberAny=fiber;
 rt._bgNativeDepth=0;
@@ -8094,18 +8102,21 @@ case 0xAC:case 0xAE:case 0xB0:{
 const rv=S.pop();
 const rd=frame.retDesc;
 fiber.frames.pop();
-if(fiber.frames.length>0)bgPushRet(fiber.frames[fiber.frames.length-1].stack,rd,rv);
+if(frame.end)frame.end(rv,null);
+else if(fiber.frames.length>0)bgPushRet(fiber.frames[fiber.frames.length-1].stack,rd,rv);
 else{fiber._ret=rv;bgFinishFiber(rt,fiber);return ops;}
 break;}
 case 0xAD:case 0xAF:{
 const rv=S.pop();S.pop();
 const rd=frame.retDesc;
 fiber.frames.pop();
-if(fiber.frames.length>0)bgPushRet(fiber.frames[fiber.frames.length-1].stack,rd,rv);
+if(frame.end)frame.end(rv,null);
+else if(fiber.frames.length>0)bgPushRet(fiber.frames[fiber.frames.length-1].stack,rd,rv);
 else{fiber._ret=rv;bgFinishFiber(rt,fiber);return ops;}
 break;}
 case 0xB1:{
 fiber.frames.pop();
+if(frame.end)frame.end(undefined,null);
 if(fiber.frames.length===0){bgFinishFiber(rt,fiber);return ops;}
 break;}
 case 0xB2:{
@@ -8200,6 +8211,12 @@ return ops;}
 frame.idx=preIdx;
 throw e;}
 }else if(recv.__samMethodMap){
+// The task of a future, which the executor of a mod runs on a thread of its own: that may have to wait in it.
+const own=recv.__ownTask!==undefined&&ref.name==="run"&&fiber.frames.length<96?recv.__ownTask():null;
+if(own!==null){
+frame.idx++;
+fiber.frames.push(own);
+break;}
 const lt=recv.__lambdaTarget;
 if(lt&&lt.direct&&recv.__samName===ref.name&&fiber.frames.length<96){
 const lf=bgLambdaFrame(rt,lt,args,recv.__lambdaSite);
@@ -8386,6 +8403,7 @@ if(!bgUnwindException(rt,fiber,stepErr)){
 return ops;}}}
 return ops;
 }finally{
+fiber._inRun=wasIn;
 rt._bgActiveFiber=prevFiber;
 curBgFiberAny=prevFiber;
 rt._bgNativeDepth=prevDepth;}}
@@ -19661,8 +19679,29 @@ this._fair=!!fair;},
 "getWriteHoldCount()I"(){return this._writeLock?lockBase["getHoldCount()I"].call(this._writeLock):0;}});
 regNew(_JUC+"locks/ReentrantReadWriteLock",{interfaces:[_JUC+"locks/ReadWriteLock",_SER],methods:rwLockMethods});
 regNew(_JUC+"ReentrantReadWriteLock",{superName:_JUC+"locks/ReentrantReadWriteLock",interfaces:[_JUC+"locks/ReadWriteLock"],methods:rwLockMethods});
-const _slWrite=function(){this._writeLocked=true;this._version=(this._version||256n)+128n;return this._version;};
-const _slRead=function(){this._readCount=(this._readCount|0)+1;return(this._version||256n)|1n;};
+// A thread can be stopped while it holds such a lock, in the middle of changing what the lock is for: C2ME's table of
+// chunks lost some that way. Who comes to the lock then lets that thread go on until it has given it back.
+const _slWait=function(lock,free){
+const own=lock._owner,end=bgNowMs()+3000;
+for(let idle=0,slept=0;!free()&&idle<4&&bgNowMs()<end;){
+if(!own||own===rt._bgActiveFiber||own.done||own._inRun)return;
+if(own.state==="SLEEPING"&&own.wakeAtMs>0&&slept++<50){own.state="RUNNABLE";own.wakeAtMs=0;}
+const did=own.state==="RUNNABLE"?stepBgFiber(rt,own,25000,bgNowMs()+20):rt._bgActiveFiber?rt._stepOtherThreads(5):0;
+idle=did>0?0:idle+1;}};
+const _slHeld=function(lock){
+lock._owner=rt._bgActiveFiber||null;
+if(lock._owner===null){rt._gameHolds=(rt._gameHolds|0)+1;rt._gameHoldsAt=bgNowMs();}};
+const _slGiven=function(lock){
+if(lock._owner===null&&rt._gameHolds>0)rt._gameHolds--;
+lock._owner=undefined;};
+const _slWrite=function(){
+if(this._writeLocked||(this._readCount|0)>0)_slWait(this,()=>!this._writeLocked&&(this._readCount|0)===0);
+_slHeld(this);
+this._writeLocked=true;this._version=(this._version||256n)+128n;return this._version;};
+const _slRead=function(){
+if(this._writeLocked)_slWait(this,()=>!this._writeLocked);
+if((this._readCount|0)===0)_slHeld(this);
+this._readCount=(this._readCount|0)+1;return(this._version||256n)|1n;};
 regNew(_JUC+"locks/StampedLock",{
 interfaces:[_SER],
 methods:withBare({
@@ -19675,12 +19714,12 @@ methods:withBare({
 "tryReadLock(JLjava/util/concurrent/TimeUnit;)J":_slRead,
 "tryOptimisticRead()J"(){return this._writeLocked?0n:(this._version||256n);},
 "validate(J)Z"(stamp){const s=typeof stamp==="bigint"?stamp:BigInt(stamp||0);return(s!==0n&&!this._writeLocked&&s===(this._version||256n))?1:0;},
-"unlockWrite(J)V"(){this._writeLocked=false;this._version=(this._version||256n)+128n;},
-"unlockRead(J)V"(){if((this._readCount|0)>0)this._readCount--;},
-"unlock(J)V"(){if(this._writeLocked){this._writeLocked=false;this._version=(this._version||256n)+128n;}else if((this._readCount|0)>0)this._readCount--;},
-"tryConvertToWriteLock(J)J"(){this._readCount=0;return _slWrite.call(this);},
-"tryConvertToReadLock(J)J"(){this._writeLocked=false;this._readCount=Math.max(1,this._readCount|0);return(this._version||256n)|1n;},
-"tryConvertToOptimisticRead(J)J"(){this._writeLocked=false;this._readCount=0;this._version=(this._version||256n)+128n;return this._version;},
+"unlockWrite(J)V"(){if(this._writeLocked)_slGiven(this);this._writeLocked=false;this._version=(this._version||256n)+128n;},
+"unlockRead(J)V"(){if((this._readCount|0)>0&&--this._readCount===0)_slGiven(this);},
+"unlock(J)V"(){if(this._writeLocked){_slGiven(this);this._writeLocked=false;this._version=(this._version||256n)+128n;}else if((this._readCount|0)>0&&--this._readCount===0)_slGiven(this);},
+"tryConvertToWriteLock(J)J"(){if((this._readCount|0)>0){this._readCount=0;_slGiven(this);}return _slWrite.call(this);},
+"tryConvertToReadLock(J)J"(){if(!this._writeLocked&&(this._readCount|0)===0)_slHeld(this);this._writeLocked=false;this._readCount=Math.max(1,this._readCount|0);return(this._version||256n)|1n;},
+"tryConvertToOptimisticRead(J)J"(){if(this._writeLocked||(this._readCount|0)>0)_slGiven(this);this._writeLocked=false;this._readCount=0;this._version=(this._version||256n)+128n;return this._version;},
 "isWriteLocked()Z"(){return this._writeLocked?1:0;},
 "isReadLocked()Z"(){return(this._readCount|0)>0?1:0;},
 "asReadLock()Ljava/util/concurrent/locks/Lock;"(){return{__cls:_JUC+"locks/ReentrantReadWriteLock$ReadLock",_holds:0};},
@@ -55594,6 +55633,8 @@ if(this._timers!==undefined&&this._timers.length>0)this._runTimers();
 const list=this._bgThreads;
 if(!this.hasBackgroundWork())return 0;
 const wallNow=bgNowMs();
+// Not while the game's own thread holds a lock the others would have to wait for.
+if(this._gameHolds>0&&wallNow-this._gameHoldsAt<50)return 0;
 let deltaMs;
 if(this._bgLastWallMs>0){
 const rawDelta=wallNow-this._bgLastWallMs;
@@ -90446,6 +90487,17 @@ if(rt.hasBackgroundWork())did=rt.stepBackgroundThreads(since<50?5:Math.min(since
 }finally{rt._bgSteppingFromMain=false;}
 if(rt._takeTurns)did+=rt._takeTurns();}
 return did;};
+/** Before a tick takes the tickets of chunks nobody works on. On the desktop the threads of a mod that loads chunks go on
+    all the time; here those that had no turn yet would not have begun, and a server that catches up on its ticks would
+    take the chunk away before. */
+let ticked=0;
+const beforeTickets=function(){
+const now=bgNowMs();
+if(now-ticked<15)return;
+while(rt.hasBackgroundWork()&&turn(0)>0&&bgNowMs()-now<15);
+ticked=bgNowMs();};
+engine.watchCall("net/minecraft/world/level/TicketStorage","purgeStaleTickets(Lnet/minecraft/server/level/ChunkMap;)V",beforeTickets);
+engine.watchCall("net/minecraft/server/level/ServerChunkCache","tick(Ljava/util/function/BooleanSupplier;Z)V",beforeTickets);
 /** The engine is about to wait for what the others may have to bring, as at the end of a world for its chunks on the disk.
     While it waits it does what lies in its queue: there they get their turns from, as long as they have something to do. */
 let pumping=false;
@@ -90453,14 +90505,18 @@ const pump=function(){
 if(pumping||!rt.hasBackgroundWork())return;
 const EX=_JUC+"Executor",to=rt.invokeStatic("net/minecraft/world/level/chunk/status/Web263GenOffload","dispatcherExecutor","(L"+EX+";)L"+EX+";",[null]);
 if(!to)return;
-let last=bgNowMs();
+let last=0;
 const again=function(){rt.invokeInterface(to,EX,"execute","(Ljava/lang/Runnable;)V",[{__cls:_JL+"Runnable",__interfaces:[_JL+"Runnable"],__samMethodMap:{"run()V":step,run:step},__jsCallable:step}]);};
 const step=function(){
-if(turn(0)>0)last=bgNowMs();
+if(turn(0)>0||last===0)last=bgNowMs();
 pumping=rt.hasBackgroundWork()&&bgNowMs()-last<250;
 if(pumping)again();};
 pumping=true;
 again();};
+engine.watchCall("net/minecraft/server/MinecraftServer","waitUntilNextTick()V",function(r,a){
+turn(50);
+if(rt._takeTurns)rt._takeTurns();
+if(r.invokeVirtual(a[0],"isStopped","()Z",_EA))pump();});
 for(const[c,k]of[["server/MinecraftServer","saveAllChunks(ZZZ)Z"],["server/level/ServerLevel","close()V"],["world/level/storage/SavedDataStorage","close()V"]])engine.watchCall("net/minecraft/"+c,k,pump);
 const look=function(s){
 if(ask(s)){turn(50);if(rt._takeTurns)rt._takeTurns();return 1;}
@@ -90468,7 +90524,6 @@ if(rt._takeTurns&&rt._takeTurns()>0&&ask(s))return 1;
 turn(0);
 return ask(s)?1:0;};
 // The last loop of a server whose stopServer() a mod changed waits in the engine, which calls nothing here.
-engine.watchCall("net/minecraft/server/MinecraftServer","waitUntilNextTick()V",function(){turn(50);if(rt._takeTurns)rt._takeTurns();});
 for(const more of["","Z"])engine.watchCall("net/minecraft/util/thread/BlockableEventLoop","managedBlock(L"+BS+";"+more+")V",function(r,a){
 const s=a[1];
 if(s!=null&&s.__looks!==true){
